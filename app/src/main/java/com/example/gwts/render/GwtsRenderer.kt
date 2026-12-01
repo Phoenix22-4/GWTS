@@ -30,6 +30,10 @@ class GwtsRenderer(
 
     private var lastAppliedHz = 60f
     private var frameCounter = 0L
+    private var cachedThermalHeadroom = 0.5f
+    private val powerManager: PowerManager? by lazy {
+        context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    }
 
     @Volatile
     private var renderSurface: Surface? = null
@@ -47,15 +51,17 @@ class GwtsRenderer(
         }
     }
 
-    private fun readThermalHeadroomSafe(): Float {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            if (pm != null) {
-                val h = pm.getThermalHeadroom(5)
-                if (!h.isNaN() && h >= 0f) return h
+    private fun readThermalHeadroomThrottled(): Float {
+        if (frameCounter > 1L && frameCounter % 180L == 0L && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val h = powerManager?.getThermalHeadroom(5) ?: Float.NaN
+                if (!h.isNaN() && h >= 0f) {
+                    cachedThermalHeadroom = h
+                }
+            } catch (_: Throwable) {
             }
         }
-        return 0.5f
+        return cachedThermalHeadroom
     }
 
     private fun ensureNativeHandle(): Long {
@@ -66,8 +72,9 @@ class GwtsRenderer(
     }
 
     fun attachSurface(surface: Surface?) {
+        val changed = renderSurface !== surface
         renderSurface = surface
-        if (surface != null) {
+        if (changed && surface != null) {
             applySurfaceFrameRate(surface, lastAppliedHz)
         }
     }
@@ -82,8 +89,7 @@ class GwtsRenderer(
         am?.getMemoryInfo(memInfo)
         val totalRamMb = if (memInfo.totalMem > 0L) memInfo.totalMem / (1024L * 1024L) else 6144L
 
-        GwtsNativeEngine.nativeOnSurfaceCreated(handle, rendererStr, totalRamMb)
-        applySurfaceFrameRate(renderSurface, lastAppliedHz)
+        GwtsNativeEngine.nativeOnSurfaceCreated(handle, rendererStr, totalRamMb, context.assets)
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -109,7 +115,7 @@ class GwtsRenderer(
             )
         }
 
-        val thermal = readThermalHeadroomSafe()
+        val thermal = readThermalHeadroomThrottled()
         GwtsNativeEngine.nativeOnDrawFrame(handle, thermal)
 
         if (frameCounter == 1L || frameCounter % 4L == 0L) {

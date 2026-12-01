@@ -1,9 +1,11 @@
 package com.example.gwts.bridge
 
+import android.content.res.AssetManager
+
 /**
  * JNI bridge to the native C++20 GWTS engine (`libgwts_engine.so` compiled via NDK + CMake).
  * All math, fixed-timestep loop, spatial grid, VirtualGeo v2, continental terrain,
- * hydrology, road/rail networks, bridges/tunnels, GLES 3.0 TBDR rendering, and frame pacing
+ * hydrology, road/rail networks, bridges/tunnels, GLES 3.0 TBDR rendering, Slate HUD, and frame pacing
  * run in C++.
  */
 object GwtsNativeEngine {
@@ -16,7 +18,12 @@ object GwtsNativeEngine {
 
     @JvmStatic external fun nativeCreate(): Long
     @JvmStatic external fun nativeDestroy(handle: Long)
-    @JvmStatic external fun nativeOnSurfaceCreated(handle: Long, rendererName: String, totalRamMb: Long)
+    @JvmStatic external fun nativeOnSurfaceCreated(
+        handle: Long,
+        rendererName: String,
+        totalRamMb: Long,
+        assetManager: AssetManager
+    )
     @JvmStatic external fun nativeOnSurfaceChanged(handle: Long, width: Int, height: Int)
     @JvmStatic external fun nativeOnDrawFrame(handle: Long, thermalHeadroom: Float)
     @JvmStatic external fun nativeOnPause(handle: Long)

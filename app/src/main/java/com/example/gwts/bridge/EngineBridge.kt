@@ -31,7 +31,9 @@ enum class InputActionType {
     SET_TARGET_FPS_MODE,
     TOUCH_DOWN,
     TOUCH_MOVE,
-    TOUCH_UP
+    TOUCH_UP,
+    SET_DISPLAY_METRICS,
+    SET_SAFE_INSETS
 }
 
 enum class CameraPassMode(val label: String) {

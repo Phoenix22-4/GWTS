@@ -1,7 +1,10 @@
 #include "gwts_world.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <fstream>
 #include <unordered_set>
+#include <zlib.h>
 
 namespace gwts {
 
@@ -109,6 +112,31 @@ void emitDashedLine(std::vector<float>& verts, std::vector<int32_t>& inds,
 bool isInsideCell(double wx, double wz, double cellOriginX, double cellOriginZ, double cellSizeM) {
     return wx >= cellOriginX && wx < cellOriginX + cellSizeM &&
            wz >= cellOriginZ && wz < cellOriginZ + cellSizeM;
+}
+
+bool isSegmentOwnedByCell(double x0, double z0, double x1, double z1,
+                          double cellOriginX, double cellOriginZ, double cellSizeM) {
+    const double mx = (x0 + x1) * 0.5;
+    const double mz = (z0 + z1) * 0.5;
+    return isInsideCell(mx, mz, cellOriginX, cellOriginZ, cellSizeM);
+}
+
+inline std::pair<double, double> catmullRom2D(const std::pair<double, double>& p0,
+                                               const std::pair<double, double>& p1,
+                                               const std::pair<double, double>& p2,
+                                               const std::pair<double, double>& p3,
+                                               double t) {
+    const double t2 = t * t;
+    const double t3 = t2 * t;
+    const double x = 0.5 * ((2.0 * p1.first) +
+                            (-p0.first + p2.first) * t +
+                            (2.0 * p0.first - 5.0 * p1.first + 4.0 * p2.first - p3.first) * t2 +
+                            (-p0.first + 3.0 * p1.first - 3.0 * p2.first + p3.first) * t3);
+    const double z = 0.5 * ((2.0 * p1.second) +
+                            (-p0.second + p2.second) * t +
+                            (2.0 * p0.second - 5.0 * p1.second + 4.0 * p2.second - p3.second) * t2 +
+                            (-p0.second + 3.0 * p1.second - 3.0 * p2.second + p3.second) * t3);
+    return {x, z};
 }
 } // namespace
 
@@ -386,6 +414,112 @@ bool HydrologySystem::buildCellWaterMesh(double cellOriginX, double cellOriginZ,
 }
 
 // =========================================================================
+// EuropeDemAsset (Copernicus GLO-30-scale 20x20km compressed heightmap)
+// =========================================================================
+void EuropeDemAsset::clear() {
+    width_ = 0;
+    height_ = 0;
+    heightsM_.clear();
+}
+
+bool EuropeDemAsset::loadFromMemory(const uint8_t* data, size_t len) {
+    constexpr size_t kHeaderBytes = 32;
+    if (!data || len <= kHeaderBytes) return false;
+    if (std::memcmp(data, "GWTD", 4) != 0) return false;
+
+    uint16_t w = 0, h = 0;
+    float minX = 0.0f, maxX = 0.0f, minZ = 0.0f, maxZ = 0.0f, minE = 0.0f, maxE = 0.0f;
+    std::memcpy(&w, data + 4, 2);
+    std::memcpy(&h, data + 6, 2);
+    std::memcpy(&minX, data + 8, 4);
+    std::memcpy(&maxX, data + 12, 4);
+    std::memcpy(&minZ, data + 16, 4);
+    std::memcpy(&maxZ, data + 20, 4);
+    std::memcpy(&minE, data + 24, 4);
+    std::memcpy(&maxE, data + 28, 4);
+
+    if (w < 4 || h < 4 || w > 4096 || h > 4096) return false;
+    if (maxX <= minX || maxZ <= minZ || maxE <= minE) return false;
+
+    const size_t count = static_cast<size_t>(w) * static_cast<size_t>(h);
+    uLongf rawBytes = static_cast<uLongf>(count * sizeof(uint16_t));
+    std::vector<uint8_t> raw(rawBytes);
+    const int zres = uncompress(raw.data(), &rawBytes, data + kHeaderBytes, static_cast<uLong>(len - kHeaderBytes));
+    if (zres != Z_OK || rawBytes != count * sizeof(uint16_t)) return false;
+
+    width_ = static_cast<int>(w);
+    height_ = static_cast<int>(h);
+    minX_ = static_cast<double>(minX);
+    maxX_ = static_cast<double>(maxX);
+    minZ_ = static_cast<double>(minZ);
+    maxZ_ = static_cast<double>(maxZ);
+    minElevM_ = minE;
+    maxElevM_ = maxE;
+    heightsM_.resize(count);
+
+    const double elevSpan = static_cast<double>(maxE - minE);
+    uint16_t prevQ = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const uint16_t delta = static_cast<uint16_t>(raw[i * 2]) |
+                               (static_cast<uint16_t>(raw[i * 2 + 1]) << 8);
+        const uint16_t q = static_cast<uint16_t>((prevQ + delta) & 0xFFFFu);
+        prevQ = q;
+        heightsM_[i] = static_cast<float>(minE + (static_cast<double>(q) / 65535.0) * elevSpan);
+    }
+    return true;
+}
+
+bool EuropeDemAsset::loadFromFile(const char* path) {
+    if (!path) return false;
+    std::ifstream ifs(path, std::ios::binary | std::ios::ate);
+    if (!ifs.is_open()) return false;
+    const std::streamsize sz = ifs.tellg();
+    if (sz <= 32) return false;
+    ifs.seekg(0, std::ios::beg);
+    std::vector<uint8_t> buf(static_cast<size_t>(sz));
+    if (!ifs.read(reinterpret_cast<char*>(buf.data()), sz)) return false;
+    return loadFromMemory(buf.data(), buf.size());
+}
+
+float EuropeDemAsset::atClamped(int ix, int iz) const {
+    const int cx = std::clamp(ix, 0, width_ - 1);
+    const int cz = std::clamp(iz, 0, height_ - 1);
+    return heightsM_[static_cast<size_t>(cz) * static_cast<size_t>(width_) + static_cast<size_t>(cx)];
+}
+
+double EuropeDemAsset::sampleBicubic(double x, double z) const {
+    if (!isLoaded()) return 0.0;
+    const double u = std::clamp((x - minX_) / (maxX_ - minX_), 0.0, 1.0) * static_cast<double>(width_ - 1);
+    const double v = std::clamp((z - minZ_) / (maxZ_ - minZ_), 0.0, 1.0) * static_cast<double>(height_ - 1);
+    const int ix = static_cast<int>(std::floor(u));
+    const int iz = static_cast<int>(std::floor(v));
+    const double tx = u - static_cast<double>(ix);
+    const double tz = v - static_cast<double>(iz);
+
+    auto cubic = [](double p0, double p1, double p2, double p3, double t) -> double {
+        const double t2 = t * t;
+        const double t3 = t2 * t;
+        return 0.5 * ((2.0 * p1) +
+                      (-p0 + p2) * t +
+                      (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 +
+                      (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3);
+    };
+
+    double rowVals[4];
+    for (int j = -1; j <= 2; ++j) {
+        rowVals[j + 1] = cubic(
+            static_cast<double>(atClamped(ix - 1, iz + j)),
+            static_cast<double>(atClamped(ix + 0, iz + j)),
+            static_cast<double>(atClamped(ix + 1, iz + j)),
+            static_cast<double>(atClamped(ix + 2, iz + j)),
+            tx
+        );
+    }
+    const double h = cubic(rowVals[0], rowVals[1], rowVals[2], rowVals[3], tz);
+    return std::clamp(h, static_cast<double>(minElevM_), static_cast<double>(maxElevM_));
+}
+
+// =========================================================================
 // TunnelAndBridgeManager
 // =========================================================================
 void TunnelVolume::finalize() {
@@ -399,9 +533,46 @@ bool TunnelVolume::shouldCutTerrainMouth(double x, double z, double quadHalfSize
     const double rx = x - startX, rz = z - startZ;
     const double along = rx * dirX + rz * dirZ;
     const double lateral = std::abs(rx * rightX + rz * rightZ);
-    const bool nearStart = along >= -quadHalfSizeM && along <= (28.0 + quadHalfSizeM);
-    const bool nearEnd = along >= (lengthM - 28.0 - quadHalfSizeM) && along <= (lengthM + quadHalfSizeM);
-    return (nearStart || nearEnd) && lateral <= (halfWidthM + quadHalfSizeM);
+    // Cut ONLY the tight bore portal aperture where concrete portals & wingwalls seal cleanly
+    const bool nearStart = along >= -(6.0 + quadHalfSizeM) && along <= (16.0 + quadHalfSizeM);
+    const bool nearEnd = along >= (lengthM - 16.0 - quadHalfSizeM) && along <= (lengthM + 6.0 + quadHalfSizeM);
+    return (nearStart || nearEnd) && lateral <= (halfWidthM + quadHalfSizeM * 0.65);
+}
+
+double TunnelVolume::applyPortalAndMassifProfile(double x, double z, double terrainY) const {
+    const double rx = x - startX, rz = z - startZ;
+    const double along = rx * dirX + rz * dirZ;
+    const double lateral = std::abs(rx * rightX + rz * rightZ);
+
+    double h = terrainY;
+    // 1. Towering Alpine massif continuously above the bored tunnel interior (no sunken center)
+    if (along >= 18.0 && along <= lengthM - 18.0 && lateral < 520.0) {
+        const double spanFrac = std::clamp(along / lengthM, 0.0, 1.0);
+        const double archCurve = std::sin(spanFrac * kPi);
+        const double latMask = 1.0 - WorldNoise::smoothstep(140.0, 520.0, lateral);
+        const double deckY = startY + (endY - startY) * spanFrac;
+        const double massifTop = deckY + archHeightM + 26.0 + archCurve * 640.0;
+        h = std::max(h, WorldNoise::lerp(deckY + archHeightM + 18.0, massifTop, latMask));
+    }
+
+    // 2. Oriented narrow approach trenches outside West/East portals (zero circular craters!)
+    const double approachSpanM = 175.0;
+    if (lateral <= halfWidthM + 28.0) {
+        if (along >= -approachSpanM && along < 22.0) {
+            const double distOut = std::max(0.0, -along);
+            const double alongFade = 1.0 - WorldNoise::smoothstep(24.0, approachSpanM, distOut);
+            const double batter = WorldNoise::smoothstep(halfWidthM + 1.5, halfWidthM + 26.0, lateral);
+            const double cutY = WorldNoise::lerp(startY - 0.15, h, batter);
+            h = WorldNoise::lerp(h, cutY, alongFade);
+        } else if (along > lengthM - 22.0 && along <= lengthM + approachSpanM) {
+            const double distOut = std::max(0.0, along - lengthM);
+            const double alongFade = 1.0 - WorldNoise::smoothstep(24.0, approachSpanM, distOut);
+            const double batter = WorldNoise::smoothstep(halfWidthM + 1.5, halfWidthM + 26.0, lateral);
+            const double cutY = WorldNoise::lerp(endY - 0.15, h, batter);
+            h = WorldNoise::lerp(h, cutY, alongFade);
+        }
+    }
+    return h;
 }
 
 void BridgeSpan::finalize() {
@@ -411,14 +582,15 @@ void BridgeSpan::finalize() {
     rightX = -dirZ; rightZ = dirX;
 }
 
-double BridgeSpan::sampleDeckYOrNaN(double x, double z) const {
+bool BridgeSpan::sampleDeckY(double x, double z, double& outY) const {
     const double rx = x - startX, rz = z - startZ;
     const double along = rx * dirX + rz * dirZ;
-    if (along < 0.0 || along > lengthM) return std::numeric_limits<double>::quiet_NaN();
+    if (along < -1.0 || along > lengthM + 1.0) return false;
     const double lateral = std::abs(rx * rightX + rz * rightZ);
-    if (lateral > halfWidthM) return std::numeric_limits<double>::quiet_NaN();
+    if (lateral > halfWidthM) return false;
     const double t = std::clamp(along / lengthM, 0.0, 1.0);
-    return startY + (endY - startY) * t;
+    outY = startY + (endY - startY) * t;
+    return true;
 }
 
 void BridgeSpan::computePierPositions(std::vector<std::pair<double, double>>& outPiers) const {
@@ -436,7 +608,7 @@ TunnelAndBridgeManager::TunnelAndBridgeManager() {
     t.id = "alpine_mont_tunnel_1200m";
     t.startX = 4600.0; t.startY = 420.0; t.startZ = 6200.0;
     t.endX = 5800.0;   t.endY = 468.0;   t.endZ = 6200.0;
-    t.halfWidthM = 7.5; t.archHeightM = 8.2;
+    t.halfWidthM = 13.5; t.archHeightM = 9.4;
     t.finalize();
     tunnels.push_back(t);
 
@@ -446,11 +618,12 @@ TunnelAndBridgeManager::TunnelAndBridgeManager() {
         b.finalize();
         bridges.push_back(b);
     };
-    addBridge("metro_river_viaduct", 0.0, 48.0, 1980.0, 0.0, 48.0, 2260.0, 11.5, 70.0, true);
-    addBridge("coastal_estuary_causeway", -5960.0, 26.0, 1380.0, -5960.0, 26.0, 1620.0, 10.0, 80.0, false);
-    addBridge("e50_east_river_bridge", 1200.0, 70.0, 2240.0, 1200.0, 70.0, 2520.0, 11.5, 70.0, true);
-    addBridge("orbital_west_estuary_bridge", -5600.0, 28.0, 1360.0, -5600.0, 28.0, 1680.0, 11.0, 100.0, false);
-    addBridge("orbital_east_river_bridge", 2350.0, 112.0, 2680.0, 2350.0, 112.0, 3020.0, 11.0, 68.0, false);
+    addBridge("metro_river_viaduct", 0.0, 48.0, 1980.0, 0.0, 48.0, 2260.0, 13.5, 70.0, true);
+    addBridge("m1_metro_overpass", 0.0, 20.8, -140.0, 0.0, 20.8, 140.0, 11.0, 70.0, false);
+    addBridge("coastal_estuary_causeway", -5960.0, 26.0, 1380.0, -5960.0, 26.0, 1620.0, 10.5, 80.0, false);
+    addBridge("e50_east_river_bridge", 1200.0, 70.0, 2240.0, 1200.0, 70.0, 2520.0, 13.5, 70.0, true);
+    addBridge("orbital_west_estuary_bridge", -5600.0, 28.0, 1360.0, -5600.0, 28.0, 1680.0, 13.5, 100.0, false);
+    addBridge("orbital_east_river_bridge", 2350.0, 112.0, 2680.0, 2350.0, 112.0, 3020.0, 13.5, 68.0, false);
 }
 
 bool TunnelAndBridgeManager::shouldCutTerrainAt(double x, double z, double quadHalfSizeM) const {
@@ -458,7 +631,7 @@ bool TunnelAndBridgeManager::shouldCutTerrainAt(double x, double z, double quadH
     return false;
 }
 
-double TunnelAndBridgeManager::sampleTunnelDeckOrNaN(double x, double z, double refY) const {
+bool TunnelAndBridgeManager::sampleTunnelDeck(double x, double z, double refY, double& outY) const {
     for (const auto& t : tunnels) {
         const double rx = x - t.startX, rz = z - t.startZ;
         const double along = rx * t.dirX + rz * t.dirZ;
@@ -467,17 +640,23 @@ double TunnelAndBridgeManager::sampleTunnelDeckOrNaN(double x, double z, double 
         if (lateral > t.halfWidthM + 1.5) continue;
         const double frac = std::clamp(along / t.lengthM, 0.0, 1.0);
         const double deckY = t.startY + (t.endY - t.startY) * frac;
-        if (refY <= deckY + t.archHeightM + 4.0) return deckY;
+        if (refY <= deckY + t.archHeightM + 4.0) {
+            outY = deckY;
+            return true;
+        }
     }
-    return std::numeric_limits<double>::quiet_NaN();
+    return false;
 }
 
-double TunnelAndBridgeManager::sampleBridgeDeckOrNaN(double x, double z, double refY) const {
+bool TunnelAndBridgeManager::sampleBridgeDeck(double x, double z, double refY, double& outY) const {
     for (const auto& b : bridges) {
-        const double deckY = b.sampleDeckYOrNaN(x, z);
-        if (!std::isnan(deckY) && refY >= deckY - 4.0) return deckY;
+        double deckY = 0.0;
+        if (b.sampleDeckY(x, z, deckY) && refY >= deckY - 4.0) {
+            outY = deckY;
+            return true;
+        }
     }
-    return std::numeric_limits<double>::quiet_NaN();
+    return false;
 }
 
 bool TunnelAndBridgeManager::buildStructuralMeshes(double cellOriginX, double cellOriginZ, double cellSizeM,
@@ -487,15 +666,16 @@ bool TunnelAndBridgeManager::buildStructuralMeshes(double cellOriginX, double ce
     std::vector<std::pair<double, double>> piers;
 
     for (const auto& b : bridges) {
-        const int segs = std::max(8, static_cast<int>(b.lengthM / 20.0));
+        const int segs = std::max(12, static_cast<int>(b.lengthM / 18.0));
         const double dx = (b.endX - b.startX) / segs;
         const double dy = (b.endY - b.startY) / segs;
         const double dz = (b.endZ - b.startZ) / segs;
         for (int s = 0; s < segs; ++s) {
             const double wx0 = b.startX + dx * s, wz0 = b.startZ + dz * s;
-            if (!isInsideCell(wx0, wz0, cellOriginX, cellOriginZ, cellSizeM)) continue;
+            const double wx1 = wx0 + dx, wz1 = wz0 + dz;
+            if (!isSegmentOwnedByCell(wx0, wz0, wx1, wz1, cellOriginX, cellOriginZ, cellSizeM)) continue;
             const double x0 = wx0 - cellOriginX, y0 = b.startY + dy * s, z0 = wz0 - cellOriginZ;
-            const double x1 = x0 + dx, y1 = b.startY + dy * (s + 1), z1 = z0 + dz;
+            const double x1 = wx1 - cellOriginX, y1 = b.startY + dy * (s + 1), z1 = wz1 - cellOriginZ;
             const double rx = b.rightX * b.halfWidthM, rz = b.rightZ * b.halfWidthM;
             appendQuadFixedNormal(
                 verts, inds,
@@ -505,6 +685,21 @@ bool TunnelAndBridgeManager::buildStructuralMeshes(double cellOriginX, double ce
                 static_cast<float>(x1 - rx), static_cast<float>(y1), static_cast<float>(z1 - rz),
                 0.0f, 1.0f, 0.0f, 0.26f, 0.27f, 0.29f
             );
+            // Parapet jersey barriers on both sides of bridge deck
+            for (int side = -1; side <= 1; side += 2) {
+                const float sx0 = static_cast<float>(x0 + rx * side);
+                const float sz0 = static_cast<float>(z0 + rz * side);
+                const float sx1 = static_cast<float>(x1 + rx * side);
+                const float sz1 = static_cast<float>(z1 + rz * side);
+                appendQuadComputedNormal(
+                    verts, inds,
+                    sx0, static_cast<float>(y0), sz0,
+                    sx0, static_cast<float>(y0 + 1.05), sz0,
+                    sx1, static_cast<float>(y1 + 1.05), sz1,
+                    sx1, static_cast<float>(y1), sz1,
+                    0.62f, 0.63f, 0.65f
+                );
+            }
         }
         b.computePierPositions(piers);
         for (const auto& [px, pz] : piers) {
@@ -514,7 +709,7 @@ bool TunnelAndBridgeManager::buildStructuralMeshes(double cellOriginX, double ce
             const double deckY = b.startY + (b.endY - b.startY) * t;
             const double pierBottom = groundY - 2.5;
             const float lx = static_cast<float>(px - cellOriginX), lz = static_cast<float>(pz - cellOriginZ);
-            appendBoxColumn(verts, inds, lx, static_cast<float>(pierBottom), lz, 2.8f, static_cast<float>(deckY - pierBottom), 2.8f, 0.56f, 0.55f, 0.52f);
+            appendBoxColumn(verts, inds, lx, static_cast<float>(pierBottom), lz, 3.0f, static_cast<float>(deckY - pierBottom), 3.0f, 0.56f, 0.55f, 0.52f);
             if (b.isCableStayed) {
                 appendBoxColumn(verts, inds, lx, static_cast<float>(deckY), lz, 2.2f, 42.0f, 2.2f, 0.82f, 0.84f, 0.86f);
             }
@@ -522,15 +717,16 @@ bool TunnelAndBridgeManager::buildStructuralMeshes(double cellOriginX, double ce
     }
 
     for (const auto& t : tunnels) {
-        const int segs = std::max(12, static_cast<int>(t.lengthM / 24.0));
+        const int segs = std::max(24, static_cast<int>(t.lengthM / 20.0));
         const double dx = (t.endX - t.startX) / segs, dy = (t.endY - t.startY) / segs, dz = (t.endZ - t.startZ) / segs;
-        const double rx = (t.endZ - t.startZ) / -t.lengthM, rz = (t.endX - t.startX) / t.lengthM;
-        const int archSteps = 6;
+        const double rx = t.rightX, rz = t.rightZ;
+        const int archSteps = 8;
         for (int s = 0; s < segs; ++s) {
             const double wx0 = t.startX + dx * s, wz0 = t.startZ + dz * s;
-            if (!isInsideCell(wx0, wz0, cellOriginX, cellOriginZ, cellSizeM)) continue;
+            const double wx1 = wx0 + dx, wz1 = wz0 + dz;
+            if (!isSegmentOwnedByCell(wx0, wz0, wx1, wz1, cellOriginX, cellOriginZ, cellSizeM)) continue;
             const double cx0 = wx0 - cellOriginX, cy0 = t.startY + dy * s, cz0 = wz0 - cellOriginZ;
-            const double cx1 = cx0 + dx, cy1 = t.startY + dy * (s + 1), cz1 = cz0 + dz;
+            const double cx1 = wx1 - cellOriginX, cy1 = t.startY + dy * (s + 1), cz1 = wz1 - cellOriginZ;
             appendQuadFixedNormal(
                 verts, inds,
                 static_cast<float>(cx0 - rx * t.halfWidthM), static_cast<float>(cy0), static_cast<float>(cz0 - rz * t.halfWidthM),
@@ -545,28 +741,84 @@ bool TunnelAndBridgeManager::buildStructuralMeshes(double cellOriginX, double ce
                 const double ox1 = std::cos(a1) * t.halfWidthM, oy1 = std::sin(a1) * t.archHeightM;
                 const float nx = static_cast<float>(-std::cos((a0 + a1) * 0.5));
                 const float ny = static_cast<float>(-std::sin((a0 + a1) * 0.5));
+                // Inner concrete arch lining
                 appendQuadFixedNormal(
                     verts, inds,
                     static_cast<float>(cx0 + rx * ox0), static_cast<float>(cy0 + oy0), static_cast<float>(cz0 + rz * ox0),
                     static_cast<float>(cx0 + rx * ox1), static_cast<float>(cy0 + oy1), static_cast<float>(cz0 + rz * ox1),
                     static_cast<float>(cx1 + rx * ox1), static_cast<float>(cy1 + oy1), static_cast<float>(cz1 + rz * ox1),
                     static_cast<float>(cx1 + rx * ox0), static_cast<float>(cy1 + oy0), static_cast<float>(cz1 + rz * ox0),
-                    nx, ny, 0.0f, 0.48f, 0.47f, 0.45f
+                    nx, ny, 0.0f, 0.52f, 0.51f, 0.49f
+                );
+                // Outer waterproof concrete shell jacket (eliminates backface leaks around mouths)
+                const double ex0 = std::cos(a0) * (t.halfWidthM + 1.4), ey0 = std::sin(a0) * (t.archHeightM + 1.4);
+                const double ex1 = std::cos(a1) * (t.halfWidthM + 1.4), ey1 = std::sin(a1) * (t.archHeightM + 1.4);
+                appendQuadFixedNormal(
+                    verts, inds,
+                    static_cast<float>(cx0 + rx * ex1), static_cast<float>(cy0 + ey1), static_cast<float>(cz0 + rz * ex1),
+                    static_cast<float>(cx0 + rx * ex0), static_cast<float>(cy0 + ey0), static_cast<float>(cz0 + rz * ex0),
+                    static_cast<float>(cx1 + rx * ex0), static_cast<float>(cy1 + ey0), static_cast<float>(cz1 + rz * ex0),
+                    static_cast<float>(cx1 + rx * ex1), static_cast<float>(cy1 + ey1), static_cast<float>(cz1 + rz * ex1),
+                    -nx, -ny, 0.0f, 0.42f, 0.43f, 0.44f
                 );
             }
         }
-        if (isInsideCell(t.startX, t.startZ, cellOriginX, cellOriginZ, cellSizeM)) {
-            const float px = static_cast<float>(t.startX - cellOriginX), pz = static_cast<float>(t.startZ - cellOriginZ);
+
+        // Complete watertight 3D concrete portal headwalls, spandrel collars & flared retaining wingwalls
+        auto emitPortalStructure = [&](double pxWorld, double pyWorld, double pzWorld, double outDirX, double outDirZ) {
+            if (!isInsideCell(pxWorld, pzWorld, cellOriginX, cellOriginZ, cellSizeM)) return;
+            const float px = static_cast<float>(pxWorld - cellOriginX);
+            const float pz = static_cast<float>(pzWorld - cellOriginZ);
             const float hw = static_cast<float>(t.halfWidthM);
-            appendBoxColumn(verts, inds, px - 2.0f, static_cast<float>(t.startY - 2.0), pz - hw - 3.5f, 6.0f, static_cast<float>(t.archHeightM + 5.0), 5.0f, 0.45f, 0.45f, 0.44f);
-            appendBoxColumn(verts, inds, px - 2.0f, static_cast<float>(t.startY - 2.0), pz + hw + 3.5f, 6.0f, static_cast<float>(t.archHeightM + 5.0), 5.0f, 0.45f, 0.45f, 0.44f);
-        }
-        if (isInsideCell(t.endX, t.endZ, cellOriginX, cellOriginZ, cellSizeM)) {
-            const float px = static_cast<float>(t.endX - cellOriginX), pz = static_cast<float>(t.endZ - cellOriginZ);
-            const float hw = static_cast<float>(t.halfWidthM);
-            appendBoxColumn(verts, inds, px + 2.0f, static_cast<float>(t.endY - 2.0), pz - hw - 3.5f, 6.0f, static_cast<float>(t.archHeightM + 5.0), 5.0f, 0.45f, 0.45f, 0.44f);
-            appendBoxColumn(verts, inds, px + 2.0f, static_cast<float>(t.endY - 2.0), pz + hw + 3.5f, 6.0f, static_cast<float>(t.archHeightM + 5.0), 5.0f, 0.45f, 0.45f, 0.44f);
-        }
+            const float ah = static_cast<float>(t.archHeightM);
+            const float baseFloor = static_cast<float>(pyWorld - 2.5);
+            const float wallTop = static_cast<float>(pyWorld + ah + 7.5);
+            const float headThick = 5.5f;
+
+            // Left & Right heavy portal piers sealing terrain cut margins
+            for (int side = -1; side <= 1; side += 2) {
+                const float latCenter = side * (hw + 4.5f);
+                appendBoxColumn(
+                    verts, inds,
+                    px + static_cast<float>(rx * latCenter),
+                    baseFloor,
+                    pz + static_cast<float>(rz * latCenter),
+                    headThick, wallTop - baseFloor, 9.5f,
+                    0.50f, 0.51f, 0.52f
+                );
+                // Retaining wingwall flaring 32 m along approach cut
+                const float wingStartX = px + static_cast<float>(rx * (side * (hw + 1.5f)));
+                const float wingStartZ = pz + static_cast<float>(rz * (side * (hw + 1.5f)));
+                const float wingEndX = wingStartX + static_cast<float>(outDirX * 34.0 + rx * (side * 5.0f));
+                const float wingEndZ = wingStartZ + static_cast<float>(outDirZ * 34.0 + rz * (side * 5.0f));
+                appendQuadComputedNormal(
+                    verts, inds,
+                    wingStartX, baseFloor, wingStartZ,
+                    wingEndX, static_cast<float>(pyWorld - 0.5), wingEndZ,
+                    wingEndX, static_cast<float>(pyWorld + 4.5), wingEndZ,
+                    wingStartX, wallTop - 1.5f, wingStartZ,
+                    0.47f, 0.48f, 0.49f
+                );
+            }
+            // Overhead reinforced concrete lintel / headwall spanning above portal arch
+            const float lintelBottom = static_cast<float>(pyWorld + ah - 0.5);
+            appendBoxColumn(
+                verts, inds,
+                px, lintelBottom, pz,
+                headThick, wallTop - lintelBottom, (hw + 9.0f) * 2.0f,
+                0.53f, 0.54f, 0.55f
+            );
+            // Bright reflective portal sign & sodium entrance band
+            appendBoxColumn(
+                verts, inds,
+                px + static_cast<float>(outDirX * 2.8), static_cast<float>(pyWorld + ah + 1.0), pz + static_cast<float>(outDirZ * 2.8),
+                0.8f, 2.2f, 10.0f,
+                0.15f, 0.52f, 0.85f
+            );
+        };
+
+        emitPortalStructure(t.startX, t.startY, t.startZ, -t.dirX, -t.dirZ);
+        emitPortalStructure(t.endX,   t.endY,   t.endZ,    t.dirX,  t.dirZ);
     }
 
     if (inds.empty()) return false;
@@ -608,35 +860,35 @@ void RoadNetwork::build(const ContinentalTerrainWorld& world) {
 
     addSplineRoute("E50_TransEurope_West", RoadTier::MOTORWAY, {
         {-5960.0,-100.0},{-4800.0,-900.0},{-3500.0,-2200.0},{-2400.0,-3000.0},
-        {-1100.0,-1400.0},{0.0,0.0},{1200.0,1200.0},{1200.0,2240.0}
-    }, world, 0.0, false, 80.0);
-    addExplicitElevRoute("E50_EastRiverBridge", RoadTier::MOTORWAY, {{1200.0,70.0,2240.0},{1200.0,70.0,2520.0}}, true, false, 60.0);
+        {-1100.0,-1400.0},{0.0,0.0},{900.0,950.0},{1200.0,1750.0},{1200.0,2240.0}
+    }, world, false, 0.0, true, 70.0, 22.0);
+    addExplicitElevRoute("E50_EastRiverBridge", RoadTier::MOTORWAY, {{1200.0,70.0,2240.0},{1200.0,70.0,2520.0}}, true, false, 20.0);
     addSplineRoute("E50_TransEurope", RoadTier::MOTORWAY, {
-        {1200.0,2520.0},{2000.0,3400.0},{2900.0,4400.0},{3800.0,5400.0},{4600.0,6200.0}
-    }, world, 70.0, true, 80.0);
-    addExplicitElevRoute("E50_AlpineTunnel", RoadTier::MOTORWAY, {{4600.0,420.0,6200.0},{5800.0,468.0,6200.0}}, false, true, 80.0);
+        {1200.0,2520.0},{1600.0,3050.0},{2400.0,3950.0},{3300.0,4900.0},{4050.0,5850.0},{4420.0,6200.0},{4600.0,6200.0}
+    }, world, true, 70.0, true, 420.0, 22.0);
+    addExplicitElevRoute("E50_AlpineTunnel", RoadTier::MOTORWAY, {{4600.0,420.0,6200.0},{5800.0,468.0,6200.0}}, false, true, 22.0);
     addSplineRoute("E50_EastPass", RoadTier::ALPINE_PASS, {
-        {5800.0,6200.0},{6700.0,6400.0},{7700.0,7200.0},{8400.0,8200.0}
-    }, world, 468.0, true, 80.0);
+        {5800.0,6200.0},{6150.0,6220.0},{6700.0,6400.0},{7700.0,7200.0},{8400.0,8200.0}
+    }, world, true, 468.0, false, 0.0, 22.0);
 
-    addSplineRoute("M1_North", RoadTier::MOTORWAY, {{0.0,-8200.0},{0.0,-4500.0},{0.0,-1200.0},{0.0,0.0},{0.0,1980.0}}, world, 0.0, false, 80.0);
-    addExplicitElevRoute("M1_RiverViaduct", RoadTier::MOTORWAY, {{0.0,48.0,1980.0},{0.0,48.0,2260.0}}, true, false, 60.0);
-    addSplineRoute("M1_South", RoadTier::MOTORWAY, {{0.0,2260.0},{0.0,4500.0},{0.0,8200.0}}, world, 48.0, true, 80.0);
+    addSplineRoute("M1_North", RoadTier::MOTORWAY, {{0.0,-8200.0},{0.0,-4500.0},{0.0,-1200.0},{0.0,0.0},{0.0,1980.0}}, world, false, 0.0, true, 48.0, 22.0);
+    addExplicitElevRoute("M1_RiverViaduct", RoadTier::MOTORWAY, {{0.0,48.0,1980.0},{0.0,48.0,2260.0}}, true, false, 20.0);
+    addSplineRoute("M1_South", RoadTier::MOTORWAY, {{0.0,2260.0},{0.0,4500.0},{0.0,8200.0}}, world, true, 48.0, false, 0.0, 22.0);
 
-    addSplineRoute("Coastal_South", RoadTier::ARTERIAL, {{-5960.0,-7200.0},{-5960.0,-3800.0},{-5960.0,-100.0},{-5960.0,1380.0}}, world, 0.0, false, 80.0);
-    addExplicitElevRoute("Coastal_CausewayBridge", RoadTier::ARTERIAL, {{-5960.0,26.0,1380.0},{-5960.0,26.0,1620.0}}, true, false, 45.0);
-    addSplineRoute("Coastal_North", RoadTier::ARTERIAL, {{-5960.0,1620.0},{-5960.0,4600.0},{-5960.0,7800.0}}, world, 26.0, true, 80.0);
+    addSplineRoute("Coastal_South", RoadTier::ARTERIAL, {{-5960.0,-7200.0},{-5960.0,-3800.0},{-5960.0,-100.0},{-5960.0,1380.0}}, world, false, 0.0, true, 26.0, 22.0);
+    addExplicitElevRoute("Coastal_CausewayBridge", RoadTier::ARTERIAL, {{-5960.0,26.0,1380.0},{-5960.0,26.0,1620.0}}, true, false, 20.0);
+    addSplineRoute("Coastal_North", RoadTier::ARTERIAL, {{-5960.0,1620.0},{-5960.0,4600.0},{-5960.0,7800.0}}, world, true, 26.0, false, 0.0, 22.0);
 
     addSplineRoute("Continental_Orbital_South", RoadTier::MOTORWAY, {
         {-5600.0,1360.0},{-5600.0,-2200.0},{-4200.0,-5200.0},{-1800.0,-6600.0},
-        {1400.0,-6600.0},{4200.0,-4800.0},{5600.0,-1800.0},{5600.0,1600.0},{4000.0,2200.0},{2350.0,2680.0}
-    }, world, 0.0, false, 110.0);
-    addExplicitElevRoute("Orbital_EastBridge", RoadTier::MOTORWAY, {{2350.0,112.0,2680.0},{2350.0,112.0,3020.0}}, true, false, 60.0);
+        {1400.0,-6600.0},{4200.0,-4800.0},{5600.0,-1800.0},{5600.0,1600.0},{4000.0,2200.0},{2350.0,2500.0},{2350.0,2680.0}
+    }, world, true, 28.0, true, 112.0, 28.0);
+    addExplicitElevRoute("Orbital_EastBridge", RoadTier::MOTORWAY, {{2350.0,112.0,2680.0},{2350.0,112.0,3020.0}}, true, false, 20.0);
     addSplineRoute("Continental_Orbital_North", RoadTier::MOTORWAY, {
         {2350.0,3020.0},{2600.0,4800.0},{1800.0,6200.0},{0.0,6800.0},
         {-2400.0,6500.0},{-4400.0,5200.0},{-5600.0,3400.0},{-5600.0,1680.0}
-    }, world, 112.0, true, 110.0);
-    addExplicitElevRoute("Orbital_WestBridge", RoadTier::MOTORWAY, {{-5600.0,28.0,1680.0},{-5600.0,28.0,1360.0}}, true, false, 60.0);
+    }, world, true, 112.0, true, 28.0, 28.0);
+    addExplicitElevRoute("Orbital_WestBridge", RoadTier::MOTORWAY, {{-5600.0,28.0,1680.0},{-5600.0,28.0,1360.0}}, true, false, 20.0);
 
     std::vector<std::pair<double, double>> innerRing;
     innerRing.reserve(25);
@@ -644,19 +896,19 @@ void RoadNetwork::build(const ContinentalTerrainWorld& world) {
         const double ang = i * (2.0 * kPi / 24.0);
         innerRing.emplace_back(std::cos(ang) * 1150.0, std::sin(ang) * 1150.0);
     }
-    addSplineRoute("Metro_Ring", RoadTier::ARTERIAL, innerRing, world, 0.0, false, 60.0);
+    addSplineRoute("Metro_Ring", RoadTier::ARTERIAL, innerRing, world, false, 0.0, false, 0.0, 22.0);
 
     for (int k = -4; k <= 4; ++k) {
         const double offset = k * 210.0;
         if (std::abs(offset) > 10.0) {
-            addSplineRoute("Metro_EW", RoadTier::CITY_STREET, {{-900.0, offset}, {900.0, offset}}, world, 0.0, false, 75.0);
-            addSplineRoute("Metro_NS", RoadTier::CITY_STREET, {{offset, -900.0}, {offset, 900.0}}, world, 0.0, false, 75.0);
+            addSplineRoute("Metro_EW", RoadTier::CITY_STREET, {{-900.0, offset}, {900.0, offset}}, world, false, 0.0, false, 0.0, 25.0);
+            addSplineRoute("Metro_NS", RoadTier::CITY_STREET, {{offset, -900.0}, {offset, 900.0}}, world, false, 0.0, false, 0.0, 25.0);
         }
     }
 
-    addSplineRoute("Airport_Connector", RoadTier::ARTERIAL, {{-2400.0,-3000.0},{-2400.0,-3300.0}}, world, 0.0, false, 60.0);
-    addSplineRoute("South_Foothill_Link", RoadTier::ARTERIAL, {{1200.0,1200.0},{2600.0,2000.0},{4000.0,3000.0}}, world, 0.0, false, 90.0);
-    addSplineRoute("North_Farmland_Loop", RoadTier::ARTERIAL, {{-5600.0,3200.0},{-2600.0,2900.0},{0.0,3600.0},{1600.0,3700.0},{2350.0,3020.0}}, world, 0.0, false, 90.0);
+    addSplineRoute("Airport_Connector", RoadTier::ARTERIAL, {{-2400.0,-3000.0},{-2400.0,-3300.0}}, world, false, 0.0, true, HubAirport::kElevationY, 22.0);
+    addSplineRoute("South_Foothill_Link", RoadTier::ARTERIAL, {{1200.0,1200.0},{2600.0,2000.0},{4000.0,3000.0}}, world, false, 0.0, false, 0.0, 28.0);
+    addSplineRoute("North_Farmland_Loop", RoadTier::ARTERIAL, {{-5600.0,3200.0},{-2600.0,2900.0},{0.0,3600.0},{1600.0,3700.0},{2350.0,3020.0}}, world, false, 0.0, true, 112.0, 28.0);
 
     const std::vector<std::vector<std::pair<double, double>>> dirtLanes = {
         {{-4800.0,-2200.0},{-3200.0,-2000.0},{-1800.0,-2200.0}},
@@ -667,13 +919,13 @@ void RoadNetwork::build(const ContinentalTerrainWorld& world) {
         {{1800.0,4200.0},{3200.0,4400.0},{3720.0,4080.0}}
     };
     for (size_t i = 0; i < dirtLanes.size(); ++i) {
-        addSplineRoute("Rural_Dirt", RoadTier::RURAL_DIRT, dirtLanes[i], world, 0.0, false, 85.0);
+        addSplineRoute("Rural_Dirt", RoadTier::RURAL_DIRT, dirtLanes[i], world, false, 0.0, false, 0.0, 28.0);
     }
 
     addSplineRoute("Alpine_Switchbacks", RoadTier::ALPINE_PASS, {
-        {4000.0,3000.0},{5100.0,3400.0},{5900.0,4000.0},{5400.0,4600.0},
-        {6300.0,5100.0},{5900.0,5700.0},{6200.0,6200.0},{7300.0,6700.0},{7000.0,7400.0}
-    }, world, 0.0, false, 80.0);
+        {4000.0,3000.0},{5000.0,3400.0},{5750.0,3950.0},{5550.0,4650.0},
+        {6250.0,5100.0},{5950.0,5700.0},{6250.0,6200.0},{7200.0,6700.0},{7000.0,7400.0}
+    }, world, false, 0.0, false, 0.0, 22.0);
 
     for (size_t i = 0; i < segments.size(); ++i) {
         const auto& s = segments[i];
@@ -694,38 +946,68 @@ void RoadNetwork::build(const ContinentalTerrainWorld& world) {
 void RoadNetwork::addSplineRoute(const std::string& name, RoadTier tier,
                                  const std::vector<std::pair<double, double>>& waypoints,
                                  const ContinentalTerrainWorld& world,
-                                 double forcedStartY, bool hasForcedStart, double stepLenM) {
+                                 bool hasForcedStart, double forcedStartY,
+                                 bool hasForcedEnd, double forcedEndY,
+                                 double stepLenM) {
     if (waypoints.size() < 2) return;
     std::vector<std::array<double, 3>> sampled;
     auto sampleGround = [&](double px, double pz) {
         const double raw = world.sampleBasePlusHydrology(px, pz);
         return (px < -5850.0) ? std::max(raw, 2.4) : std::max(raw, 3.2);
     };
-    for (size_t i = 0; i + 1 < waypoints.size(); ++i) {
-        const double ax = waypoints[i].first, az = waypoints[i].second;
-        const double bx = waypoints[i + 1].first, bz = waypoints[i + 1].second;
-        const double len = std::sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az));
-        const int steps = std::max(1, static_cast<int>(len / stepLenM));
+
+    const size_t n = waypoints.size();
+    for (size_t i = 0; i + 1 < n; ++i) {
+        const auto& p1 = waypoints[i];
+        const auto& p2 = waypoints[i + 1];
+        const auto p0 = (i > 0) ? waypoints[i - 1]
+                                : std::make_pair(2.0 * p1.first - p2.first, 2.0 * p1.second - p2.second);
+        const auto p3 = (i + 2 < n) ? waypoints[i + 2]
+                                    : std::make_pair(2.0 * p2.first - p1.first, 2.0 * p2.second - p1.second);
+
+        const double len = dist2D(p1.first, p1.second, p2.first, p2.second);
+        const int steps = std::max(2, static_cast<int>(std::ceil(len / stepLenM)));
         for (int s = 0; s < steps; ++s) {
-            const double t = static_cast<double>(s) / steps;
-            const double px = ax + (bx - ax) * t, pz = az + (bz - az) * t;
-            sampled.push_back({px, sampleGround(px, pz), pz});
+            const double t = static_cast<double>(s) / static_cast<double>(steps);
+            const auto pt = (n >= 3) ? catmullRom2D(p0, p1, p2, p3, t)
+                                     : std::make_pair(p1.first + (p2.first - p1.first) * t,
+                                                      p1.second + (p2.second - p1.second) * t);
+            sampled.push_back({pt.first, sampleGround(pt.first, pt.second), pt.second});
         }
     }
     const auto& last = waypoints.back();
     sampled.push_back({last.first, sampleGround(last.first, last.second), last.second});
-    if (hasForcedStart && !sampled.empty()) sampled[0][1] = forcedStartY;
+    if (sampled.empty()) return;
 
-    for (int iter = 0; iter < 6; ++iter) {
-        for (size_t i = 1; i < sampled.size(); ++i) {
-            const auto& prev = sampled[i - 1];
-            auto& curr = sampled[i];
-            const double dx = curr[0] - prev[0], dz = curr[2] - prev[2];
-            const double hDist = std::max(1.0, std::sqrt(dx * dx + dz * dz));
-            const double maxDy = hDist * 0.075;
-            curr[1] = std::clamp(curr[1], prev[1] - maxDy, prev[1] + maxDy);
+    if (hasForcedStart) sampled.front()[1] = forcedStartY;
+    if (hasForcedEnd)   sampled.back()[1]  = forcedEndY;
+
+    // Max allowable grade per road tier (real-world European motorway <= 7.8%, Alpine pass <= 8.5%)
+    const double maxSlope = (tier == RoadTier::ALPINE_PASS) ? 0.085 : 0.078;
+
+    // Bidirectional longitudinal grade clamp + interior vertical smoothing preserving pinned endpoints
+    for (int iter = 0; iter < 36; ++iter) {
+        if (hasForcedStart) sampled.front()[1] = forcedStartY;
+        if (hasForcedEnd)   sampled.back()[1]  = forcedEndY;
+
+        for (size_t i = 1; i + 1 < sampled.size(); ++i) {
+            sampled[i][1] = sampled[i][1] * 0.65 + (sampled[i - 1][1] + sampled[i + 1][1]) * 0.175;
         }
+        for (size_t i = 1; i < sampled.size(); ++i) {
+            const double hDist = std::max(1.0, dist2D(sampled[i][0], sampled[i][2], sampled[i - 1][0], sampled[i - 1][2]));
+            const double maxDy = hDist * maxSlope;
+            sampled[i][1] = std::clamp(sampled[i][1], sampled[i - 1][1] - maxDy, sampled[i - 1][1] + maxDy);
+        }
+        if (hasForcedEnd) sampled.back()[1] = forcedEndY;
+        for (int i = static_cast<int>(sampled.size()) - 2; i >= 0; --i) {
+            const double hDist = std::max(1.0, dist2D(sampled[i][0], sampled[i][2], sampled[i + 1][0], sampled[i + 1][2]));
+            const double maxDy = hDist * maxSlope;
+            sampled[i][1] = std::clamp(sampled[i][1], sampled[i + 1][1] - maxDy, sampled[i + 1][1] + maxDy);
+        }
+        if (hasForcedStart) sampled.front()[1] = forcedStartY;
+        if (hasForcedEnd)   sampled.back()[1]  = forcedEndY;
     }
+
     emitPolySegments(name, tier, sampled, false, false);
 }
 
@@ -834,7 +1116,7 @@ bool RoadNetwork::buildCellRoadMesh(double cellOriginX, double cellOriginZ, doub
             for (int32_t segId : buckets_[cz * kGridCells + cx]) {
                 if (!emitted.insert(segId).second) continue;
                 const auto& s = segments[segId];
-                if (s.x0 < cellOriginX || s.x0 >= cellOriginX + cellSizeM || s.z0 < cellOriginZ || s.z0 >= cellOriginZ + cellSizeM) continue;
+                if (!isSegmentOwnedByCell(s.x0, s.z0, s.x1, s.z1, cellOriginX, cellOriginZ, cellSizeM)) continue;
                 const auto& spec = roadTierSpec(s.tier);
                 const float hw = spec.halfWidthM, sh = hw + spec.shoulderM, skirtOut = sh + 2.8f;
                 const float lx0 = static_cast<float>(s.x0 - cellOriginX), ly0 = static_cast<float>(s.y0 + 0.12), lz0 = static_cast<float>(s.z0 - cellOriginZ);
@@ -909,15 +1191,20 @@ void RailNetwork::build(const ContinentalTerrainWorld& world) {
         {-2900.0, 6600.0}, {-4900.0, 4900.0}, {-5650.0, 2400.0}
     };
     std::vector<std::array<double, 3>> sampled;
-    for (size_t i = 0; i + 1 < waypoints.size(); ++i) {
-        const double ax = waypoints[i].first, az = waypoints[i].second;
-        const double bx = waypoints[i + 1].first, bz = waypoints[i + 1].second;
-        const double dist = std::sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az));
-        const int steps = std::max(1, static_cast<int>(dist / 45.0));
+    const size_t rn = waypoints.size();
+    for (size_t i = 0; i + 1 < rn; ++i) {
+        const auto& p1 = waypoints[i];
+        const auto& p2 = waypoints[i + 1];
+        const auto p0 = (i > 0) ? waypoints[i - 1]
+                                : std::make_pair(2.0 * p1.first - p2.first, 2.0 * p1.second - p2.second);
+        const auto p3 = (i + 2 < rn) ? waypoints[i + 2]
+                                     : std::make_pair(2.0 * p2.first - p1.first, 2.0 * p2.second - p1.second);
+        const double dist = dist2D(p1.first, p1.second, p2.first, p2.second);
+        const int steps = std::max(2, static_cast<int>(std::ceil(dist / 35.0)));
         for (int s = 0; s < steps; ++s) {
-            const double t = static_cast<double>(s) / steps;
-            const double px = ax + (bx - ax) * t, pz = az + (bz - az) * t;
-            sampled.push_back({px, std::max(3.0, world.sampleTerrainBeforeRail(px, pz)), pz});
+            const double t = static_cast<double>(s) / static_cast<double>(steps);
+            const auto pt = catmullRom2D(p0, p1, p2, p3, t);
+            sampled.push_back({pt.first, std::max(3.0, world.sampleTerrainBeforeRail(pt.first, pt.second)), pt.second});
         }
     }
     sampled.push_back({waypoints.back().first, std::max(3.0, world.sampleTerrainBeforeRail(waypoints.back().first, waypoints.back().second)), waypoints.back().second});
@@ -1026,7 +1313,7 @@ bool RailNetwork::buildCellRailMesh(double cellOriginX, double cellOriginZ, doub
             for (int32_t segId : buckets_[cz * kGridCells + cx]) {
                 if (!emitted.insert(segId).second) continue;
                 const auto& s = segments[segId];
-                if (s.x0 < cellOriginX || s.x0 >= cellOriginX + cellSizeM || s.z0 < cellOriginZ || s.z0 >= cellOriginZ + cellSizeM) continue;
+                if (!isSegmentOwnedByCell(s.x0, s.z0, s.x1, s.z1, cellOriginX, cellOriginZ, cellSizeM)) continue;
                 const float lx0 = static_cast<float>(s.x0 - cellOriginX), ly0 = static_cast<float>(s.y0 + kBallastHeightM), lz0 = static_cast<float>(s.z0 - cellOriginZ);
                 const float lx1 = static_cast<float>(s.x1 - cellOriginX), ly1 = static_cast<float>(s.y1 + kBallastHeightM), lz1 = static_cast<float>(s.z1 - cellOriginZ);
                 const float rx = static_cast<float>(s.rightX), rz = static_cast<float>(s.rightZ);
@@ -1122,12 +1409,13 @@ namespace HubSeaport {
 bool isInsideQuay(double x, double z) {
     return x >= kQuayMinX && x <= kQuayMaxX && z >= kQuayMinZ && z <= kQuayMaxZ;
 }
-double sampleRampYOrNaN(double x, double z) {
+bool sampleRampY(double x, double z, double& outY) {
     if (x >= kRampMinX && x <= kQuayMinX && z >= -60.0 && z <= 40.0) {
         const double t = std::clamp((x - kRampMinX) / (kQuayMinX - kRampMinX), 0.0, 1.0);
-        return WorldNoise::lerp(1.2, kQuayY, t);
+        outY = WorldNoise::lerp(1.2, kQuayY, t);
+        return true;
     }
-    return std::numeric_limits<double>::quiet_NaN();
+    return false;
 }
 double applyQuayGrading(double x, double z, double terrainY) {
     return isInsideQuay(x, z) ? kQuayY : terrainY;
@@ -1303,50 +1591,79 @@ void WorldPartitionManager::enforceMemoryBudgets() {
 // ContinentalTerrainWorld
 // =========================================================================
 ContinentalTerrainWorld::ContinentalTerrainWorld() {
+    buildNetworks();
+}
+
+ContinentalTerrainWorld::ContinentalTerrainWorld(bool buildImmediately) {
+    if (buildImmediately) {
+        buildNetworks();
+    }
+}
+
+void ContinentalTerrainWorld::buildNetworks() {
     roadNetwork.build(*this);
     railNetwork.build(*this);
 }
 
+bool ContinentalTerrainWorld::loadDemFromMemory(const uint8_t* data, size_t len) {
+    if (!europeDem.loadFromMemory(data, len)) return false;
+    buildNetworks();
+    return true;
+}
+
+bool ContinentalTerrainWorld::loadDemFromFile(const char* path) {
+    if (!europeDem.loadFromFile(path)) return false;
+    buildNetworks();
+    return true;
+}
+
 double ContinentalTerrainWorld::sampleBaseRelief(double x, double z) const {
-    const double macroHills = (WorldNoise::fbm(x * 0.00028 + 11.3, z * 0.00028 - 4.7, 4) - 0.45) * 75.0;
-    const double rolling = (WorldNoise::fbm(x * 0.0014, z * 0.0014, 3) - 0.5) * 18.0;
-    double h = 16.0 + macroHills + rolling;
+    double h = 0.0;
+    if (europeDem.isLoaded()) {
+        // Real Copernicus GLO-30-scale European DEM base elevation + fine rock micro-relief
+        h = europeDem.sampleBicubic(x, z);
+        const double micro = (WorldNoise::fbm(x * 0.0022, z * 0.0022, 2) - 0.5) * 4.5;
+        const double alpineBoost = WorldNoise::smoothstep(200.0, 1200.0, h);
+        h += micro * (0.35 + alpineBoost * 1.4);
+    } else {
+        const double macroHills = (WorldNoise::fbm(x * 0.00028 + 11.3, z * 0.00028 - 4.7, 4) - 0.45) * 75.0;
+        const double rolling = (WorldNoise::fbm(x * 0.0014, z * 0.0014, 3) - 0.5) * 18.0;
+        h = 16.0 + macroHills + rolling;
 
-    const double metroDist = std::sqrt(x * x + z * z);
-    if (metroDist < 1450.0) {
-        h = WorldNoise::lerp(h, 14.0, 1.0 - WorldNoise::smoothstep(750.0, 1450.0, metroDist));
+        const double metroDist = std::sqrt(x * x + z * z);
+        if (metroDist < 1450.0) {
+            h = WorldNoise::lerp(h, 14.0, 1.0 - WorldNoise::smoothstep(750.0, 1450.0, metroDist));
+        }
+
+        const double alpineMaskX = WorldNoise::smoothstep(2200.0, 4800.0, x);
+        const double alpineMaskZ = WorldNoise::smoothstep(2600.0, 5400.0, z);
+        const double alpineRegion = std::max(alpineMaskX * 0.65, alpineMaskX * alpineMaskZ);
+        if (alpineRegion > 0.001) {
+            const double ridged = WorldNoise::ridgedFbm(x * 0.00055 + 3.1, z * 0.00055 + 7.9, 5);
+            const double cliffNoise = WorldNoise::ridgedFbm(x * 0.0019, z * 0.0019, 3) * 180.0;
+            h += alpineRegion * (420.0 + ridged * 1380.0 + cliffNoise);
+        }
+
+        h += peakGauss(x, z, 6800.0, 7800.0, 1450.0, 2800.0 - std::max(h, 500.0));
+        h += peakGauss(x, z, 8400.0, 5400.0, 1300.0, 2720.0 - std::max(h, 500.0));
+        h += peakGauss(x, z, 5400.0, 8800.0, 1200.0, 2660.0 - std::max(h, 500.0));
+
+        const double dMont = dist2D(x, z, 6800.0, 7800.0);
+        if (dMont < 1600.0) {
+            const double ridgeDetail = WorldNoise::ridgedFbm(x * 0.0024, z * 0.0024, 3) * 65.0;
+            h = std::max(h, 2765.0 + ridgeDetail - (dMont * dMont) / (1600.0 * 1600.0) * 1450.0);
+        }
+        const double dMatt = dist2D(x, z, 8400.0, 5400.0);
+        if (dMatt < 1400.0) {
+            const double ridgeDetail = WorldNoise::ridgedFbm(x * 0.0026 + 5.0, z * 0.0026, 3) * 55.0;
+            h = std::max(h, 2690.0 + ridgeDetail - (dMatt * dMatt) / (1400.0 * 1400.0) * 1380.0);
+        }
     }
 
-    const double alpineMaskX = WorldNoise::smoothstep(2200.0, 4800.0, x);
-    const double alpineMaskZ = WorldNoise::smoothstep(2600.0, 5400.0, z);
-    const double alpineRegion = std::max(alpineMaskX * 0.65, alpineMaskX * alpineMaskZ);
-    if (alpineRegion > 0.001) {
-        const double ridged = WorldNoise::ridgedFbm(x * 0.00055 + 3.1, z * 0.00055 + 7.9, 5);
-        const double cliffNoise = WorldNoise::ridgedFbm(x * 0.0019, z * 0.0019, 3) * 180.0;
-        h += alpineRegion * (420.0 + ridged * 1380.0 + cliffNoise);
+    // Apply clean oriented tunnel mountain overhead & narrow approach trenches (ZERO giant craters)
+    for (const auto& t : tunnelBridgeManager.tunnels) {
+        h = t.applyPortalAndMassifProfile(x, z, h);
     }
-
-    h += peakGauss(x, z, 6800.0, 7800.0, 1450.0, 2800.0 - std::max(h, 500.0));
-    h += peakGauss(x, z, 8400.0, 5400.0, 1300.0, 2720.0 - std::max(h, 500.0));
-    h += peakGauss(x, z, 5400.0, 8800.0, 1200.0, 2660.0 - std::max(h, 500.0));
-
-    const double dMont = dist2D(x, z, 6800.0, 7800.0);
-    if (dMont < 1600.0) {
-        const double ridgeDetail = WorldNoise::ridgedFbm(x * 0.0024, z * 0.0024, 3) * 65.0;
-        h = std::max(h, 2765.0 + ridgeDetail - (dMont * dMont) / (1600.0 * 1600.0) * 1450.0);
-    }
-    const double dMatt = dist2D(x, z, 8400.0, 5400.0);
-    if (dMatt < 1400.0) {
-        const double ridgeDetail = WorldNoise::ridgedFbm(x * 0.0026 + 5.0, z * 0.0026, 3) * 55.0;
-        h = std::max(h, 2690.0 + ridgeDetail - (dMatt * dMatt) / (1400.0 * 1400.0) * 1380.0);
-    }
-
-    const double wMouthD = dist2D(x, z, 4600.0, 6200.0);
-    if (wMouthD < 260.0) h = WorldNoise::lerp(h, 420.0, 1.0 - WorldNoise::smoothstep(35.0, 260.0, wMouthD));
-    const double eMouthD = dist2D(x, z, 5800.0, 6200.0);
-    if (eMouthD < 260.0) h = WorldNoise::lerp(h, 468.0, 1.0 - WorldNoise::smoothstep(35.0, 260.0, eMouthD));
-    const double tunnelMidD = dist2D(x, z, 5200.0, 6200.0);
-    if (tunnelMidD < 520.0) h = std::max(h, 444.0 + (1.0 - WorldNoise::smoothstep(180.0, 520.0, tunnelMidD)) * 620.0);
 
     const double coastX = hydrology.coastlineXAtZ(z);
     if (x < coastX) h = 1.5;
@@ -1391,19 +1708,20 @@ void ContinentalTerrainWorld::sampleTerrainNormal(double x, double z, float* out
 bool ContinentalTerrainWorld::sampleGroundSurface(double x, double z, double refY, int32_t layerMask, GroundHit& outHit) const {
     outHit.reset();
     const double terrainY = sampleTerrainHeight(x, z);
-    const double effectiveRefY = std::isnan(refY) ? std::max(terrainY + 2.0, 100.0) : refY;
+    const bool hasValidRefY = std::isfinite(refY) && refY > -1e6;
+    const double effectiveRefY = hasValidRefY ? refY : std::max(terrainY + 2.0, 100.0);
 
     if ((layerMask & GroundLayerMask::TUNNEL) != 0) {
-        const double td = tunnelBridgeManager.sampleTunnelDeckOrNaN(x, z, effectiveRefY);
-        if (!std::isnan(td)) {
+        double td = 0.0;
+        if (tunnelBridgeManager.sampleTunnelDeck(x, z, effectiveRefY, td)) {
             outHit.hit = true; outHit.hitY = td; outHit.surfaceType = SurfaceType::CONCRETE;
             outHit.frictionMu = surfaceTypeFriction(SurfaceType::CONCRETE); outHit.inTunnel = true;
             return true;
         }
     }
     if ((layerMask & GroundLayerMask::BRIDGE) != 0) {
-        const double bd = tunnelBridgeManager.sampleBridgeDeckOrNaN(x, z, effectiveRefY);
-        if (!std::isnan(bd)) {
+        double bd = 0.0;
+        if (tunnelBridgeManager.sampleBridgeDeck(x, z, effectiveRefY, bd)) {
             outHit.hit = true; outHit.hitY = bd; outHit.surfaceType = SurfaceType::ASPHALT_DRY;
             outHit.frictionMu = surfaceTypeFriction(SurfaceType::ASPHALT_DRY); outHit.onBridge = true;
             return true;
@@ -1416,8 +1734,8 @@ bool ContinentalTerrainWorld::sampleGroundSurface(double x, double z, double ref
             outHit.frictionMu = surfaceTypeFriction(st); outHit.onRunwayOrQuay = true;
             return true;
         }
-        const double rampY = HubSeaport::sampleRampYOrNaN(x, z);
-        if (!std::isnan(rampY)) {
+        double rampY = 0.0;
+        if (HubSeaport::sampleRampY(x, z, rampY)) {
             outHit.hit = true; outHit.hitY = rampY; outHit.surfaceType = SurfaceType::STEEL_DECK;
             outHit.frictionMu = surfaceTypeFriction(SurfaceType::STEEL_DECK); outHit.onRunwayOrQuay = true;
             return true;
@@ -1501,19 +1819,28 @@ void ContinentalTerrainWorld::buildQuantizedTerrainCellMesh(double cellOriginX, 
     }
 
     std::vector<float> verts(vCount * 10);
-    float normTmp[3];
+    const int stride = cols + 1;
+    const float twoStep = static_cast<float>(2.0 * stepM);
     for (int iz = 0; iz <= cols; ++iz) {
         const double wz = cellOriginZ + iz * stepM;
         for (int ix = 0; ix <= cols; ++ix) {
             const double wx = cellOriginX + ix * stepM;
-            const int idx = iz * (cols + 1) + ix;
-            sampleTerrainNormal(wx, wz, normTmp);
+            const int idx = iz * stride + ix;
+            const double hL = (ix > 0) ? rawHeights[idx - 1] : sampleTerrainHeight(wx - stepM, wz);
+            const double hR = (ix < cols) ? rawHeights[idx + 1] : sampleTerrainHeight(wx + stepM, wz);
+            const double hD = (iz > 0) ? rawHeights[idx - stride] : sampleTerrainHeight(wx, wz - stepM);
+            const double hU = (iz < cols) ? rawHeights[idx + stride] : sampleTerrainHeight(wx, wz + stepM);
+            const float nx = static_cast<float>(hL - hR);
+            const float ny = twoStep;
+            const float nz = static_cast<float>(hD - hU);
+            const float invLen = 1.0f / std::max(1e-5f, std::sqrt(nx * nx + ny * ny + nz * nz));
+
             const auto crop = FarmlandGenerator::sampleCropParcel(wx, wz);
             const int base = idx * 10;
             verts[base + 0] = static_cast<float>(wx - cellOriginX);
             verts[base + 1] = static_cast<float>(rawHeights[idx]);
             verts[base + 2] = static_cast<float>(wz - cellOriginZ);
-            verts[base + 3] = normTmp[0]; verts[base + 4] = normTmp[1]; verts[base + 5] = normTmp[2];
+            verts[base + 3] = nx * invLen; verts[base + 4] = ny * invLen; verts[base + 5] = nz * invLen;
             verts[base + 6] = crop.r; verts[base + 7] = crop.g; verts[base + 8] = crop.b; verts[base + 9] = 1.0f;
         }
     }
@@ -1540,21 +1867,38 @@ void ContinentalTerrainWorld::buildQuantizedTerrainCellMesh(double cellOriginX, 
 void ContinentalTerrainWorld::buildFarContinentalTerrainMesh(RichMeshData& outMesh) const {
     const double stepM = 400.0;
     const int cols = 50;
-    const int vCount = (cols + 1) * (cols + 1);
-    std::vector<float> verts(vCount * 10);
-    float normTmp[3];
+    const int stride = cols + 1;
+    const int vCount = stride * stride;
+    std::vector<double> rawHeights(vCount);
     for (int iz = 0; iz <= cols; ++iz) {
         const double wz = -10000.0 + iz * stepM;
         for (int ix = 0; ix <= cols; ++ix) {
             const double wx = -10000.0 + ix * stepM;
-            const double h = sampleTerrainHeight(wx, wz);
-            sampleTerrainNormal(wx, wz, normTmp);
+            rawHeights[iz * stride + ix] = sampleTerrainHeight(wx, wz);
+        }
+    }
+    std::vector<float> verts(vCount * 10);
+    const float twoStep = static_cast<float>(2.0 * stepM);
+    for (int iz = 0; iz <= cols; ++iz) {
+        const double wz = -10000.0 + iz * stepM;
+        for (int ix = 0; ix <= cols; ++ix) {
+            const double wx = -10000.0 + ix * stepM;
+            const int idx = iz * stride + ix;
+            const double h = rawHeights[idx];
+            const double hL = rawHeights[iz * stride + std::max(0, ix - 1)];
+            const double hR = rawHeights[iz * stride + std::min(cols, ix + 1)];
+            const double hD = rawHeights[std::max(0, iz - 1) * stride + ix];
+            const double hU = rawHeights[std::min(cols, iz + 1) * stride + ix];
+            const float nx = static_cast<float>(hL - hR);
+            const float ny = twoStep;
+            const float nz = static_cast<float>(hD - hU);
+            const float invLen = 1.0f / std::max(1e-5f, std::sqrt(nx * nx + ny * ny + nz * nz));
             const auto crop = FarmlandGenerator::sampleCropParcel(wx, wz);
-            const int base = (iz * (cols + 1) + ix) * 10;
+            const int base = idx * 10;
             verts[base + 0] = static_cast<float>(wx);
             verts[base + 1] = static_cast<float>(h);
             verts[base + 2] = static_cast<float>(wz);
-            verts[base + 3] = normTmp[0]; verts[base + 4] = normTmp[1]; verts[base + 5] = normTmp[2];
+            verts[base + 3] = nx * invLen; verts[base + 4] = ny * invLen; verts[base + 5] = nz * invLen;
             verts[base + 6] = crop.r; verts[base + 7] = crop.g; verts[base + 8] = crop.b; verts[base + 9] = 1.0f;
         }
     }
@@ -1590,7 +1934,7 @@ bool ContinentalTerrainWorld::isClearForPropPlacement(double wx, double wz, doub
             if (rails.onRailCorridor || rails.distanceM < 10.0) return false;
         }
         if (HubAirport::isInsideRunwayPad(px, pz) || HubAirport::isInsideApronOrTaxiway(px, pz)) return false;
-        if (!sampleGroundSurface(px, pz, std::numeric_limits<double>::quiet_NaN(), GroundLayerMask::ALL_WITH_WATER, gh)) return false;
+        if (!sampleGroundSurface(px, pz, kNoRefY, GroundLayerMask::ALL_WITH_WATER, gh)) return false;
         if (gh.waterDepthM > 0.01f || gh.onBridge || gh.inTunnel) return false;
     }
     return true;

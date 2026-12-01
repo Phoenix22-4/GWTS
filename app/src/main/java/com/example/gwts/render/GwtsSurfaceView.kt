@@ -21,15 +21,11 @@ class GwtsSurfaceView(
 
     val gwtsRenderer: GwtsRenderer
 
-    private var lastTouchX = 0f
-    private var lastTouchY = 0f
-    private var isDragging = false
-
     private val scaleDetector = ScaleGestureDetector(
         context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
-                val zoomDelta = (1.0f - detector.scaleFactor) * 40.0
+                val zoomDelta = (1.0f - detector.scaleFactor) * 48.0
                 bridge.inputRing.tryPush(InputActionType.ZOOM_DELTA, arg0 = zoomDelta)
                 return true
             }
@@ -37,12 +33,17 @@ class GwtsSurfaceView(
     )
 
     init {
-        setZOrderOnTop(true)
         setEGLContextClientVersion(3)
         preserveEGLContextOnPause = true
         gwtsRenderer = GwtsRenderer(context, bridge)
         setRenderer(gwtsRenderer)
         renderMode = RENDERMODE_CONTINUOUSLY
+        bridge.inputRing.tryPush(
+            InputActionType.SET_DISPLAY_METRICS,
+            arg0 = context.resources.displayMetrics.density.toDouble(),
+            arg1 = 0.0,
+            arg2 = 0.0
+        )
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -62,7 +63,9 @@ class GwtsSurfaceView(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        scaleDetector.onTouchEvent(event)
+        if (event.pointerCount >= 2) {
+            scaleDetector.onTouchEvent(event)
+        }
         val action = event.actionMasked
         val index = event.actionIndex
         val id = event.getPointerId(index)
@@ -74,13 +77,15 @@ class GwtsSurfaceView(
                 bridge.inputRing.tryPush(InputActionType.TOUCH_DOWN, arg0 = x, arg1 = y, intArg = id)
             }
             MotionEvent.ACTION_MOVE -> {
-                for (i in 0 until event.pointerCount) {
-                    bridge.inputRing.tryPush(
-                        InputActionType.TOUCH_MOVE,
-                        arg0 = event.getX(i).toDouble(),
-                        arg1 = event.getY(i).toDouble(),
-                        intArg = event.getPointerId(i)
-                    )
+                if (event.pointerCount == 1 || !scaleDetector.isInProgress) {
+                    for (i in 0 until event.pointerCount) {
+                        bridge.inputRing.tryPush(
+                            InputActionType.TOUCH_MOVE,
+                            arg0 = event.getX(i).toDouble(),
+                            arg1 = event.getY(i).toDouble(),
+                            intArg = event.getPointerId(i)
+                        )
+                    }
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {

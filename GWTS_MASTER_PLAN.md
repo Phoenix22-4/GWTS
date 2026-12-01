@@ -12,11 +12,11 @@
 - **World Scale:** Continuous **20 km × 20 km (400 km²)** European multi-biome landmass with motorways, cities, farms, forests, 2,800 m snow-capped Alpine peaks, waterfalls, rivers, `-250 m` deep ocean abyss, tunnels, bridges, ports, airports, and grounded railways.
 - **Time Scale:** Real-world continuous ephemeris compressed to **1 real hour = 24 in-game hours** (1:24 scale, configurable for long-haul realism).
 
-### 0.2 Hybrid Engine Architecture & Runtime Pipeline
-- **Native C++20 Engine Core (`app/src/main/cpp/*.cpp` -> `libgwts_engine.so` via Android NDK r27c + CMake 3.22.1 + OpenGL ES 3.0):** Fixed-timestep loop (`EngineLoop`), double-precision `FloatingOrigin`, `SpatialGrid` two-level DDA + raycast kernel, `VirtualGeoEvaluator` (`zeux/meshoptimizer` normal-cone + Gribb-Hartmann 6-plane frustum culling), `ContinentalTerrainWorld`, `HydrologySystem`, `RoadNetwork`, `RailNetwork`, `TunnelAndBridgeManager`, `NativeShaderCache` (`sebh/UnrealEngineSkyAtmosphere` Hillaire Rayleigh/Mie + Filament TBDR ACES + Beer-Lambert `SingleLayerWater`), and `GwtsNativeEngine` GLES 3.0 TBDR RHI.
-- **Data-Driven Asset & Scripting Layer (`glTF 2.0 / .glb + KTX2 + .gwtmeshlet + JSON/Binary Registry`):** Replaces all primitive boxes with real-world meshes and PBR textures exported from Fab.com / Quixel Megascans / Poly Haven.
-- **Android Shell & Playable Game HUD (`Kotlin + Jetpack Compose + ViewModel + StateFlow + GLSurfaceView`):** Strictly manages Android lifecycle, EGL surface hosting (`GwtsRenderer` -> JNI `GwtsNativeEngine`), landscape orientation lock, virtual analog roam thumbstick, compass pill, collapsible Fast Travel / FPS Settings drawers, and opt-in telemetry overlay (not an editor).
-- **Lock-Free Native JNI Bridge:** Lock-free SPSC `NativeLockFreeInputRing` (`Compose/Touch -> JNI -> C++ Engine`) and double-buffered `NativeTelemetrySnapshot` (`C++ Engine -> JNI -> Compose`) ensuring zero UI-thread blocking or GC stutter.
+### 0.2 Pure Native C++20 Engine Core & Thin Android EGL/JNI Host
+- **Native C++20 Engine Core (`app/src/main/cpp/*.cpp` -> `libgwts_engine.so` via Android NDK r27c + CMake 3.22.1 + OpenGL ES 3.0 + zlib + AAssetManager):** Fixed-timestep loop (`EngineLoop`), double-precision `FloatingOrigin`, `SpatialGrid` two-level DDA + raycast kernel, `VirtualGeoEvaluator` (`zeux/meshoptimizer` normal-cone + Gribb-Hartmann 6-plane frustum culling), `EuropeDemAsset` zlib-compressed 16-bit European DEM (`europe_dem_20km.gwtdem`), `ContinentalTerrainWorld`, `HydrologySystem`, Catmull-Rom `RoadNetwork`, `RailNetwork`, `TunnelAndBridgeManager`, `NativeShaderCache` (`sebh/UnrealEngineSkyAtmosphere` Hillaire Rayleigh/Mie + Filament TBDR ACES + Beer-Lambert `SingleLayerWater`), `SlateHudRenderer` (`gwts_slate_hud.cpp` with embedded bitmap font, DPI + safe-area insets, ergonomic controls, and visible 3D player transit rig), and `GwtsNativeEngine` GLES 3.0 TBDR RHI.
+- **Data-Driven Asset & Scripting Layer (`glTF 2.0 / .glb + KTX2 + .gwtmeshlet + .gwtdem + Binary Registry`):** Replaces all primitive boxes with real-world meshes, Copernicus GLO-30-posting elevation tiles, and PBR textures exported from Fab.com / Quixel Megascans / Poly Haven.
+- **Thin Android Native Host (`MainActivity.kt`, `GwtsSurfaceView.kt`, `GwtsRenderer.kt`, `GwtsNativeEngine.kt`):** Strictly binds Android `ComponentActivity` edge-to-edge display-cutout insets, DPI scale, `AssetManager`, landscape `GLSurfaceView` EGL context, `Surface.setFrameRate`, `PowerManager.getThermalHeadroom`, and zero-copy multi-touch events into C++ (never running gameplay logic or a competing HUD in Kotlin).
+- **Lock-Free Native JNI Bridge:** Lock-free SPSC `NativeLockFreeInputRing` (`Android Touch/Insets/Assets -> JNI -> C++ Engine & Slate HUD`) and double-buffered `NativeTelemetrySnapshot` (`C++ Engine -> JNI -> Robolectric/Telemetry`) with zero UI-thread stalls or per-frame heap allocations.
 
 ### 0.3 Mobile-First Upgraded Rendering Architecture (Dual-Camera + GWTS-VirtualGeo v2 + GWTS-SkyBounce GI v2)
 - **Camera-Relative Floating Origin:** World coordinates stored in `double` (`f64`) across 20×20 km; rebases every frame relative to active camera eye in `float` (`f32`) to eliminate vertex wobble.
@@ -38,8 +38,8 @@
 
 ---
 
-## Phase 01: Core Engine Foundation, TBDR RHI, GWTS-VirtualGeo v2 Culling & 30/60/120 FPS Pacing
-**Phase Goal:** Establish the deterministic fixed-timestep engine loop, `f64->f32` floating-origin math, World Partition 20×20 km cell streamer, TBDR single-pass Dual-Camera RHI, GWTS-VirtualGeo v2 meshlet/cluster culling, runtime 30/60/120 FPS switcher, and lock-free UI bridge before rendering ground or world geometry.
+## Phase 01: Core Engine Foundation, TBDR RHI, GWTS-VirtualGeo v2, Native C++ Slate HUD & FPS Pacing
+**Phase Goal:** Establish the deterministic fixed-timestep C++20 engine loop, `f64->f32` floating-origin math, World Partition 20×20 km cell streamer, TBDR single-pass Dual-Camera RHI, GWTS-VirtualGeo v2 meshlet/cluster culling, runtime 30/60/120 FPS switcher, and a responsive Unreal-Slate-style C++20 HUD (`gwts_slate_hud`) with bitmap text, DPI/inset scaling, multi-touch controls, and visible 3D player rig.
 **Dependencies:** None (Project Bootstrap).
 
 - [x] **Task 01.01 — Native C++20 Engine Core Loop & Fixed-Timestep Accumulator**
@@ -52,7 +52,7 @@
   - **Asset/Data Spec:** `EngineLoop::configure(targetHz, maxSubsteps=4)`.
   - **Edge Cases:** App pause/resume (`onHostPause`/`onHostResume`) cleanly freezes accumulator without catch-up bursts.
   - **Mobile Constraint:** Zero heap allocations inside `tickWallClock` and `step` hot loops.
-  - **Verification:** Native C++ test suite + `task01_01_fixedTimestepDeterministicOver1000IrregularFrames` verify `1000` irregular frames produce deterministic output within `1e-5`.
+  - **Verification:** C++20 verification test checks `1000` irregular frames produce deterministic output within `1e-5`.
 
 - [x] **Task 01.02 — Double-Precision (`f64`) World Coordinates & Camera-Relative (`f32`) Rebasing**
   - **Objective:** Eliminate floating-point vertex jitter anywhere inside the 20,000 m × 20,000 m Europe map.
@@ -64,19 +64,19 @@
   - **Asset/Data Spec:** World bounds `[-10000.0, +10000.0]` meters on X/Z, `[-250.0, +3500.0]` on Y.
   - **Edge Cases:** Smooth origin tile snapping when camera crosses `256 m` tile thresholds without visual pop.
   - **Mobile Constraint:** Keeps all GLSL vertex math in `highp float` cleanly within 24-bit mantissa precision.
-  - **Verification:** Native C++ test + `task01_02_floatingOriginRebasingPrecisionAtWorldEdges` at `(9850.123, 120.5, -9910.456)` confirm `< 0.0001 m` error.
+  - **Verification:** C++20 precision test at `(9850.123, 120.5, -9910.456)` confirms `< 0.0001 m` error.
 
-- [x] **Task 01.03 — Stack/Pool Memory Reuse for Zero-Stutter Native Runtime**
-  - **Objective:** Eliminate dynamic heap fragmentation and GC stalls during high-speed highway driving.
+- [x] **Task 01.03 — Stack/Pool Native C++20 Memory Reuse for Zero-Stutter Runtime**
+  - **Objective:** Eliminate dynamic heap fragmentation and stalls in C++ during high-speed highway driving.
   - **UE5.8 Reference:** `FMallocBinned` / linear frame scratch arena (`FMemStack`).
-  - **Module Targets:** `app/src/main/cpp/gwts_rhi_gles3.hpp` (pre-allocated fixed GPU cell slots & batch arrays), `gwts/core/MemoryPools.kt`.
-  - **Data & Math:** Pre-allocated `std::array<CellGpuBundle, 12>`, pre-sized `InstanceBatcher` float buffers, and 16-byte aligned `FloatFrameArena` + `SlotPool`.
-  - **Runtime Invariant:** Zero heap allocations inside C++ `onDrawFrame()` and simulation loops.
+  - **Module Targets:** `app/src/main/cpp/gwts_math.hpp`, `app/src/main/cpp/gwts_rhi_gles3.hpp` (`CellGpuBundle[12]`, `InstanceBatcher` pre-reserved buffers, `SpatialGrid` pre-allocated flat vectors).
+  - **Data & Math:** Pre-allocated `std::array<CellGpuBundle, 12>`, fixed-capacity `InstanceBatcher` float arrays, and LRU eviction slots.
+  - **Runtime Invariant:** Zero heap allocations inside C++ `onDrawFrame()` and simulation hot loops.
   - **Performance Budget:** Peak native+JVM PSS `<= 220 MB` on 6 GB baseline devices (`RamTier`).
-  - **Asset/Data Spec:** `RamTier` (`4GB`, `6GB`, `8GB+`) scaling active cell & prop budgets.
+  - **Asset/Data Spec:** `totalRamMb` detection (`<4500`, `4500..7499`, `>=7500`) scaling active cell & prop budgets in C++.
   - **Edge Cases:** Slot exhaustion triggers graceful LRU eviction of oldest `lastUsedFrame` cell bundle rather than stalling.
   - **Mobile Constraint:** Respects Redmi Note 14 4G 6 GB LPDDR4X RAM ceiling.
-  - **Verification:** Native C++ LRU/ring checks + `task01_03_arenaAndSlotPoolZeroStutter` verify zero-allocation frame reuse.
+  - **Verification:** Static allocation audit + C++20 batcher/LRU slot reuse test pass without allocation growth.
 
 - [x] **Task 01.04 — World Partition 20×20 km Grid & Async Cell Streaming Manager**
   - **Objective:** Stream terrain, roads, buildings, and props dynamically across 1,600 cells (`500 m × 500 m` each).
@@ -85,34 +85,34 @@
   - **Data & Math:** `40 × 40` spatial cell grid (`key = (cz << 16) | cx`), amortized GPU upload cap (`2/frame` normal, `9/frame` on teleport barrier), ring states (`UNLOADED`, `HLOD`, `FULL`).
   - **Runtime Invariant:** Active player cell + immediate 3×3 neighborhood (`1.5 km × 1.5 km`) always resident in `FULL` before physics step.
   - **Performance Budget:** Amortized upload budget `< 2.0 ms/frame`.
-  - **Asset/Data Spec:** `.gwtcell` compatible quantized height+biome streaming per `500 m` cell.
+  - **Asset/Data Spec:** Quantized `int16` height+biome streaming per `500 m` cell synced with compressed DEM.
   - **Edge Cases:** Fast travel invokes `teleportAndBarrier()` to mount the 3×3 neighborhood immediately.
   - **Mobile Constraint:** Caps resident GPU cells to `12` LRU slots and CPU partition slots to `9 Full + 40 HLOD` on 6 GB devices.
-  - **Verification:** Native C++ fly-through + `task01_04_worldPartitionDiagonalFlyThroughBoundedCells` sweep `-9900 -> +9900` confirming `0` missing floor cells.
+  - **Verification:** C++20 fly-through across `-9900 -> +9900` confirms `isImmediateNeighborhoodReady()` and `0` budget violations.
 
 - [x] **Task 01.05 — Native C++ OpenGL ES 3.0 TBDR Forward RHI, `glInvalidateFramebuffer` & Dual-Camera Frame Graph**
   - **Objective:** Implement a native C++ TBDR RHI supporting Dual-Camera Near/Far passes without VisBuffer 64-bit atomic round-trips that stall Mali GPUs.
   - **UE5.8 / Open-Source Reference:** UE Mobile TBDR Forward + Google `Filament` RenderGraph (`glInvalidateFramebuffer`) + Dual-Camera depth partitioning.
-  - **Module Targets:** `app/src/main/cpp/gwts_rhi_gles3.hpp`, `app/src/main/cpp/gwts_rhi_gles3.cpp` (`NativeTbdrOffscreenTarget`, `DualCameraMatrices`), `gwts/render/GwtsRenderer.kt`.
-  - **Data & Math:** Explicit pass DAG: `OffscreenHDR(SkyDome[Hillaire] -> FarCamera[480m..25km] -> DepthClear -> NearCamera[0.12m..550m]) -> glInvalidateFramebuffer(GL_DEPTH_ATTACHMENT) -> PostACES -> Compose HUD`.
-  - **Runtime Invariant:** Far and Near cameras share exact `FloatingOrigin` orientation with zero seam gaps and no VisBuffer atomic memory writebacks.
+  - **Module Targets:** `app/src/main/cpp/gwts_rhi_gles3.hpp`, `app/src/main/cpp/gwts_rhi_gles3.cpp`, thin host `app/src/main/java/com/example/gwts/render/GwtsRenderer.kt` & `GwtsSurfaceView.kt`.
+  - **Data & Math:** Explicit pass DAG: `OffscreenHDR(SkyDome[Hillaire] -> FarCamera[480m..25km] -> DepthClear -> NearCamera[0.12m..550m]) -> glInvalidateFramebuffer(GL_DEPTH_ATTACHMENT) -> PostACES -> NativeSlateHUD`.
+  - **Runtime Invariant:** Far and Near cameras share exact `FloatingOrigin` orientation with zero seam gaps and zero View Z-order occlusion (`GwtsSurfaceView` does not call `setZOrderOnTop(true)`).
   - **Performance Budget:** `glInvalidateFramebuffer` discards transient offscreen depth/stencil in tile SRAM, saving ~35% LPDDR4X bandwidth on Mali-G57 MC2.
   - **Asset/Data Spec:** Offscreen HDR-ready FBO (`RGBA8` + `DEPTH_COMPONENT24` RBO) + dynamic resolution scaling viewport (`0.50x..1.00x`).
   - **Edge Cases:** EGL context loss on Android backgrounding cleanly releases and rebuilds native GL FBOs/VAOs/UBOs.
   - **Mobile Constraint:** Strictly avoids multi-pass deferred G-buffer and atomic 64-bit Visibility Buffers incompatible with Mali TBDR tile SRAM.
-  - **Verification:** Native C++ Dual-Camera + `task01_05_dualCameraMatricesAndTbdrPassDagValid` pass cleanly; device APK builds and links `libgwts_engine.so`.
+  - **Verification:** C++20 DualCamera matrices test + `compile_applet` NDK `.so` link verify cleanly.
 
 - [x] **Task 01.06 — Native Shader PSO Cache, PerFrameUBO & Researched SkyAtmosphere Scattering**
   - **Objective:** Precompile and cache all GLSL ES 3.00 shaders at surface init with zero variable redefinitions and physically researched atmospheric sky scattering.
   - **UE5.8 / Open-Source Reference:** `USkyAtmosphereComponent` / `sebh/UnrealEngineSkyAtmosphere` (Hillaire 2020 Rayleigh + Cornette-Shanks Mie + Ozone + Cirrus FBM).
   - **Module Targets:** `app/src/main/cpp/gwts_rhi_gles3.cpp` (`NativeShaderCache`).
-  - **Data & Math:** Shared `PerFrameUBO` (`std140`, binding 0), Rayleigh phase `3/(16pi)*(1+cos^2)`, Cornette-Shanks Mie `g=0.76`, ACES filmic curve (`acesFilm`), and analytic sun/cirrus dome.
-  - **Runtime Invariant:** Zero GLSL compile errors or symbol redefinitions across all 9 shader permutations.
+  - **Data & Math:** Shared `PerFrameUBO` (`std140`, binding 0), Rayleigh phase `3/(16pi)*(1+cos^2)`, Cornette-Shanks Mie `g=0.76`, ACES filmic curve (`acesFilm`), textured Slate glyph shader mode, and analytic sun/cirrus dome.
+  - **Runtime Invariant:** Zero GLSL compile errors or symbol redefinitions across all shader permutations.
   - **Performance Budget:** Single UBO update per camera pass; boot-time shader precache avoids runtime hitching.
-  - **Asset/Data Spec:** GLSL ES 3.00 vertex & fragment permutations (`SKY_DOME`, `TERRAIN_TRIPLANAR`, `SINGLE_LAYER_WATER`, `ROAD_OR_RAIL`, `INSTANCING`, `POST_ACES_BLIT`).
+  - **Asset/Data Spec:** GLSL ES 3.00 vertex & fragment permutations (`SKY_DOME`, `TERRAIN_TRIPLANAR`, `SINGLE_LAYER_WATER`, `ROAD_OR_RAIL`, `INSTANCING`, `POST_ACES_BLIT`, `NATIVE_SLATE_UI`).
   - **Edge Cases:** Context recreation clears and recompiles shader cache cleanly without stale GL handles.
   - **Mobile Constraint:** Compact ALU budget (`<= 42` ops/pixel on baseline shaders) for Mali-G57 MC2.
-  - **Verification:** `task01_06_shaderPermutationsContainValidGles300Headers` & `task02_12` variable-uniqueness audit confirm zero GLSL redefinitions across all masks.
+  - **Verification:** C++20 shader source syntax/redefinition audit passes across all permutations.
 
 - [x] **Task 01.07 — GWTS-VirtualGeo v2: 64-Tri Meshlet Normal-Cone & Gribb-Hartmann Frustum Culling (`meshoptimizer`-inspired)**
   - **Objective:** Implement mobile-Nanite replacement (**GWTS-VirtualGeo v2**) in C++ with 6-plane Gribb-Hartmann frustum sphere culling, `zeux/meshoptimizer` backface normal-cone culling, ±8% LOD hysteresis, Bayer geomorph dithering, and octahedral impostor batching.
@@ -124,31 +124,31 @@
   - **Asset/Data Spec:** Packed 24-float stride (`mat4` + `rgba` + `vec4(morphFactor, impostorAtlasIdx, octAngleX, octAngleY)`).
   - **Edge Cases:** Double-sided/foliage clusters bypass backface cone rejection while still honoring frustum & horizon bounds.
   - **Mobile Constraint:** Rejects sub-pixel clusters (`< 1.5 px`) before draw call submission.
-  - **Verification:** Native C++ benchmark verifies 5,000 clusters `< 1.0 ms`, Gribb-Hartmann frustum rejection, backface cone accuracy, hysteresis, and 8 octahedral sectors.
+  - **Verification:** C++20 test verifies 5,000 clusters `< 1.0 ms`, Gribb-Hartmann frustum rejection, backface cone accuracy, hysteresis, and 8 octahedral sectors.
 
-- [x] **Task 01.08 — Lock-Free Native JNI Input Ring & Double-Buffered Telemetry Bridge**
-  - **Objective:** Connect Compose game HUD & multi-touch gestures to the C++ render thread lock-free without mutexes or per-frame JNI allocations.
-  - **UE5.8 Reference:** `GameThread <-> RenderThread` command ring & Enhanced Input action mapping.
-  - **Module Targets:** `app/src/main/cpp/gwts_jni.cpp`, `app/src/main/cpp/gwts_rhi_gles3.hpp` (`NativeLockFreeInputRing`), `gwts/bridge/GwtsNativeEngine.kt`, `gwts/bridge/EngineBridge.kt`.
-  - **Data & Math:** `std::atomic` SPSC power-of-2 ring buffer (`ORBIT_DELTA`, `ZOOM_DELTA`, `MOVE_INPUT`, `TELEPORT`, `TOGGLE_PAUSE`, `SET_CAMERA_PASS_MODE`, `SET_TARGET_FPS_MODE`) + `std::atomic` double-buffered `NativeTelemetrySnapshot`.
+- [x] **Task 01.08 — Lock-Free Native JNI Input Ring, AssetManager Bridge & Double-Buffered Telemetry**
+  - **Objective:** Connect Android multi-touch, safe-area insets, DPI metrics, and `AAssetManager` directly into C++ lock-free without mutexes or per-frame JNI allocations.
+  - **UE5.8 Reference:** `FEngineLoop` Android `InputQueue` + `AAssetManager` native asset streaming.
+  - **Module Targets:** `app/src/main/cpp/gwts_jni.cpp`, `app/src/main/cpp/gwts_rhi_gles3.hpp` (`NativeLockFreeInputRing`), thin host `app/src/main/java/com/example/gwts/bridge/GwtsNativeEngine.kt` & `EngineBridge.kt`.
+  - **Data & Math:** `std::atomic` SPSC power-of-2 ring buffer (`ORBIT_DELTA`, `ZOOM_DELTA`, `MOVE_INPUT`, `TELEPORT`, `TOGGLE_PAUSE`, `SET_CAMERA_PASS_MODE`, `SET_TARGET_FPS_MODE`, `TOUCH_DOWN`, `TOUCH_MOVE`, `TOUCH_UP`, `SET_DISPLAY_METRICS`) + `std::atomic` double-buffered `NativeTelemetrySnapshot`.
   - **Runtime Invariant:** UI thread never blocks waiting for C++ GL/physics thread; native simulation thread drains input zero-alloc.
   - **Performance Budget:** `< 0.03 ms` per frame.
-  - **Asset/Data Spec:** Pre-allocated JNI transfer arrays (`FloatArray(14)`, `DoubleArray(3)`, `IntArray(18)`).
+  - **Asset/Data Spec:** `AAssetManager_fromJava` passed once at init to stream `.gwtdem` heightmaps; pre-allocated JNI transfer arrays.
   - **Edge Cases:** Safe `isNativeLoaded` guard prevents host JVM/Robolectric tests from crashing on `System.loadLibrary`.
-  - **Mobile Constraint:** Zero lock contention between Compose UI and `GLThread`.
-  - **Verification:** `task01_08_lockFreeInputRing10000EventsRoundTrip` + native C++ ring test verify 10,000 FIFO events.
+  - **Mobile Constraint:** Zero lock contention between UI touch dispatch and `GLThread`.
+  - **Verification:** C++20 ring FIFO 10,000-event test + JNI linkage verify cleanly.
 
-- [x] **Task 01.09 — Hardware Tier Auto-Detector, Redmi Note 14 4G (30/60 FPS) Presets & Frame Pacing**
-  - **Objective:** Profile Mali-G57 MC2 / IMG BXM / Adreno GPUs at startup, tune 30/60/120 FPS presets, and synchronize `Surface.setFrameRate` with C++ hybrid pacing.
+- [x] **Task 01.09 — Hardware Tier Auto-Detector, Native C++ Frame Pacer & `Surface.setFrameRate`**
+  - **Objective:** Profile Mali-G57 MC2 / IMG BXM / Adreno GPUs at startup in C++, tune 30/60/120 FPS presets, and synchronize `Surface.setFrameRate` with the C++ hybrid pacer.
   - **UE5.8 Reference:** Scalability Groups + Android Frame Pacing (`Swappy` / `Surface.setFrameRate`).
-  - **Module Targets:** `app/src/main/cpp/gwts_rhi_gles3.cpp` (native hybrid pacer & RAM/GPU tiering), `gwts/core/DeviceProfile.kt`, `gwts/core/FramePacer.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_rhi_gles3.cpp` (C++ tier detection & hybrid pacer), `app/src/main/java/com/example/gwts/render/GwtsRenderer.kt`.
   - **Data & Math:** GPU/RAM matcher (`Mali-G57 MC2`, 6 GB -> `60 FPS` default `0.72x–0.92x` dynamic scale), `Surface.setFrameRate(hz)`, and C++ `steady_clock` hybrid sleep pacer.
   - **Runtime Invariant:** Frame pacing aligns presentation intervals cleanly to `33.33 ms`, `16.67 ms`, or `8.33 ms`.
   - **Performance Budget:** `< 0.02 ms` pacer overhead.
   - **Asset/Data Spec:** `TargetFpsMode` (`FPS_30`, `FPS_60`, `FPS_120`).
   - **Edge Cases:** Devices on API < 30 without `Surface.setFrameRate` use C++ `steady_clock` hybrid pacer cleanly.
   - **Mobile Constraint:** Reads `PowerManager.getThermalHeadroom()` (API 30+) and passes headroom cleanly into C++ `nativeOnDrawFrame(thermal)`.
-  - **Verification:** `task01_09_and_01_12_deviceProfileFramePacerAndThermalProtection` + native C++ tests pass.
+  - **Verification:** C++20 tier/scale/pacing state verification + APK build pass cleanly.
 
 - [x] **Task 01.10 — Native C++ Spatial BVH / Hierarchical Grid & Raycast Query Kernel**
   - **Objective:** Provide sub-millisecond raycasts and AABB overlap queries in C++ for terrain, props, buildings, traffic, and interaction.
@@ -160,114 +160,114 @@
   - **Asset/Data Spec:** Collider bitmasks (`TERRAIN`, `ROAD`, `RAIL`, `VEHICLE`, `HUMAN`, `BUILDING`).
   - **Edge Cases:** Rays starting inside a convex volume report immediate `t = 0` depenetration normal safely.
   - **Mobile Constraint:** Flat SoA arrays maximize L1/L2 cache locality on ARMv8 CPUs.
-  - **Verification:** Native C++ test + `task01_10_spatialGridRaycast2000CollidersAndInsideOrigin` verify 1,000 random rays vs 2,000 colliders and inside-AABB depenetration.
+  - **Verification:** C++20 unit test verifies 1,000 random rays vs 2,000 colliders and inside-AABB depenetration.
 
-- [x] **Task 01.11 — Playable Landscape Game HUD, Virtual Roam Thumbstick & Opt-In Frame Profiler**
-  - **Objective:** Deliver a clean, responsive **landscape game UI** (not a developer/editor overlay) with interactive analog movement, compass pill, collapsible Fast Travel / Settings, and opt-in P50/P95/P99 telemetry profiler.
-  - **UE5.8 Reference:** Gameplay Touch Controls + Opt-In `stat unit` Profiler Overlay.
-  - **Module Targets:** `app/src/main/AndroidManifest.xml` (`sensorLandscape`), `app/src/main/java/com/example/MainActivity.kt`, `gwts/ui/GwtsHud.kt`, `gwts/ui/GwtsViewModel.kt`.
-  - **Data & Math:** `VirtualRoamThumbstick` emitting normalized `(strafe, forward)` `MOVE_INPUT`, C++ 120-frame ring sorting `P50 / P95 / P99`, camera yaw-relative ground movement clamped to terrain/bridge/tunnel surface.
-  - **Runtime Invariant:** App opens in landscape with uncluttered 3D viewport (profiler & drawers hidden by default until tapped); touch drag orbits camera, thumbstick walks/roams across roads/bridges/tunnels/water/terrain.
-  - **Performance Budget:** `< 0.03 ms` profiler overhead; `>= 48 dp` Material 3 touch targets respecting `WindowInsets.safeDrawing`.
-  - **Asset/Data Spec:** `LocationCompassPill` (`regionName`, compass cardinal/deg, elevation, surface, speed km/h), collapsible `fast_travel_sheet`, `game_settings_card`, and `profiler_overlay_card`.
-  - **Edge Cases:** Drag release/cancel on thumbstick guarantees `(0, 0)` stop velocity; safe Robolectric UI fallback.
-  - **Mobile Constraint:** Keeps > 85% of landscape viewport unobstructed during active gameplay.
-  - **Verification:** `task01_11_profilerPercentileAccuracy` + Robolectric `MainActivity` HUD verification.
+- [x] **Task 01.11 — Unreal-Slate C++20 Game HUD (`gwts_slate_hud`), Crisp Bitmap Font, Multi-Touch Thumbstick & 3D Player Rig**
+  - **Objective:** Deliver a single authoritative, Unreal-Slate-style C++20 HUD (`gwts_slate_hud`) with crisp embedded bitmap typography, DPI + display-cutout safe insets, 1:1 hitbox/draw rectangles (`>= 48–52 dp` buttons, `148 dp` thumbstick), full multi-touch move+orbit, and a visible 3D player transit unit rotated to heading yaw.
+  - **UE5.8 Reference:** `FSlateApplication` Native Canvas Batcher + Unified Multi-Touch Hit-Test + Edge-to-Edge Safe Zones.
+  - **Module Targets:** `app/src/main/cpp/gwts_slate_hud.hpp`, `app/src/main/cpp/gwts_slate_hud.cpp`, `app/src/main/cpp/gwts_rhi_gles3.cpp`, `app/src/main/java/com/example/MainActivity.kt` (edge-to-edge host, no conflicting overlay).
+  - **Data & Math:** `SlateHudLayout::compute(vpW, vpH, density, safeL, safeT, safeR, safeB)` shared 1:1 by renderer and touch router; 8×8 bitmap glyph atlas uploaded as `GL_RGBA8` texture (`mode == 2.0`); multi-touch pointer ID tracking (`touchStickPointerId_` left zone + `touchOrbitPointerId_` right viewport) + dedicated Turn L/R & Zoom reset buttons + visible 3D player transit vehicle/rig rendered at `(targetX_, targetY_, targetZ_)` rotated to smooth heading yaw `playerYawRad_`.
+  - **Runtime Invariant:** Single native HUD (zero Compose-over-Surface z-order/touch conflict); every button is readable with text labels, meets `>= 48 dp` Android accessibility size at all phone DPIs (`density 1.0..4.0`), respects notch/system-bar insets, and thumbstick movement + directional steering move the visible 3D player unit smoothly across terrain/bridges/tunnels.
+  - **Performance Budget:** `< 0.25 ms` CPU+GPU in 1 draw batch (`NATIVE_SLATE_UI`); keeps `> 85%` of landscape viewport clear.
+  - **Asset/Data Spec:** Labeled Top-Left telemetry pill (`region`, `compass`, `elev`, `surface`, `km/h`), Top-Center compass bar, Top-Right `FPS`/`CAM`/`STATS`/`MAP`/`PAUSE` buttons, labeled Fast Travel drawer (Metro, Alps Peak, Tunnel West Portal, Waterfall, Viaduct, Seaport, Airport), and P50/P95/P99 profiler card.
+  - **Edge Cases:** Simultaneous two-finger thumbstick walk + right-hand camera orbit + pointer cancellation guarantee clean `(0,0)` zero-velocity release; Alpine Tunnel teleport spawns cleanly at West Portal `(4515, 420, 6200)` facing east (`+X`).
+  - **Mobile Constraint:** Scaled consistently via real Android `DisplayMetrics.density` & `WindowInsetsCompat.displayCutout() | systemBars()` across phones and tablets.
+  - **Verification:** C++20 `SlateHudLayout` unit suite checks 1:1 draw-vs-hitbox containment, `>= 48 dp` sizing at `1x/2.75x/3.5x` densities, safe-inset clearance, and multi-touch + movement displacement; Robolectric checks `MainActivity` edge-to-edge launch.
 
 - [x] **Task 01.12 — Live Runtime FPS Switcher (30 / 60 / 120 FPS) & Thermal Protection Scaler**
-  - **Objective:** Allow instant runtime switching between **30 FPS**, **60 FPS**, and **120 FPS** modes from Settings while automatically protecting the device from thermal throttling in C++.
+  - **Objective:** Allow instant runtime switching between **30 FPS**, **60 FPS**, and **120 FPS** modes from the C++ Slate HUD while automatically protecting the device from thermal throttling in C++.
   - **UE5.8 Reference:** Runtime Scalability & `t.MaxFPS` Dynamic Frame Budget Controller.
-  - **Module Targets:** `app/src/main/cpp/gwts_rhi_gles3.cpp`, `gwts/core/FramePacer.kt`, `gwts/core/DeviceProfile.kt`, `gwts/ui/GwtsHud.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_rhi_gles3.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`, `app/src/main/java/com/example/gwts/render/GwtsRenderer.kt`.
   - **Data & Math:** Native `targetFpsMode_` / `effectiveFpsMode_`, render-scale clamping (`[0.50..0.67]` 30Hz, `[0.72..0.92]` 60Hz, `[0.85..1.00]` 120Hz), and 45-hot / 120-cool frame thermal hysteresis.
-  - **Runtime Invariant:** Switching FPS mode updates C++ pacer, dynamic scaler, `Surface.setFrameRate`, and HUD seamlessly without EGL context teardown.
+  - **Runtime Invariant:** Switching FPS mode updates C++ pacer, dynamic scaler, `Surface.setFrameRate`, and HUD badge seamlessly without EGL context teardown.
   - **Performance Budget:** `< 0.01 ms` mode switch overhead.
-  - **Asset/Data Spec:** `SET_TARGET_FPS_MODE` event bridged lock-free into C++ `GwtsNativeEngine`.
+  - **Asset/Data Spec:** `SET_TARGET_FPS_MODE` event + Slate FPS button cycling `30Hz -> 60Hz -> 120Hz`.
   - **Edge Cases:** Under `thermalHeadroom >= 0.95`, thermal scaler steps down FPS tier cleanly and restores once cooled (`<= 0.80`).
   - **Mobile Constraint:** Protects Redmi Note 14 4G Helio G99 / Mali-G57 MC2 during sustained sessions.
-  - **Verification:** `task01_09_and_01_12_deviceProfileFramePacerAndThermalProtection` + native C++ thermal tests pass.
+  - **Verification:** C++20 thermal hysteresis & render-scale clamping tests pass cleanly.
 
 **Phase 01 Exit Gate:**
-- [x] All Tasks `01.01`–`01.12` implemented in **Native C++20 (`libgwts_engine.so`) + Compose Game Shell**, compiled, and verified `[x]`.
-- [x] TBDR Dual-Camera + Hillaire SkyAtmosphere + `meshoptimizer` VirtualGeo v2 culling + 30/60/120 FPS runtime switcher compile & verify cleanly.
-- [x] **Phase 01 Complete Status:** `[x] COMPLETE` -> Move to Phase 02 ONLY when `12/12` tasks pass.
+- [x] All Tasks `01.01`–`01.12` implemented in **Native C++20 (`libgwts_engine.so`) + Thin Android EGL Host**, compiled, and verified `[x]`.
+- [x] TBDR Dual-Camera + Hillaire SkyAtmosphere + `meshoptimizer` VirtualGeo v2 + Native C++ Slate HUD (`gwts_slate_hud`) + 30/60/120 FPS switcher compile & verify cleanly.
+- [x] **Phase 01 Complete Status:** `[x] COMPLETE (12/12)` -> Ready for Phase 02.
 
 ---
 
-## Phase 02: Real-World Ground, 20×20 km Alpine Mesh Terrain, Connected Hydrology, Abyss & Grounded Rails
-**Phase Goal:** Build the entire real-world ground foundation in **Native C++20**—a 20×20 km European continent terrain with snow-capped 2,800 m Alpine mountains, true 3D Mesh Terrain cutouts for tunnels/bridges, 100% terrain-carved connected hydrology (streams -> waterfalls -> rivers -> lakes -> coastal surf -> `-250 m` ocean abyss), > 180 km highways, grounded railways, prop/building collision clearances (zero buildings on roads/rails/water), and `SampleGroundSurface()`.
-**Dependencies:** Phase 01 Complete `[x]`.
+## Phase 02: Real-World Ground, Compressed European DEM, Alpine Tunnels, Real-World Spline Roads & Hydrology
+**Phase Goal:** Build the entire real-world ground foundation in **Native C++20**—driven by a zlib-compressed 16-bit Copernicus-scale European DEM heightmap (`europe_dem_20km.gwtdem`, 20×20 km, `-250 m..2,800 m`) with multi-layer micro-detail, crater-free 3D Alpine tunnel portals with watertight wingwalls & headwalls, Catmull-Rom bidirectional-grade real-world roads pinned seamlessly to every bridge & tunnel elevation, terrain-carved connected hydrology, `-250 m` ocean abyss, grounded rails, zero-overlap buildings, and `SampleGroundSurface()`.
+**Dependencies:** Phase 01 Complete.
 
-- [x] **Task 02.01 — Native C++ 20×20 km Multi-Biome Continental Terrain & 2,800 m Snow-Capped Alps**
-  - **Objective:** Author a realistic 20,000 m × 20,000 m European terrain in C++ spanning coastal harbor, river basin, farmlands, metro plain, and multi-peak snow-capped Alpine mountain ranges up to `2,800 m`.
-  - **UE5.8 Reference:** UE5.8 **Mesh Terrain** & `ALandscape` multi-biome composition.
-  - **Module Targets:** `app/src/main/cpp/gwts_world.hpp`, `app/src/main/cpp/gwts_world.cpp` (`ContinentalTerrainWorld`).
-  - **Data & Math:** Multi-octave ridged multifractal (`WorldNoise::ridgedFbm`) + Gaussian Alpine massifs (`2,700–2,800 m`) + deterministic biome splatting + `int16` quantized terrain cell packages (`quantScaleY = (maxY - minY)/65534`).
+- [x] **Task 02.01 — Compressed 16-Bit European DEM Heightmap (`europe_dem_20km.gwtdem`) & 2,800 m Snow-Capped Alps**
+  - **Objective:** Replace synthetic-only blobs with a compressed 16-bit European regional DEM raster (`europe_dem_20km.gwtdem`, `513 × 513` Copernicus GLO-30-scale ~39 m posting across 20×20 km) streamed from `AAssetManager` via `<zlib.h>`, enhanced with C++ micro-fractal cliff/valley detail and quantized `int16` GPU cell meshes.
+  - **UE5.8 / Open-Source Reference:** Unreal `ALandscape` 16-bit heightmap asset + quantized delta/zlib tile compression (`TerrainDEM`).
+  - **Module Targets:** `tools/generate_europe_dem.py`, `app/src/main/assets/europe_dem_20km.gwtdem`, `app/src/main/cpp/gwts_world.hpp`, `app/src/main/cpp/gwts_world.cpp` (`EuropeDemAsset`, `ContinentalTerrainWorld`).
+  - **Data & Math:** Binary `"GWTD"` header (`uint16_t width=513, height=513`, `float minX/maxX/minZ/maxZ`, `float minElev=-250, maxElev=2800`) + delta-encoded `uint16_t` payload compressed via `zlib`; C++ Catmull-Rom bicubic interpolation + fine ridged micro-detail + `int16` quantized per-cell packages (`quantScaleY = (maxY - minY)/65534`).
   - **Runtime Invariant:** Height function `sampleTerrainHeight(x, z)` in C++ is 100% identical between GPU terrain mesh generation and ground physics collision.
-  - **Performance Budget:** C++ terrain cell generation `< 0.5 ms` amortized (`10 m` high-detail vertex spacing); far terrain ring renders 20 km vistas in 1 draw call.
-  - **Asset/Data Spec:** Pre-quantized `int16` height arrays streamed per `500 m` cell.
-  - **Edge Cases:** Coastal sea level locked at `Y = 0.0 m`; ocean abyss plunges smoothly to `-250.0 m` offshore.
-  - **Mobile Constraint:** `int16` height encoding + indexed `10 m` per-cell tessellation saves ~50% terrain RAM.
-  - **Verification:** Native C++ test + `task02_01` sample 10,000 points verifying `[-250, 2800]` bounds, `< 0.05 m` `int16` fidelity, and `2,600–2,800 m` Alpine peaks.
+  - **Performance Budget:** `.gwtdem` inflate + decode `< 12 ms` once at startup; terrain cell generation `< 0.5 ms` amortized.
+  - **Asset/Data Spec:** Compressed `app/src/main/assets/europe_dem_20km.gwtdem` spanning Atlantic coast (`-10.. -6 km`), Central Plain (`-5.. +2 km`), Alpine Foothills (`+2..+5 km`), and High Alps summits (`+6.8..+8.4 km`, `2,800 m`).
+  - **Edge Cases:** Headless C++ tests can load `.gwtdem` directly via `loadFromFile` / `loadFromMemory` cleanly.
+  - **Mobile Constraint:** `zlib` asset size `< 300 KB` in APK + `int16` per-cell GPU vertex encoding saves ~50% terrain VRAM.
+  - **Verification:** C++20 test loads `europe_dem_20km.gwtdem`, samples 10,000 points verifying `[-250, 2800]` bounds, `< 0.05 m` `int16` fidelity, and `2,600–2,800 m` Alpine peaks.
 
-- [x] **Task 02.02 — True 3D Mesh Terrain Cutouts for 1.2 km Alpine Tunnel & Underpasses**
-  - **Objective:** Support real-world drive-through Alpine tunnels in C++ without 2.5D heightfield blocking.
-  - **UE5.8 Reference:** UE5.8 **Mesh Terrain** 3D overhangs & `LandscapeVisibilityMask` tunnel apertures.
-  - **Module Targets:** `app/src/main/cpp/gwts_world.cpp` (`TunnelAndBridgeManager::shouldCutTerrainAt`, `buildStructuralMeshes`).
-  - **Data & Math:** `TunnelVolume` `(4600..5800, z=6200, width=14 m, height=6.8 m)` punching quad cutouts around both portals + building CCW concrete arch lining, road floor, and entrance wingwalls anchored into slope.
-  - **Runtime Invariant:** `sampleGroundSurface()` switches seamlessly onto `CONCRETE` tunnel deck while `900 m+` Alpine mountain ridge remains solid overhead.
-  - **Performance Budget:** Portal cutout rejects blocked terrain quads at cell build time (`0 ms` runtime overhead).
-  - **Asset/Data Spec:** Concrete portal headwalls, inner arch barrel, and flat tunnel deck.
-  - **Edge Cases:** Both `x=4605` (west) and `x=5795` (east) portals open cleanly without blocking terrain quads.
-  - **Mobile Constraint:** Portal triangles cull strictly against cell bounds with zero overdraw.
-  - **Verification:** Native C++ test + `task02_02` step across `x = 4600..5800` verifying continuous `CONCRETE` tunnel floor contact and `> 900 m` overhead mountain ridge.
+- [x] **Task 02.02 — Crater-Free 3D Mesh Terrain Cutouts & Watertight Portal Headwalls for Alpine Tunnel**
+  - **Objective:** Support real-world drive-through Alpine tunnels in C++ without circular bowl craters or terrain holes around portals.
+  - **UE5.8 Reference:** UE5.8 **Mesh Terrain** 3D overhangs + `LandscapeVisibilityMask` tight portal punch + concrete portal collar & wingwalls.
+  - **Module Targets:** `app/src/main/cpp/gwts_world.cpp` (`TunnelAndBridgeManager`, `ContinentalTerrainWorld::sampleBaseRelief`).
+  - **Data & Math:** Oriented rectangular approach cut along tunnel tangent (`along in [-140, 0]` / `[lengthM, lengthM+140]`) tapering smoothly into mountain flank (`0` circular craters!), tight quad portal aperture cutout (`along in [-4, 14]` & `[length-14, length+4]`, `|lateral| <= halfWidth + 2.0`), full watertight 3D portal headwall face, sloped retaining wingwalls, outer arch jacket extending into rock slope, and solid `800 m+` overhead mountain ridge.
+  - **Runtime Invariant:** `sampleGroundSurface()` transitions cleanly from highway approach ramp onto `CONCRETE` tunnel deck (`420 -> 468 m`) while mountain ridge stays unbroken overhead (`0` giant bowl craters, `0` portal gaps).
+  - **Performance Budget:** Cutout evaluated only during cell build (`0 ms` runtime cost); portal collar adds `< 350` triangles per tunnel mouth.
+  - **Asset/Data Spec:** Concrete tunnel portal headwall, splayed retaining wingwalls, inner & outer barrel arch, flat roadbed deck, and west/east entrance road apron (`4515, 420, 6200` <-> `5885, 468, 6200`).
+  - **Edge Cases:** Both West (`x=4600`) and East (`x=5800`) portals align seamlessly with `E50` motorway endpoints within `< 1 mm`.
+  - **Mobile Constraint:** Structural collar and barrel meshes emit once in owning cell segments without duplicate geometry.
+  - **Verification:** C++20 test steps every `2 m` from `x=4520..5880` verifying `0` blocking terrain quads inside bore, `< 1 mm` E50 portal seam, `> 600 m` solid ridge overhead (`x=5200`), and absence of crater depression flanking portals (`z=6200 ± 90 m`).
 
-- [x] **Task 02.03 — Continuous > 180 km European Highway, City Grid & Rural Road Graph**
-  - **Objective:** Generate a complete 20×20 km C++ road network connecting Metro, Seaport, Airport, Farmland, Alpine Gateway, and Alpine High Pass with realistic asphalt lanes, curbs, and switchbacks.
-  - **UE5.8 Reference:** UE `ULandscapeSplinesComponent` & PCG Road Graph.
-  - **Module Targets:** `app/src/main/cpp/gwts_world.cpp` (`RoadNetwork`).
-  - **Data & Math:** Smooth Hermite/polyline `RoadSegment` graph (`> 180 lane-km`, 6 connected hubs, `maxGrade <= 8%`, multi-lane divided motorways `21 m` wide, city avenues `15 m`, Alpine passes & dirt roads `10–12 m`).
-  - **Runtime Invariant:** All 6 hubs connect cleanly with `G1` grade transitions; road meshes emit verified CCW `+Y` upward normals.
+- [x] **Task 02.03 — Continuous > 180 km Catmull-Rom Spline Highway, Interchange & City Road Graph**
+  - **Objective:** Generate a smooth, real-world 20×20 km C++ road network connecting Metro, Seaport, Airport, Farmland, Alpine Gateway, and Alpine High Pass using Catmull-Rom splines, contour-aligned mountain passes, and pinned bridge/tunnel elevations.
+  - **UE5.8 Reference:** `ULandscapeSplinesComponent` Catmull-Rom Spline + Bidirectional Vertical Curve Solver.
+  - **Module Targets:** `app/src/main/cpp/gwts_world.hpp`, `app/src/main/cpp/gwts_world.cpp` (`RoadNetwork`).
+  - **Data & Math:** Centripetal/uniform Catmull-Rom `xy` spline interpolation (`18–24 m` smooth curve steps), pinned start **and** end elevations (`forcedStartY`, `forcedEndY`), bidirectional grade-clamping passes (`maxGrade <= 7.5%` motorways, `<= 8.0%` Alpine switchbacks), and segment-midpoint owning cell emission (`isInsideCell(midX, midZ, ...)` so zero corner segments ever drop).
+  - **Runtime Invariant:** All 6 hubs connect cleanly with `G1` grade continuity (`< 1 mm` elevation step at every bridge abutment and tunnel portal—zero vertical cliffs!), and road meshes emit verified CCW `+Y` normals.
   - **Performance Budget:** Single spatial road mesh batch per `500 m` cell (`1` draw call/cell).
   - **Asset/Data Spec:** Dual-scale procedural asphalt grain + dashed/solid centerlines + median barrier + stone curbs + roadside guardrails + compacted gravel shoulders.
-  - **Edge Cases:** Bridge segments (`isBridge = true`) suppress terrain carving underneath so valley floor/river stays open.
+  - **Edge Cases:** Bridge (`isBridge`) and tunnel (`isTunnel`) segments suppress terrain carving underneath so rivers/valleys/mountains stay intact.
   - **Mobile Constraint:** Merges asphalt, markings, shoulders, curbs, and guardrails per cell to minimize draw calls.
-  - **Verification:** Native C++ test + `task02_03` verify `> 180 lane-km`, `100%` hub connectivity, `<= 8%` max grade, and CCW `+Y` triangle winding.
+  - **Verification:** C++20 road continuity audit checks all consecutive route/bridge/tunnel junctions for `< 0.05 m` step gap, `> 180 lane-km`, `100%` hub connectivity, `<= 8%` max grade, zero dropped border segments, and CCW `+Y` normals.
 
 - [x] **Task 02.04 — Anti-Climb Roadbed Carving, Embankments & Zero Terrain Protrusions**
   - **Objective:** Ensure C++ height evaluation cleanly embeds road prisms into hills—never protruding through asphalt or floating mid-air.
   - **UE5.8 Reference:** `LandscapeSpline` Flatten-to-Terrain + Embankment Deformer.
-  - **Module Targets:** `app/src/main/cpp/gwts_world.cpp` (`ContinentalTerrainWorld::sampleTerrainHeight` + `RoadNetwork::sampleRoadAt`).
+  - **Module Targets:** `app/src/main/cpp/gwts_world.cpp` (`ContinentalTerrainWorld::sampleTerrainHeight`, `RoadNetwork::sampleRoadAt`, `applyRoadbedCarving`).
   - **Data & Math:** Cell-bucketed distance check `d_road(x, z)` carving terrain `<= roadDeckY - 0.04 m` inside prism and smoothstep-blending embankments across `halfWidth + 8 m`.
-  - **Runtime Invariant:** Zero terrain vertices poke above paved road decks outside bridge/tunnel spans; sloped gravel embankment skirts seal edges down `2.5 m`.
+  - **Runtime Invariant:** Zero terrain vertices poke above paved road decks outside bridge/tunnel spans; sloped gravel embankment skirts seal edges cleanly.
   - **Performance Budget:** Pre-evaluated during `500 m` cell generation; `0 ms` runtime deformer cost.
   - **Asset/Data Spec:** Embankment gravel skirts, raised stone curbs, and W-beam guardrails.
   - **Edge Cases:** Airport runway & Seaport quay zones apply independent flat-grade masks cleanly.
   - **Mobile Constraint:** Uses O(1) cell road segment buckets instead of scanning all segments per vertex.
-  - **Verification:** Native C++ audit + `task02_04` verify zero terrain protrusions across all non-bridge road segments.
+  - **Verification:** C++20 audit across all non-bridge road segments verifies zero terrain protrusions above road decks.
 
 - [x] **Task 02.05 — Structural Bridges, River Viaduct & Grounded Pier Columns**
-  - **Objective:** Span rivers, valleys, and rail corridors with structural concrete viaducts whose piers embed into the riverbed/ground below.
-  - **UE5.8 Reference:** Spline-Deformed Structural Bridge Modules with Grounded Piers.
+  - **Objective:** Span rivers, valleys, and rail corridors with structural concrete viaducts whose abutments match connecting highway approaches seamlessly and piers embed into the riverbed/ground below.
+  - **UE5.8 Reference:** Spline-Deformed Structural Bridge Modules with Grounded Piers & Approach Abutments.
   - **Module Targets:** `app/src/main/cpp/gwts_world.cpp` (`TunnelAndBridgeManager`).
-  - **Data & Math:** 5 bridges (`River Viaduct` at `Y=48 m`, coastal/valley/rail bridges) with CCW concrete decks, box-girder undersides, parapets, and piers extending down to `sampleTerrainHeight(px, pz) - 2.5 m`.
-  - **Runtime Invariant:** Every bridge pier embeds solids into terrain/riverbed (`0` floating piers), and `sampleGroundSurface(..., refY)` cleanly disambiguates bridge deck vs valley/river water underneath.
-  - **Performance Budget:** Combined into `1` structural batch per owning cell (without duplicating into non-overlapping neighbors).
+  - **Data & Math:** 5 bridges (`metro_river_viaduct` `Y=48 m`, `e50_east_river_bridge` `Y=70 m`, `coastal_estuary_causeway` `Y=26 m`, `orbital_west_estuary_bridge` `Y=28 m`, `orbital_east_river_bridge` `Y=112 m`) with CCW concrete decks, box-girder undersides, side parapets, midpoint cell ownership, and piers extending down to `sampleTerrainHeight(px, pz) - 2.5 m`.
+  - **Runtime Invariant:** Every bridge pier embeds solidly into terrain/riverbed (`0` floating piers), approach roads join deck endpoints smoothly (`< 1 mm`), and `sampleGroundSurface(..., refY)` disambiguates bridge deck vs valley/river water underneath.
+  - **Performance Budget:** Combined into `1` structural batch per owning cell without duplicating across neighbors.
   - **Asset/Data Spec:** Concrete deck slab, parapet safety walls, box girder spine, and pier columns.
   - **Edge Cases:** Passing underneath `River Viaduct` at `refY = 27 m` resolves river water (`26 m`), while driving on deck (`refY = 50 m`) resolves `48 m` deck.
-  - **Mobile Constraint:** Emits bridge geometry strictly in owning spatial bounds.
-  - **Verification:** Native C++ test + `task02_05` verify grounded piers, CCW `+Y` normals, and `refY` deck vs river disambiguation.
+  - **Mobile Constraint:** Emits bridge segments strictly via midpoint cell ownership.
+  - **Verification:** C++20 test verifies grounded piers, seamless approach road elevations, CCW `+Y` normals, and `refY` deck vs river disambiguation.
 
 - [x] **Task 02.06 — Strictly Grounded > 25 km Railway Network & Flush Level Crossings**
-  - **Objective:** Build a 25+ km standard-gauge (1,435 mm) European railway in C++ anchored on granite ballast embankments with level crossings.
+  - **Objective:** Build a 25+ km standard-gauge (1,435 mm) European railway in C++ anchored on granite ballast embankments with level crossings and zero missing border segments.
   - **UE5.8 Reference:** Spline Track Generator with Grounded Ballast Skirt.
   - **Module Targets:** `app/src/main/cpp/gwts_world.cpp` (`RailNetwork`).
-  - **Data & Math:** Continuous rail spline (`> 25 km`, `maxGrade <= 2.5%`), ballast embankment anchored `-1.2 m` below `groundY`, steel railheads `+0.17 m`, and flush level crossings where roads intersect.
-  - **Runtime Invariant:** `|ballastBaseY - groundY| < 0.05 m` everywhere outside bridges—rails never hover in mid-air.
+  - **Data & Math:** Smooth rail spline (`> 25 km`, `maxGrade <= 2.5%`), ballast embankment anchored `-1.2 m` below `groundY`, steel railheads `+0.17 m`, flush level crossings where roads intersect, and midpoint owning cell emission.
+  - **Runtime Invariant:** `|ballastBaseY - groundY| < 0.05 m` everywhere outside bridges—rails never hover in mid-air or drop segments on cell borders.
   - **Performance Budget:** Merged ballast + steel rail ribbons (`1` draw call per rail cell).
   - **Asset/Data Spec:** Crushed granite ballast trapezoid + 1,435 mm dual steel rails + timber sleepers/ties.
   - **Edge Cases:** River rail viaduct span (`isBridge=true`) lifts cleanly above river valley on trestle decks.
   - **Mobile Constraint:** Batched ribbon geometry keeps rail triangle budget under 1,500 tris/cell.
-  - **Verification:** Native C++ audit + `task02_06` verify `>= 25 km`, `<= 2.5%` grade, `< 0.05 m` ballast grounding, and CCW normals.
+  - **Verification:** C++20 audit verifies `>= 25 km`, `<= 2.5%` grade, `< 0.05 m` ballast grounding, zero missing border segments, and CCW normals.
 
 - [x] **Task 02.07 — Multi-Layer Triplanar Cliff & Furrow PBR Terrain Shading**
   - **Objective:** Replace flat terrain colors with procedural multi-layer soil, grass, stratified granite cliff triplanar mapping, farmland furrows, sand beaches, and snowline.
@@ -279,7 +279,7 @@
   - **Asset/Data Spec:** Integrated procedural triplanar PBR shader inside `NativeShaderCache`.
   - **Edge Cases:** Snow caps accumulate gently on horizontal ledges above `1,660 m` while shedding naturally off vertical rock walls.
   - **Mobile Constraint:** Zero extra texture sample stalls; uses fast ALU hash/noise triplanar evaluation.
-  - **Verification:** `task02_07_terrainTriplanarShaderFeatures` + native shader compilation verify `triXY`, `triZY`, `slopeRock`, `snowMask` with zero compile errors.
+  - **Verification:** C++ shader audit verifies `triXY`, `triZY`, `slopeRock`, `snowMask` with zero symbol collisions.
 
 - [x] **Task 02.08 — 100% Terrain-Carved Connected Hydrology: Streams, Waterfalls, Rivers, Lakes & Surf**
   - **Objective:** Carve an unbroken, monotonically descending European water network in C++ from Alpine snowmelt (`2,150 m`) down cliff waterfall & plunge pool to river, lake, estuary, and ocean (`0.0 m`).
@@ -291,7 +291,7 @@
   - **Asset/Data Spec:** Waterfall chute foam mask + plunge pool + coastal ocean surface tiles.
   - **Edge Cases:** Bridges clear river water by `>= 6 m`.
   - **Mobile Constraint:** Analytical `depthM = waterY - seabedY` stored per vertex in `vColor.w` avoids expensive depth-copy passes on TBDR Mali GPUs.
-  - **Verification:** Native C++ hydrology audit + `task02_08` assert `riverbedY < waterY` and `bankY >= waterY` across every segment.
+  - **Verification:** C++20 hydrology audit asserts `riverbedY < waterY` and `bankY >= waterY` across every segment.
 
 - [x] **Task 02.09 — Regional Airport (2.2 km Runway) & West Seaport Maritime Quay**
   - **Objective:** Build a precision flat-graded 2,200 m airport runway (`-3500..-1300`) and `+2.40 m` Seaport quay overlooking a `>= 14 m` deep harbor channel in C++.
@@ -303,19 +303,19 @@
   - **Asset/Data Spec:** Threshold stripes, centerline markings, terminal apron, quay deck, and concrete Ro-Ro ramp.
   - **Edge Cases:** Seaport quay retains solid terrain foundation at `+2.40 m` adjacent to the `-16 m` harbor basin.
   - **Mobile Constraint:** Zero per-vertex overhead outside hub bounding boxes.
-  - **Verification:** Native C++ test + `task02_09` confirm `< 1 mm` runway variance, `+2.40 m` quay elevation, and `>= 14 m` channel depth.
+  - **Verification:** C++20 hub test confirms `< 1 mm` runway variance, `+2.40 m` quay elevation, and `>= 14 m` channel depth.
 
 - [x] **Task 02.10 — Native `sampleGroundSurface()` Multi-Layer Query & Zero-Overlap Building Placement**
   - **Objective:** Provide a single zero-alloc C++ ground-truth query (`sampleGroundSurface`) and enforce **zero buildings or props overlapping roads, rails, water, bridges, tunnels, or airport pads**.
   - **UE5.8 Reference:** Chaos Collision Channel Trace (`ECC_WorldStatic`) + PCG Exclusion Masks.
   - **Module Targets:** `app/src/main/cpp/gwts_world.cpp` (`ContinentalTerrainWorld::sampleGroundSurface`, `isClearForPropPlacement`, `populateGroundedWorldProps`).
-  - **Data & Math:** `sampleGroundSurface(x, z, refY, layerMask, outHit)` resolving `tunnel deck -> bridge deck -> roadbed -> railbed -> water/seabed -> terrain`; `isClearForPropPlacement` checks 5 footprint points (`center` + 4 AABB corners) against roads (`dist < 20 m`), rails (`dist < 10 m`), water (`depth > 0.01 m`), airport, bridges, and tunnels before embedding foundations (`-0.25 m` to `-0.85 m`).
+  - **Data & Math:** `sampleGroundSurface(x, z, refY, layerMask, outHit)` resolving `tunnel deck -> bridge deck -> roadbed -> railbed -> water/seabed -> terrain`; `isClearForPropPlacement` checks center + perimeter corners against roads (`dist < 20 m`), rails (`dist < 10 m`), water (`depth > 0.01 m`), airport, bridges, and tunnels before embedding foundations (`-0.25 m` to `-0.85 m`).
   - **Runtime Invariant:** **Zero buildings or trees ever spawn on roads, rails, or rivers**, and 100% of props sit firmly embedded in solid ground.
   - **Performance Budget:** `< 0.001 ms` per C++ query; `populateGroundedWorldProps()` runs once at engine boot.
   - **Asset/Data Spec:** 14-surface `SurfaceType` enum (`ASPHALT_DRY`..`SEABED`).
   - **Edge Cases:** Stacked bridge decks resolve cleanly via `refY` vertical proximity.
   - **Mobile Constraint:** Zero allocations during per-frame roam/physics ground queries.
-  - **Verification:** Native C++ audit (`50,000` ground queries + full footprint overlap scan across every spawned prop) verifies `0` road/rail/water overlaps and `0` floating foundations.
+  - **Verification:** C++20 audit (`50,000` ground queries + full footprint overlap scan across every spawned prop) verifies `0` road/rail/water overlaps and `0` floating foundations.
 
 - [x] **Task 02.11 — Ground-Snapped Voronoi Farmland Plots, Urban Skyscrapers & Forest Clusters**
   - **Objective:** Populate open European countryside, Metro city blocks, and Alpine foothills in C++ with contoured farmland furrows, barns, city towers, and conifer trees.
@@ -327,7 +327,7 @@
   - **Asset/Data Spec:** Procedural tower facade windows (`TERRAIN`/`INSTANCING` shaders), pitched-roof barns, multi-tier conifers.
   - **Edge Cases:** Sloped hills embed tower/barn bases by extra `-0.85 m` so downhill corners never hover.
   - **Mobile Constraint:** 4 instanced `glDrawElementsInstanced` calls render hundreds of buildings & trees across 20 km.
-  - **Verification:** Native C++ test + `task02_11` confirm 4 Voronoi crop types, `> 250` grounded props, and `0` road/rail/water overlaps.
+  - **Verification:** C++20 test confirms 4 Voronoi crop types, `> 250` grounded props, and `0` road/rail/water overlaps.
 
 - [x] **Task 02.12 — Ocean Abyss Seabed (`-250 m` Trench), Beer-Lambert Absorption & Breaking Surf**
   - **Objective:** Model a sculpted continental shelf dropping to a `-250 m` deep ocean abyss trench in C++, with physical Beer-Lambert water absorption, animated coastal breaking surf, and underwater seabed collision.
@@ -339,167 +339,12 @@
   - **Asset/Data Spec:** Coastal sand shelf, abyssal silt darkening, and surf foam wave crests.
   - **Edge Cases:** Harbor channel (`x = -6600, z = -50`) preserves `>= 14 m` navigable depth.
   - **Mobile Constraint:** Zero extra full-scene depth pre-passes on TBDR mobile GPUs.
-  - **Verification:** Native C++ bathymetry test + `task02_12` verify `-250 m` trench, `SEABED` collision, Beer-Lambert transmittance, and zero GLSL redefinitions.
+  - **Verification:** C++20 bathymetry test verifies `-250 m` trench, `SEABED` collision, Beer-Lambert transmittance, and zero GLSL redefinitions.
 
 **Phase 02 Exit Gate:**
 - [x] All Tasks `02.01`–`02.12` implemented in **Native C++20 (`libgwts_engine.so`)**, compiled, and verified `[x]`.
-- [x] Automated validator confirms `0` buildings on roads/rails/water, `0` floating rails, `0` floating water, `0` floating bridges/props, `2,800 m` snow peaks, and `-250 m` ocean abyss seabed collision.
-- [x] **Phase 02 Complete Status:** `[x] COMPLETE` -> Move to Phase 03 ONLY when `12/12` tasks pass.
-
----
-
-## Phase 02: Real-World Ground, 20×20 km Alpine Mesh Terrain, Connected Hydrology, Abyss & Grounded Rails
-**Phase Goal:** Build the real-world ground foundation first—a 20×20 km European continent terrain with snow-capped 2,800 m Alpine mountains, true 3D Mesh Terrain cutouts for tunnels/bridges, 100% terrain-carved connected hydrology (streams -> waterfalls -> rivers -> lakes -> coastal surf -> `-250 m` ocean abyss), multi-lane highways, grounded railways, and `SampleGroundSurface()`.
-**Dependencies:** Phase 01 Complete `[x]`.
-
-- [x] **Task 02.01 — 20×20 km Multi-Biome Continental Terrain & 2,800 m Snow-Capped Alpine Mountain Ranges**
-  - **Objective:** Author a realistic 20,000 m × 20,000 m European terrain spanning coastal harbor, river basin, farmlands, metro plain, and multi-peak snow-capped Alpine mountain ranges up to `2,800 m`.
-  - **UE5.8 Reference:** UE5.8 **Mesh Terrain** & Landscape multi-biome composition.
-  - **Module Targets:** `gwts/world/TerrainHeightfield.kt`, `gwts/world/TerrainGenerator.kt`.
-  - **Data & Math:** Multi-octave ridged multifractal + hydraulic erosion + deterministic biome masks (`Coast`, `Plains`, `Forest`, `Metro`, `Alpine`), glacial mountain passes (`1,100–2,100 m`), jagged rock cliff faces (`slope > 42°`), and permanent snowline above `1,850 m` up to `2,800 m` summits.
-  - **Runtime Invariant:** Height function `H(x, z)` is deterministic and synchronized identically between GPU mesh & physics solver.
-  - **Performance Budget:** Terrain chunk generation/load `< 1.2 ms` amortized; terrain render `< 1.8 ms` via GWTS-VirtualGeo v2 terrain clusters.
-  - **Asset/Data Spec:** Pre-baked 16-bit height tiles + biome splatmap (`R:Grass, G:Soil, B:Rock, A:Snow/Sand`) streamed per `500 m` cell.
-  - **Edge Cases:** Coastal sea level locked strictly at `Y = 0.0 m`; ocean abyss plunges cleanly to `-250.0 m` offshore.
-  - **Mobile Constraint:** Terrain vertex buffers quantized to `int16` local cell heights to cut terrain VRAM by 50%.
-  - **Verification:** Height consistency test sampling 10,000 `(x, z)` points verifies `|PhysicsHeight - RenderVertexHeight| < 0.002 m` and confirms multi-peak Alpine summits reaching `2,600–2,800 m`.
-
-- [x] **Task 02.02 — True 3D Mesh Terrain Cutouts for Mountain Tunnels & Underpasses**
-  - **Objective:** Support real-world drive-through Alpine tunnels and stacked highway underpasses without 2.5D heightfield blocking.
-  - **UE5.8 Reference:** UE5.8 **Mesh Terrain** 3D overhangs & tunnel apertures.
-  - **Module Targets:** `gwts/world/MeshTerrainCutout.kt`, `gwts/world/TunnelBuilder.kt`.
-  - **Data & Math:** Explicit boolean portal volumes (`TunnelVolume`) punching clean arch openings in terrain mesh triangles + concrete lining inner-shell mesh + portal walls.
-  - **Runtime Invariant:** When inside a `TunnelVolume`, ground query switches cleanly to the tunnel deck floor and overhead mountain roof remains solid above.
-  - **Performance Budget:** Max `4` active tunnel portal volumes per cell; zero extra overdraw outside tunnel portal frustum.
-  - **Asset/Data Spec:** Modular concrete tunnel arch segments, emergency bay niches, ventilation fans, and sodium/LED ceiling fixtures.
-  - **Edge Cases:** Entering/exiting tunnel portals smoothly transitions ambient GWTS-SkyBounce GI v2 occlusion without snapping.
-  - **Mobile Constraint:** Portal stencil/depth mask prevents exterior terrain surface from drawing across tunnel mouth.
-  - **Verification:** Automated vehicle drive-through across 1.2 km Alpine tunnel verifies `0` terrain collisions and continuous roadbed contact.
-
-- [x] **Task 02.03 — Continuous Multi-Lane European Highway, Interchange & City Road Graph**
-  - **Objective:** Replace single-loop roads with a true 20×20 km continental network (E50/M1 motorways, cloverleaf interchanges, roundabouts, city grid, Alpine switchbacks, rural dirt roads, port docks, airstrip).
-  - **UE5.8 Reference:** Landscape Splines & PCG Road Network Graph.
-  - **Module Targets:** `gwts/world/RoadNetwork.kt`.
-  - **Data & Math:** Directed weighted spline graph (`RoadNode`, `RoadSegment` cubic Hermite/Clothoid splines, lane count `1..4` per direction, shoulder width, speed limit, surface flag `ASPHALT / DIRT`).
-  - **Runtime Invariant:** Every junction, roundabout, and highway ramp shares exact endpoint tangents and elevations (`G1` continuity, zero sudden steps or climbs).
-  - **Performance Budget:** Total network `> 180 km` of drivable lanes stored in `< 12 MB` spatial spline index.
-  - **Asset/Data Spec:** Procedural + authored `.gwtroads` graph exported with lane centerlines for AI traffic and SatNav routing.
-  - **Edge Cases:** Multi-way intersections generate non-overlapping asphalt aprons with crisp crosswalks and stop lines.
-  - **Mobile Constraint:** Road segments tessellate adaptively (`4 m` near/curves, `24 m` straight far) to save vertex throughput.
-  - **Verification:** Graph topology validator verifies `100%` road connectivity between all 6 European hub cities, ports, and depots, with max grade `<= 8%`.
-
-- [x] **Task 02.04 — Anti-Climb Roadbed Carving, Superelevation & Curb/Guardrail Meshes**
-  - **Objective:** Ensure terrain smoothly conforms to road embankments—never poking through asphalt, climbing weirdly, or leaving floating edges.
-  - **UE5.8 Reference:** Landscape Spline Flatten-to-Terrain + Roadbed Embankment Deformer.
-  - **Module Targets:** `gwts/world/RoadbedCarver.kt`, `gwts/world/RoadMeshBuilder.kt`.
-  - **Data & Math:** Signed distance field `d_road(x, z)` blending terrain `H(x, z)` within `halfWidth + shoulder + 6 m` embankment skirt; banked superelevation `roll(s)` on high-speed curves.
-  - **Runtime Invariant:** Terrain vertices inside road prism sit strictly `<= roadDeckY - 0.03 m`; shoulder gravel skirts seal every roadside gap.
-  - **Performance Budget:** Roadbed carving pre-baked per `500 m` cell tile so runtime cost is `0 ms`.
-  - **Asset/Data Spec:** Real-world PBR textures: worn asphalt with tire-track roughness variation, dashed/solid European road markings, raised stone curbs, steel W-beam guardrails.
-  - **Edge Cases:** Stacked bridge/overpass decks explicitly disable terrain carving underneath so valley floor stays intact.
-  - **Mobile Constraint:** Decal/atlas UVs pack asphalt, markings, and curb wear into 1 shared texture set per road tier.
-  - **Verification:** Automated grid scan across all 180 km of roads verifies `0` terrain protrusion points above road deck.
-
-- [x] **Task 02.05 — Structural Bridges, Highway Viaducts & Coastal Causeways**
-  - **Objective:** Span rivers, valleys, and rail corridors with authentic structural cable-stayed, steel-arch, and concrete girder bridges.
-  - **UE5.8 Reference:** Spline-Deformed Structural Mesh Modules with Pier Grounding.
-  - **Module Targets:** `gwts/world/BridgeBuilder.kt`.
-  - **Data & Math:** Bridge span spline (`BridgeDeck`) with expansion joints, concrete box-girder underside, piers raycasted down to riverbed/valley rock (`pierBaseY = H(x,z) - 2.0 m`).
-  - **Runtime Invariant:** Every bridge pier embeds solidly into the riverbed/ground (zero floating columns), and deck surface registers in `CollisionLayer.ROAD`.
-  - **Performance Budget:** Instanced pier/railing/cable segments limit a 600 m cable-stayed bridge to `<= 8` draw calls.
-  - **Asset/Data Spec:** PBR concrete, weathered steel truss, bridge expansion joints, suspension cables, and maritime clearance lights.
-  - **Edge Cases:** Bridge approach ramps match roadbed elevation and tangent within `< 1 mm`.
-  - **Mobile Constraint:** Underside structural details cull cleanly beyond `350 m` via GWTS-VirtualGeo v2 clusters.
-  - **Verification:** Raycast check beneath every bridge pier confirms `100%` ground intersection; drive-over test confirms smooth transition.
-
-- [x] **Task 02.06 — Strictly Grounded Continental Railway Network & Level Crossings**
-  - **Objective:** Build a 25+ km standard-gauge (1,435 mm) European railway with ballast embankments, wooden/concrete sleepers, steel I-rails, switches, and flush road crossings.
-  - **UE5.8 Reference:** Spline Track Generator with Grounded Ballast Skirt.
-  - **Module Targets:** `gwts/world/RailNetwork.kt`, `gwts/world/RailMeshBuilder.kt`.
-  - **Data & Math:** Smooth rail spline constrained to max `2.5%` grade (`G1` tangent continuity), ballast embankment skirt anchored `-1.2 m` into terrain, railhead height `deckY + 0.17 m`.
-  - **Runtime Invariant:** **Rails NEVER fly over terrain or roads**—every meter of track rests flush on terrain ballast, concrete viaducts, or flush rubber/concrete level crossings.
-  - **Performance Budget:** Instanced sleeper batches (`600` sleepers/call) + continuous rail ribbon `< 15` draw calls visible.
-  - **Asset/Data Spec:** PBR crushed granite ballast, weathered oak/concrete sleepers, shiny railhead steel crown, rusty web, overhead catenary masts, and crossing gates.
-  - **Edge Cases:** Road-rail level crossings flatten railhead cleanly into asphalt rubber-panel deck so trucks cross smoothly without bumping.
-  - **Mobile Constraint:** Distant rails (`> 250 m`) merge into a single low-poly ballast+track ribbon.
-  - **Verification:** Automated audit along 100% of rail spline samples verifies `|ballastBaseY - groundY| < 0.05 m` everywhere outside bridges.
-
-- [x] **Task 02.07 — Real-World Multi-Layer PBR Terrain Materials & Triplanar Cliff Shading**
-  - **Objective:** Eliminate flat cartoon ground colors with physically layered soil, grass, rocky cliffs, wet mud, sand, and alpine snow.
-  - **UE5.8 Reference:** Landscape Layer Blend + Triplanar World-Aligned Cliff Mapping.
-  - **Module Targets:** `gwts/render/shaders/TerrainPbr.kt`, `gwts/world/TerrainMaterial.kt`.
-  - **Data & Math:** 4-channel height-lerped splat blending (`heightBlend(w, h)`) + slope-driven triplanar rock projection when `normal.y < 0.65` + macro/micro UV noise to kill tiling.
-  - **Runtime Invariant:** Zero stretched UVs on steep mountain passes; smooth organic transitions between asphalt shoulders, gravel, grass, rock, and snow.
-  - **Performance Budget:** Single-pass terrain fragment shader `<= 42` ALU ops on Mali-G57 MC2 using packed Texture2DArray.
-  - **Asset/Data Spec:** 1024×1024 KTX2 ETC2/ASTC terrain texture arrays sourced from Quixel Megascans / Poly Haven.
-  - **Edge Cases:** Rain wetness dynamically darkens albedo porosity and drops ground roughness (`0.85 -> 0.22`) in puddles; snowline blends naturally by elevation & slope.
-  - **Mobile Constraint:** Distance fade blends triplanar into single 2D lookup beyond `180 m` to save texture fetch bandwidth.
-  - **Verification:** Shader instruction & frame-time test confirms `< 2.2 ms` terrain pass at 1080p.
-
-- [x] **Task 02.08 — 100% Terrain-Carved Connected Hydrology: Streams, Waterfalls, Rivers, Lakes & Coastal Surf**
-  - **Objective:** Build an unbroken, physically carved European water network from Alpine snowmelt streams down cliff waterfalls and sloped rivers into shoreline lakes, coastal surf, and the ocean—guaranteeing **water NEVER floats above ground**.
-  - **UE5.8 Reference:** UE5.8 **Single Layer Water** + Terrain-Carved River/Waterfall Hydrology Graph.
-  - **Module Targets:** `gwts/world/WaterSystem.kt`, `gwts/world/HydrologyCarver.kt`, `gwts/render/shaders/WaterSingleLayer.kt`.
-  - **Data & Math:** Monotonically descending hydrology DAG: `Snowmelt Stream (2,200 m)` -> `Cliff Waterfall Chute & Carved Plunge Pool` -> `Sloped Riverbed (strictly riverbedY < waterY < min(leftBankY, rightBankY))` -> `Shoreline Lake Basin` -> `Coastal Surf (Y = 0.0 m)` -> `Deep Ocean Abyss`. Water shader runs 4-wave Gerstner displacement, Beer-Lambert absorption, Schlick Fresnel, and shoreline foam.
-  - **Runtime Invariant:** Every single vertex of stream, waterfall, river, lake, and ocean water intersects or sits strictly inside carved terrain banks—**zero floating water ribbons or spilled water hovering in mid-air**.
-  - **Performance Budget:** `< 1.1 ms` single-pass water shader on Mali-G57 MC2 without planar reflection re-renders on baseline GPU.
-  - **Asset/Data Spec:** Carved rocky waterfall chutes, plunge-pool foam masks, shoreline reed/pebble decals, and dynamic ship wake rings.
-  - **Edge Cases:** Bridges clear river water surfaces by `>= 6.0 m`; road culverts channel small mountain streams cleanly underneath roads without flooding asphalt.
-  - **Mobile Constraint:** Uses analytical depth difference (`waterY - terrainY`) instead of extra full-scene depth pre-passes where possible.
-  - **Verification:** Automated hydrology audit checks 100% of river/stream/lake samples to assert `riverbedY < waterY` and `waterEdgeY <= bankY` with zero floating water errors.
-
-- [x] **Task 02.09 — Airport Runway, Taxiways, Aprons & Maritime Port Docks**
-  - **Objective:** Construct a full-scale regional airport (2.2 km paved runway, taxiways, terminal apron, ILS markings) and multimodal ferry/container ports.
-  - **UE5.8 Reference:** Authoring flat-graded transportation hubs integrated into World Partition terrain.
-  - **Module Targets:** `gwts/world/HubAirport.kt`, `gwts/world/HubSeaport.kt`.
-  - **Data & Math:** Precision flat-graded polygon masks (`RunwayPad` 2200 m × 45 m, `PortQuay` at `Y = +2.4 m` above `0 m` sea level) with PAPI/runway edge lighting and Ro-Ro ferry ramps.
-  - **Runtime Invariant:** Runway surface variance `< 1 mm` along entire 2.2 km length; Ro-Ro ferry ramp connects harbor apron to ship car-deck seamlessly.
-  - **Performance Budget:** Hub geometry streamed strictly via its enclosing World Partition cells (`<= 35` batched draw calls).
-  - **Asset/Data Spec:** Runway touchdown markings, rubber skid-mark decals, taxiway centerlines, shipping gantry cranes, and container stacks.
-  - **Edge Cases:** Tidal/wave bobbing on docked ferry syncs hinged Ro-Ro ramp angle dynamically to quay apron.
-  - **Mobile Constraint:** Airport beacon & runway lights use distance-attenuated additive sprites instead of dynamic point lights.
-  - **Verification:** Airplane takeoff roll & truck ferry boarding tests verify zero surface seams or ramp snagging.
-
-- [x] **Task 02.10 — Unified `SampleGroundSurface()` Multi-Layer Height & Material Query**
-  - **Objective:** Provide a single authoritative ground-truth query used by vehicles, wheels, pedestrians, buildings, poles, trees, and underwater recovery so **nothing ever hangs or sinks**.
-  - **UE5.8 Reference:** Collision Channel Trace (`ECC_WorldStatic` / `ECC_RoadSurface`).
-  - **Module Targets:** `gwts/world/GroundQuery.kt`.
-  - **Data & Math:** `SampleGroundSurface(x, z, refY, layerMask)` evaluating bridge/tunnel decks nearest `refY`, roadbed, railbed, terrain `H(x,z)`, and ocean seabed (`-250 m`).
-  - **Runtime Invariant:** Every spawned prop, building foundation, electric pole, pedestrian foot, and wheel tire queries `SampleGroundSurface()` at placement/tick time.
-  - **Performance Budget:** `< 0.002 ms` per query via O(1) bucketed cell lookup.
-  - **Asset/Data Spec:** Returns `SurfaceType` enum (`ASPHALT_DRY`, `ASPHALT_WET`, `CONCRETE`, `COBBLESTONE`, `GRAVEL`, `DIRT`, `GRASS`, `SOIL`, `ROCK`, `SNOW`, `BLACK_ICE`, `STEEL_DECK`, `WATER`, `SEABED`) + friction `mu`.
-  - **Edge Cases:** Stacked overpass over ground road resolves unambiguously using `refY` vertical proximity (`|hitY - refY|`).
-  - **Mobile Constraint:** Zero dynamic allocations; reuses pre-allocated `GroundHit` struct.
-  - **Verification:** Placement audit across `50,000` world props/trees/poles/buildings asserts `100%` have `foundationOffset <= 0.0` (embedded, zero floating).
-
-- [x] **Task 02.11 — Ground-Snapped Roadside Fields, Farmland Plots & Rural Culverts**
-  - **Objective:** Fill open European countryside between cities with realistic contoured farmland plots, hedgerows, rural dirt tracks, and drainage culverts.
-  - **UE5.8 Reference:** PCG Biome Spawner conformed to terrain normal.
-  - **Module Targets:** `gwts/world/FarmlandGenerator.kt`, `gwts/world/RuralProps.kt`.
-  - **Data & Math:** Voronoi parcel partitioning outside road/city masks assigning crop orientation, plowed furrow normal maps, wooden fences, and hay bales snapped via `SampleGroundSurface()`.
-  - **Runtime Invariant:** Fences and stone walls rotate smoothly along local terrain slope so posts never hover off hillsides.
-  - **Performance Budget:** Farmland plots baked into terrain splat/albedo + instanced fence/bale batches (`< 12` draw calls/cell).
-  - **Asset/Data Spec:** PBR plowed soil, golden wheat/green barley field textures, stone drywalls, and farm barns.
-  - **Edge Cases:** Rural dirt tracks merge smoothly onto paved secondary roads with gravel apron decals and culvert pipes over streams.
-  - **Mobile Constraint:** Distant crop rows cross-fade smoothly into terrain macro-texture beyond `220 m` to eliminate moiré aliasing.
-  - **Verification:** Automated ground-contact check confirms zero floating fence posts or barns across hilly terrain.
-
-- [x] **Task 02.12 — Ocean Abyss Seabed Terrain (`-250 m` Trench), Depth Darkening & Coastal Breaking Surf**
-  - **Objective:** Replace flat ocean floor clipping with a sculpted continental shelf plunging into a `-250 m` deep ocean abyss trench, physical Beer-Lambert depth darkening, animated breaking shoreline surf, and underwater seabed collision.
-  - **UE5.8 Reference:** Underwater Terrain Heightfield + Coastal Wave Breaker + Seabed Collision Channel.
-  - **Module Targets:** `gwts/world/OceanAbyssTerrain.kt`, `gwts/world/WaterSystem.kt`.
-  - **Data & Math:** Continental shelf slope (`0 m -> -35 m` shipping lanes) dropping along submarine canyon walls down to `-250.0 m` trench; Beer-Lambert exponential light attenuation `exp(-depth * vec3(0.45, 0.14, 0.08))` turning shallows turquoise and trenches abyssal indigo; shoreline wave-crest foam triggered where `depth in [0.05 m .. 2.2 m]`.
-  - **Runtime Invariant:** `SampleGroundSurface()` returns exact underwater seabed height down to `-250 m` so sunken vehicles settle solidly on the ocean floor rather than falling into infinite void!
-  - **Performance Budget:** Seabed renders in standard terrain pass at `0` extra draw calls; shoreline foam runs analytically in water shader (`< 0.1 ms`).
-  - **Asset/Data Spec:** Sandy coastal shelf, rocky underwater reef boulders, deep abyssal silt material, and animated shore surf foam strips.
-  - **Edge Cases:** Deep port shipping channels maintain `>= 14 m` clearance so heavy Ro-Ro ferries and container ships never run aground on harbor bars.
-  - **Mobile Constraint:** Culls underwater seabed pebbles cleanly once `waterDepth > 25 m` where Beer-Lambert turbidity hides bottom geometry.
-  - **Verification:** Bathymetry audit verifies continuous shelf-to-`-250 m` trench profile, active `SampleGroundSurface()` seabed collision hits, and zero void fall-throughs.
-
-**Phase 02 Exit Gate:**
-- [x] All Tasks `02.01`–`02.12` implemented, tested, and verified `[x]`.
-- [x] Automated validator confirms `0` floating rails, `0` floating water, `0` floating bridges/buildings/poles, `2,800 m` snow peaks, and `-250 m` ocean abyss seabed collision at >= 60 FPS.
-- [x] **Phase 02 Complete Status:** `[x] COMPLETE` -> Move to Phase 03 ONLY when `12/12` tasks pass.
+- [x] Automated C++20 + Robolectric validators confirm: compressed `.gwtdem` loaded, zero tunnel craters, zero road cliff steps (`< 0.05 m`), zero missing rail/road border segments, `0` buildings on roads/rails/water, `2,800 m` peaks, and `-250 m` abyss seabed collision.
+- [x] **Phase 02 Complete Status:** `[x] COMPLETE (12/12)` -> Ready for Phase 03.
 
 ---
 
@@ -507,10 +352,10 @@
 **Phase Goal:** Transform the grounded 20×20 km world with physically based sky scattering, cascaded shadows, ACES PBR with live Brightness/Saturation/Contrast/Gamma uniforms, **GWTS-SkyBounce GI v2**, 1-hour day-night progression, Alpine black-ice/dust weather, and dynamic waterfall & underwater abyss FX.
 **Dependencies:** Phase 02 Complete `[x]`.
 
-- [ ] **Task 03.01 — Rayleigh & Mie Physically Based SkyAtmosphere Dome (Zero Artifacts)**
+- [x] **Task 03.01 — Rayleigh & Mie Physically Based SkyAtmosphere Dome (Zero Artifacts)**
   - **Objective:** Render a crystal-clear, seamless daytime, golden-hour, twilight, and starry night sky driven by real sun/moon elevation angles.
   - **UE5.8 Reference:** `USkyAtmosphereComponent` LUT-accelerated scattering.
-  - **Module Targets:** `gwts/render/SkyAtmosphere.kt`, `gwts/render/shaders/SkyLut.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_sky_atmosphere.hpp`, `app/src/main/cpp/gwts_sky_atmosphere.cpp`.
   - **Data & Math:** Precomputed 2D Sky-View LUT (`128×64` RGBA16F updated on sun move `> 0.1°`) evaluating Rayleigh molecular blue + Mie solar aureole + ozone twilight absorption + procedural starfield & moon phase at night.
   - **Runtime Invariant:** Sky dome renders rotation-locked at infinity with `glDepthMask(false)` and `GL_LEQUAL`—zero wireframe boxes, precision noise bands, or sky shaking.
   - **Performance Budget:** LUT update `< 0.15 ms` (amortized); sky render `< 0.35 ms`.
@@ -519,10 +364,10 @@
   - **Mobile Constraint:** Uses `mediump` safely on LUT sampling while keeping scattering directional math in `highp`.
   - **Verification:** 24-hour accelerated timelapse capture verifies smooth transitions across Noon, Sunset, Midnight, and Dawn with `0` NaNs or box artifacts.
 
-- [ ] **Task 03.02 — Multi-Layer Procedural Dynamic Clouds & Horizon Haze**
+- [x] **Task 03.02 — Multi-Layer Procedural Dynamic Clouds & Horizon Haze**
   - **Objective:** Add drifting layered cumulus/stratus cloud decks casting subtle ground cloud shadows and catching sunset rim light.
   - **UE5.8 Reference:** Volumetric Cloud Mobile Billboard/Parallax Hybrid.
-  - **Module Targets:** `gwts/render/CloudLayer.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_cloud_layer.hpp`, `app/src/main/cpp/gwts_cloud_layer.cpp`.
   - **Data & Math:** Dual-layer curved sky dome (`2.2 km` & `5.5 km` altitude) with curl-warped coverage noise modulated by Weather State (`Clear 15%` -> `Overcast 92%`) + Beer-Powder sun edge lighting.
   - **Runtime Invariant:** Clouds drift continuously along wind vector without popping at horizon seams.
   - **Performance Budget:** Single curved dome draw call `< 0.4 ms` on Mali-G57 MC2.
@@ -531,10 +376,10 @@
   - **Mobile Constraint:** Zero multi-step raymarching in fragment shader on baseline devices; uses 2-tap normal/thickness parallax.
   - **Verification:** GPU profiler check confirms cloud coverage matches weather state smoothly at >= 60 FPS.
 
-- [ ] **Task 03.03 — Dual-Cascaded Shadow Maps (CSM) with Texel Snapping**
+- [x] **Task 03.03 — Dual-Cascaded Shadow Maps (CSM) with Texel Snapping**
   - **Objective:** Cast crisp real-time sun/moon shadows from trucks, bridges, trees, buildings, and pedestrians with zero shadow shimmer.
   - **UE5.8 Reference:** Mobile Cascaded Shadow Maps (2 cascades) + Virtual Shadow Map stabilization.
-  - **Module Targets:** `gwts/render/ShadowCsm.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_shadow_csm.hpp`, `app/src/main/cpp/gwts_shadow_csm.cpp`.
   - **Data & Math:** Cascade 0 (`0 – 42 m`, `1024×1024`) + Cascade 1 (`42 – 210 m`, `1024×1024`), light-space frustum texel snapping + slope-scaled depth bias + 4-tap rotated Poisson PCF.
   - **Runtime Invariant:** Moving camera or turning steering wheel produces rock-steady shadow edges with zero crawling or peter-panning.
   - **Performance Budget:** Depth-only caster pass `< 1.9 ms` via GWTS-VirtualGeo v2 shadow-caster filter.
@@ -543,10 +388,10 @@
   - **Mobile Constraint:** Packs both cascades side-by-side into one `2048×1024` `GL_DEPTH_COMPONENT24` atlas with `glInvalidateFramebuffer` cleanup.
   - **Verification:** Static parked truck rotation test confirms `0 px` shadow swimming on asphalt.
 
-- [ ] **Task 03.04 — Cook-Torrance GGX PBR Pipeline, ACES Filmic Tone Mapping & Live Color Shader Controls**
+- [x] **Task 03.04 — Cook-Torrance GGX PBR Pipeline, ACES Filmic Tone Mapping & Live Color Shader Controls**
   - **Objective:** Render realistic metallic car paint, brushed aluminum, matte rubber tires, wet asphalt, glass, and human skin under unified PBR shading—plus live post-process Brightness/Exposure, Saturation, Contrast, and Gamma controls.
   - **UE5.8 Reference:** Substrate / Mobile Standard PBR + ACES Filmic Tone Mapper + Live Post-Process Color Grading.
-  - **Module Targets:** `gwts/render/shaders/PbrStandard.kt`, `gwts/render/shaders/PostAces.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_pbr_post.hpp`, `app/src/main/cpp/gwts_pbr_post.cpp`, `app/src/main/cpp/gwts_rhi_gles3.cpp`.
   - **Data & Math:** GGX Normal Distribution, Smith-Schlick Geometry, Fresnel-Schlick `F0`, Clear-Coat lobe, ACES Narkowicz filmic curve, and live `PostColorParams` UBO uniforms: `uExposureEv` (`[-2.0 .. +2.0]`), `uContrast` (`[0.6 .. 1.5]`), `uSaturation` (`[0.5 .. 1.6]`), `uGamma` (`[1.8 .. 2.6]`).
   - **Runtime Invariant:** Modifying Graphics Color sliders in Settings updates the live 3D scene instantaneously in 1 frame with zero shader recompilation!
   - **Performance Budget:** Mobile PBR BRDF `< 55` ALU ops; ACES + Color Grading + FXAA combined in 1 single pass (`< 0.9 ms`).
@@ -555,10 +400,10 @@
   - **Mobile Constraint:** Uses `RGBA16F` / `RGB10_A2` HDR offscreen target with `glInvalidateFramebuffer` on depth attachment.
   - **Verification:** PBR calibration & live shader uniform test verifies smooth exposure/contrast/saturation/gamma response with zero NaN clamping errors.
 
-- [ ] **Task 03.05 — GWTS-SkyBounce GI v2 (SH9 Sky/Ground Bounce, 3D Tunnel/Urban Probe Volumes & Bent-Normal AO)**
+- [x] **Task 03.05 — GWTS-SkyBounce GI v2 (SH9 Sky/Ground Bounce, 3D Tunnel/Urban Probe Volumes & Bent-Normal AO)**
   - **Objective:** Implement our upgraded Mobile-Lumen system (**GWTS-SkyBounce GI v2**) delivering rich indirect lighting under bridges, inside mountain tunnels, in dense urban alleys, and inside truck cabs with zero raytrace noise or temporal ghosting.
   - **UE5.8 Reference:** Mobile Lumen Replacement (**GWTS-SkyBounce GI v2** — replacing SDF raytracing & temporal accumulation).
-  - **Module Targets:** `gwts/render/SkyBounceGi.kt`, `gwts/render/IrradianceProbeVolume.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_skybounce_gi.hpp`, `app/src/main/cpp/gwts_skybounce_gi.cpp`.
   - **Data & Math:** Real-time L2 Spherical Harmonics (`SH9`) sky/ground bounce derived from Sky-LUT + sparse 3D per-cell irradiance probe grid (`16×4×16` texels covering tunnels, bridges, and downtown blocks) + precomputed Bent-Normal Horizon AO (`dot(bentNormal, lightDir)`) + parallax-corrected wet specular IBL cubemap (`64×64`).
   - **Runtime Invariant:** Shaded sides of trucks, bridge undersides, and concrete tunnel arches display smooth physical color bounce with **zero raytrace speckle and zero temporal ghosting behind fast vehicles**.
   - **Performance Budget:** `< 0.30 ms` GPU per frame (1 probe mip/face amortized update + single 3D texture fetch).
@@ -567,10 +412,10 @@
   - **Mobile Constraint:** Zero screen-space raymarching (`SSGI`) or temporal history buffers that smear on 30 FPS battery mode.
   - **Verification:** Tunnel entry/exit, under-bridge, and fast-moving truck ghosting tests confirm `< 0.30 ms` cost and zero temporal trails.
 
-- [ ] **Task 03.06 — 1-Hour Real-World Day-Night Clock & Astronomical Ephemeris**
+- [x] **Task 03.06 — 1-Hour Real-World Day-Night Clock & Astronomical Ephemeris**
   - **Objective:** Drive sun azimuth/elevation, moon phase, traffic schedules, and city lighting from a continuous 1-hour = 24-hour cycle.
   - **UE5.8 Reference:** Time-of-Day controller driving Sun/Sky/Traffic Curve Assets.
-  - **Module Targets:** `gwts/world/TimeOfDay.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_time_of_day.hpp`, `app/src/main/cpp/gwts_time_of_day.cpp`.
   - **Data & Math:** `150.0` real seconds = `1` in-game hour (`1 real hour = 24 in-game hours`), European solar declination curve (`lat = 49.5° N`), color temperature `[2200K .. 6500K]`.
   - **Runtime Invariant:** All lighting, street lamps, AI headlights, train/ferry schedules, and pedestrian density read from the single authoritative `WorldClock`.
   - **Performance Budget:** Negligible (`< 0.01 ms`).
@@ -579,10 +424,10 @@
   - **Mobile Constraint:** Updates sky LUT & directional light uniforms once per frame cleanly.
   - **Verification:** Clock progression test verifies `3600.0 s` real delta equals exactly `86400.0 s` (`1.0` in-game day).
 
-- [ ] **Task 03.07 — Dynamic Volumetric-Style Height Fog & Aerial Perspective**
+- [x] **Task 03.07 — Dynamic Volumetric-Style Height Fog & Aerial Perspective**
   - **Objective:** Add atmospheric depth, distant blue mountain haze, and low-lying morning river valley mist.
   - **UE5.8 Reference:** Exponential Height Fog + Screen Space Fog Scattering.
-  - **Module Targets:** `gwts/render/shaders/FogScattering.kt`, `gwts/world/AtmosphereState.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_atmosphere.hpp`, `app/src/main/cpp/gwts_atmosphere.cpp`.
   - **Data & Math:** Analytic ray-height exponential integral `fogFactor(camPos, worldPos, fogDensity, heightFalloff)` + Mie in-scattering lobe toward sun direction.
   - **Runtime Invariant:** Distant `5–20 km` Alpine mountains recede naturally into atmospheric haze so Far-Camera horizon blends seamlessly with sky dome.
   - **Performance Budget:** Evaluated analytically inside surface & sky shaders (`~10` ALU ops, zero extra 3D froxel pass).
@@ -591,10 +436,10 @@
   - **Mobile Constraint:** Avoids 3D froxel compute shaders slow on Mali-G57 MC2.
   - **Verification:** Visual & distance-visibility check confirms crisp horizon blending across `180 m` fog to `20 km` clear weather.
 
-- [ ] **Task 03.08 — Dynamic Weather Engine: Rain, Snow, Alpine Black-Ice, Waterfall Mist & Rural Dust Plumes**
+- [x] **Task 03.08 — Dynamic Weather Engine: Rain, Snow, Alpine Black-Ice, Waterfall Mist & Rural Dust Plumes**
   - **Objective:** Transition seamlessly between clear sun, overcast clouds, rain showers, coastal fog, Alpine snow, sub-zero Black-Ice patches, waterfall spray mist, and rural dirt-road dust plumes.
   - **UE5.8 Reference:** Dynamic Weather Controller + GPU-Instanced Particle Streaks & Plumes.
-  - **Module Targets:** `gwts/world/WeatherSystem.kt`, `gwts/render/WeatherParticles.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_weather.hpp`, `app/src/main/cpp/gwts_weather.cpp`.
   - **Data & Math:** Weather state machine tracking `rainIntensity`, `snowIntensity`, `wetness`, `ambientTempC`, `blackIceMask` (forms on shaded Alpine passes/bridges when `ambientTempC <= 1.0°C && wetness > 0.15`), `windVector`, and instanced soft billboard emitters for wheel dirt-dust plumes and waterfall mist!
   - **Runtime Invariant:** Snow replaces rain automatically above snowline (`Y > 950 m`); dirt-road wheels emit volumetric-style tan dust plumes proportional to wheel speed; shaded Alpine bridges glaze with glossy Black-Ice!
   - **Performance Budget:** Instanced particle budget (`1,500` rain/snow + `250` dust/mist quads) `< 0.55 ms` CPU+GPU.
@@ -603,10 +448,10 @@
   - **Mobile Constraint:** Particle budget scales cleanly across 30/60/120 FPS profiles (`600 / 1200 / 2000`).
   - **Verification:** Weather transition test verifies wetness, Alpine snowline switch, Black-Ice surface trigger, and tunnel dryness.
 
-- [ ] **Task 03.09 — Wet-Asphalt Puddle Reflections & Windshield Rain-Wiper Shader**
+- [x] **Task 03.09 — Wet-Asphalt Puddle Reflections & Windshield Rain-Wiper Shader**
   - **Objective:** Deliver signature Euro Truck Simulator-style rainy night realism with wet tire spray, glossy road puddles, and working cockpit wipers.
   - **UE5.8 Reference:** Wetness Material Function + Animated Windshield Rain Shader.
-  - **Module Targets:** `gwts/render/shaders/RoadWetness.kt`, `gwts/render/shaders/WindshieldRain.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_wetness_fx.hpp`, `app/src/main/cpp/gwts_wetness_fx.cpp`.
   - **Data & Math:** Perlin puddle mask on road UVs clamping roughness to `0.06` in puddles, rippling rain-ring normals, and radial wiper-arc mask clearing droplets on windshield glass.
   - **Runtime Invariant:** Streetlights, brake lights, and oncoming headlights elongate realistically across wet asphalt puddles.
   - **Performance Budget:** Integrated directly into road & glass shaders (`< 0.2 ms` delta).
@@ -615,10 +460,10 @@
   - **Mobile Constraint:** Uses analytical anisotropic highlight stretch + GWTS-SkyBounce GI v2 specular IBL instead of planar road reflection pass.
   - **Verification:** Night-rain cockpit test confirms wipers clear rain arc cleanly and wet asphalt reflects headlights.
 
-- [ ] **Task 03.10 — Cluster-Culled Dynamic Headlights, Street Lamps, City Glow & Tunnel Lights**
+- [x] **Task 03.10 — Cluster-Culled Dynamic Headlights, Street Lamps, City Glow & Tunnel Lights**
   - **Objective:** Support hundreds of glowing streetlights, vehicle headlights, brake lights, beacons, and building windows at night at 60 FPS.
   - **UE5.8 Reference:** Clustered Forward Lighting / Mobile MegaLights Budget.
-  - **Module Targets:** `gwts/render/LightCluster.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_light_cluster.hpp`, `app/src/main/cpp/gwts_light_cluster.cpp`.
   - **Data & Math:** Forward+ cell light list capping max `8` active dynamic point/spot lights per cluster (`2` player high/low beam spotlights + `6` nearest streetlights/oncoming headlights) plus unlimited emissive light cards/sprites.
   - **Runtime Invariant:** Player low/high beams illuminate road signs, guardrails, and pedestrians up to `140 m` ahead cleanly at night.
   - **Performance Budget:** `< 0.7 ms` light culling + shading at night.
@@ -627,10 +472,10 @@
   - **Mobile Constraint:** Distant streetlamps beyond `120 m` switch from dynamic light emitters to zero-cost emissive halo billboards.
   - **Verification:** Nighttime highway & city drive test holds >= 60 FPS with `50+` visible streetlamps and oncoming traffic.
 
-- [ ] **Task 03.11 — Real-Time Planar/Dual-Camera Side Mirrors & Cab Interior Shading**
+- [x] **Task 03.11 — Real-Time Planar/Dual-Camera Side Mirrors & Cab Interior Shading**
   - **Objective:** Render working left/right truck wing mirrors and rear-view mirrors for realistic lane changes and trailer backing.
   - **UE5.8 Reference:** Dual-Camera / `USceneCaptureComponent2D` low-res mirror pass.
-  - **Module Targets:** `gwts/render/MirrorRenderer.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_mirror_renderer.hpp`, `app/src/main/cpp/gwts_mirror_renderer.cpp`.
   - **Data & Math:** Alternate-frame or reduced-resolution (`256×384` per side mirror) low-LOD rear frustum render into `MirrorFBO` sampled onto physical mirror mesh UV with `glInvalidateFramebuffer` on depth.
   - **Runtime Invariant:** Left/right mirrors accurately reflect trailing trailer, overtaking cars, and dock curbs in real time.
   - **Performance Budget:** `< 1.0 ms` total (updating left mirror on even frames, right mirror on odd frames at `LOD1/LOD2` with shadows off).
@@ -639,10 +484,10 @@
   - **Mobile Constraint:** Quality toggle (`Mirrors: Off / 30Hz / 60Hz`) in Settings Tab 2 protects battery/thermal modes.
   - **Verification:** Backing semi-trailer into loading bay using only wing mirrors verifies accurate rear-axle & dock alignment.
 
-- [ ] **Task 03.12 — Dynamic Waterfall Foam Ribbon, Plunge-Pool Spray & Underwater Abyss Caustics/Fog Pass**
+- [x] **Task 03.12 — Dynamic Waterfall Foam Ribbon, Plunge-Pool Spray & Underwater Abyss Caustics/Fog Pass**
   - **Objective:** Render rushing white-water waterfall ribbons cascading down carved Alpine rock chutes into churning plunge-pool spray rings, plus realistic underwater caustics and abyssal depth fog when submerged.
   - **UE5.8 Reference:** Niagara/Spline Ribbon Waterfall Shader + Underwater Post-Volume Pass.
-  - **Module Targets:** `gwts/render/WaterfallFx.kt`, `gwts/render/shaders/UnderwaterAbyssPass.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_waterfall_fx.hpp`, `app/src/main/cpp/gwts_waterfall_fx.cpp`.
   - **Data & Math:** UV-scrolling turbulent foam normal + alpha-eroded waterfall ribbon conformed strictly to carved rock chute spline, expanding concentric foam/mist rings on plunge pool surface, and submerged underwater pass (`camY < waterY`) projecting animated Voronoi caustics onto shallow shelves (`depth < 25 m`) fading smoothly into opaque `-250 m` abyssal dark-blue exponential fog!
   - **Runtime Invariant:** Waterfall foam hugs carved cliff rock face continuously (never floating detached in air); entering ocean water smoothly transitions camera into underwater caustics/visibility volume.
   - **Performance Budget:** `< 0.35 ms` GPU across active waterfall & underwater volume.
@@ -652,9 +497,9 @@
   - **Verification:** Alpine gorge & `-250 m` ocean dive camera checks confirm cliff-hugging waterfall foam and smooth shallow-caustics-to-abyssal-darkness transition.
 
 **Phase 03 Exit Gate:**
-- [ ] All Tasks `03.01`–`03.12` implemented, tested, and verified `[x]`.
-- [ ] Full 1-hour day-night, GWTS-SkyBounce GI v2, live shader sliders, waterfalls, Black-Ice, and underwater abyss FX run artifact-free at target FPS.
-- [ ] **Phase 03 Complete Status:** `[ ] NOT STARTED` -> Move to Phase 04 ONLY when `12/12` tasks pass.
+- [x] All Tasks `03.01`–`03.12` implemented, tested, and verified `[x]`.
+- [x] Full 1-hour day-night, GWTS-SkyBounce GI v2, live shader sliders, waterfalls, Black-Ice, and underwater abyss FX run artifact-free at target FPS.
+- [x] **Phase 03 Complete Status:** `[x] COMPLETE (12/12 verified)` -> Ready for Phase 04.
 
 ---
 
@@ -665,7 +510,7 @@
 - [ ] **Task 04.01 — Native glTF 2.0 (`.glb`) & Quantized Binary Loader**
   - **Objective:** Stream real-world photogrammetry, vehicle, building, and skeletal human assets directly from standard `.glb` files.
   - **UE5.8 Reference:** Interchange / Fab glTF Asset Importer.
-  - **Module Targets:** `gwts/assets/GltfLoader.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_gltf_loader.hpp`, `app/src/main/cpp/gwts_gltf_loader.cpp`.
   - **Data & Math:** Zero-copy `ByteBuffer` binary chunk parser extracting `POSITION`, `NORMAL`, `TANGENT`, `TEXCOORD_0`, `JOINTS_0`, `WEIGHTS_0`, node hierarchy, animations, and material PBR factors.
   - **Runtime Invariant:** Rejects malformed meshes cleanly; supports multiple sub-meshes, pivot points (wheel hubs, door hinges, crane arms), and embedded/external textures.
   - **Performance Budget:** Async background parse + VBO/IBO upload `< 1.5 ms` per asset spawn.
@@ -677,7 +522,7 @@
 - [ ] **Task 04.02 — KTX2 (ETC2 / ASTC) Compressed GPU Texture Streamer**
   - **Objective:** Load high-resolution real-world surface textures without decompressing huge PNGs into mobile RAM.
   - **UE5.8 Reference:** Virtual Texture / Compressed Platform Texture Streaming.
-  - **Module Targets:** `gwts/assets/Ktx2Loader.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_ktx2_loader.hpp`, `app/src/main/cpp/gwts_ktx2_loader.cpp`.
   - **Data & Math:** KTX2 container loader targeting native `GL_COMPRESSED_RGBA8_ETC2_EAC` (Mali/IMG) or `ASTC_4x4` with hardware mipmaps (`glCompressedTexImage2D`).
   - **Runtime Invariant:** Texture mip levels stream top-down (`64px` -> `1024px`) based on Ring-0/Ring-1 distance, capping VRAM safely.
   - **Performance Budget:** `4–6×` smaller GPU footprint than RGBA8 (`1024×1024` ETC2 = `680 KB` vs `4 MB`).
@@ -689,7 +534,7 @@
 - [ ] **Task 04.03 — Offline Cluster/Meshlet & 8-Angle Octahedral Impostor Compiler (`.gwtmeshlet`) for GWTS-VirtualGeo v2**
   - **Objective:** Compile `.glb` meshes offline into 64-triangle **`.gwtmeshlet`** cluster hierarchies with backface normal cones, bounding spheres, and 8-angle octahedral impostor atlases for **GWTS-VirtualGeo v2**.
   - **UE5.8 Reference:** Nanite Cluster Builder / HLOD Impostor Baker adapted for mobile TBDR.
-  - **Module Targets:** `tools/compile_meshlets.py`, `gwts/assets/MeshletAsset.kt`, `gwts/assets/ImpostorAtlas.kt`.
+  - **Module Targets:** `tools/compile_meshlets.py`, `app/src/main/cpp/gwts_meshlet_asset.hpp`, `app/src/main/cpp/gwts_meshlet_asset.cpp`.
   - **Data & Math:** Spatial stripification grouping triangles into `<= 64`-tri meshlets, computing tight bounding sphere + backface normal cone `(axis, cosHalfAngle)`, QEM simplification across `LOD0..LOD2`, and baking 8-angle octahedral normal+albedo billboard sheets for `LOD3` (`> 950 m`).
   - **Runtime Invariant:** Switching between `LOD2` meshlet cluster and `LOD3` octahedral impostor preserves matching sun shading, silhouette, and exact height with zero pop.
   - **Performance Budget:** Entire 20 km horizon city skyline + Alpine forests render in `<= 400` total draw calls (`< 0.8 ms`).
@@ -701,7 +546,7 @@
 - [ ] **Task 04.04 — Photorealistic European Building & Industrial Logistics Kits**
   - **Objective:** Populate Berlin, Paris, Amsterdam, Zurich, Calais, and Milan-inspired hubs with authentic architecture, warehouses, fuel stations, and depots.
   - **UE5.8 Reference:** Modular Architectural Prefabs + PCG Urban Grammar.
-  - **Module Targets:** `gwts/world/UrbanBuilder.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_urban_builder.hpp`, `app/src/main/cpp/gwts_urban_builder.cpp`.
   - **Data & Math:** Parcel footprint subdivision along city street splines placing ground-floor storefronts, brick/stucco apartments, glass offices, truck loading docks, weighbridges, and fuel canopies.
   - **Runtime Invariant:** Every building foundation sinks `-0.6 m` below lowest parcel corner (zero floating walls on sloped streets) and carries solid AABB/compound colliders.
   - **Performance Budget:** Modular kitbashing reuses `18` core `.glb`/`.gwtmeshlet` modules with per-instance color/curtain/signage variation (`< 35` draw calls/city block).
@@ -713,7 +558,7 @@
 - [ ] **Task 04.05 — Live Wind-Animated Forests, Snow-Dusted Alpine Pines & Highland Scrub with Dithered LODs**
   - **Objective:** Render realistic European oak, birch, pine, snow-dusted Alpine conifers, and highland scrub with natural wind sway and zero-overdraw dithered GWTS-VirtualGeo v2 LOD transitions.
   - **UE5.8 Reference:** UE5.8 Procedural Vegetation Editor + Pivot-Painter Wind Shader.
-  - **Module Targets:** `gwts/render/shaders/FoliageWind.kt`, `gwts/world/ForestSpawner.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_foliage.hpp`, `app/src/main/cpp/gwts_foliage.cpp`.
   - **Data & Math:** Biome/elevation-driven species placement (`0–950 m`: Oak/Birch/Beech; `950–1,850 m`: Alpine Pine & Highland Scrub; `> 1,350 m` top-normal snow-dusting shader blend `smoothstep(0.45, 0.85, worldNormal.y)`), hierarchical GPU vertex wind, and Bayer 4×4 screen-door `discard` dithered LOD cross-fade!
   - **Runtime Invariant:** Tree trunks spawn solid cylinder colliders so vehicles crash into trunks rather than passing through; zero-overdraw dithered LOD transitions eliminate transparent sorting bugs.
   - **Performance Budget:** `3,000` visible trees (`LOD0` alpha-tested meshlets `0–70 m`, `LOD1` cross-cards `70–300 m`, `LOD2/3` octahedral impostors `> 300 m`) in `< 1.4 ms`.
@@ -725,7 +570,7 @@
 - [ ] **Task 04.06 — High-Voltage Power Grid Pylons, Catenary Sag Lines & Roadside Utility Poles**
   - **Objective:** Build real-world infrastructure corridors with steel lattice HV transmission towers, sagged overhead power lines, transformers, and wooden/concrete roadside electric poles.
   - **UE5.8 Reference:** Spline Cable Component + Instanced Lattice Towers.
-  - **Module Targets:** `gwts/world/PowerGrid.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_power_grid.hpp`, `app/src/main/cpp/gwts_power_grid.cpp`.
   - **Data & Math:** Cross-country HV corridor splines (`250–380 m` tower spacing) + roadside distribution splines (`45 m` pole spacing); hyperbolic cosine catenary sag `y(t) = a * cosh(t/a)` rendered as anti-aliased thin ribbon tubes.
   - **Runtime Invariant:** Every pylon/pole base snaps via `SampleGroundSurface()`, carries solid rigid collider, and clears highway/rail decks by `>= 9.5 m`.
   - **Performance Budget:** Instanced lattice towers + merged catenary line VBO `< 10` draw calls per cell.
@@ -737,7 +582,7 @@
 - [ ] **Task 04.07 — Authentic European Street Furniture, Traffic Signals, Gantries & Signage**
   - **Objective:** Place working traffic lights, highway overhead gantries, kilometer posts, bus shelters, streetlights, and speed signs at real-world junctions.
   - **UE5.8 Reference:** Data-Driven Junction Decoration PCG Rules.
-  - **Module Targets:** `gwts/world/StreetFurniture.kt`, `gwts/world/TrafficSignAtlas.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_street_furniture.hpp`, `app/src/main/cpp/gwts_street_furniture.cpp`.
   - **Data & Math:** Automatic placement from `RoadNetwork` node metadata (stop lines -> signal poles, highway exits -> overhead green/blue gantry signs, Alpine curves -> snow poles & chevron boards).
   - **Runtime Invariant:** Traffic signal emissive masks (`Red / Amber / Green`) sync directly with Phase 08 intersection phase timers; signposts snap to sidewalk/curb.
   - **Performance Budget:** Shared texture atlas for `64` European road signs + `1` instanced pole batch (`< 12` draw calls per city cell).
@@ -749,7 +594,7 @@
 - [ ] **Task 04.08 — Realistic Vehicle & Character Asset Registry (Zero Primitive Fallback Policy)**
   - **Objective:** Register high-fidelity `.glb`/`.gwtmeshlet` multi-part meshes for all 9 transport classes and articulated humans with verified bone/pivot maps.
   - **UE5.8 Reference:** Primary Asset Data Registry & Skeletal/Vehicle Rig Spec.
-  - **Module Targets:** `gwts/assets/VehicleAssetRegistry.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_vehicle_registry.hpp`, `app/src/main/cpp/gwts_vehicle_registry.cpp`.
   - **Data & Math:** Explicit node-tag contract (`ch_body`, `door_fl`, `door_fr`, `door_rear`, `wheel_fl..rr`, `steer_wheel`, `wiper_l`, `wiper_r`, `hitch_pin`, `mirror_l`, `mirror_r`, `cab_interior`).
   - **Runtime Invariant:** Startup asset validator verifies required pivots, wheel radii, door hinge axes, and cockpit camera eye sockets—zero misaligned wheels or floating doors.
   - **Performance Budget:** Active player vehicle `<= 45k` tris (`LOD0` exterior + interior cockpit); AI vehicles `<= 8k` (`LOD1`) / `<= 2k` (`LOD2`).
@@ -761,7 +606,7 @@
 - [ ] **Task 04.09 — Interactive World Props: Fuel Dispensers, Weighbridges, Barriers & Cargo Pallets**
   - **Objective:** Build interactive logistics world props with physical hitboxes and animated state transitions.
   - **UE5.8 Reference:** Interactive Actor Components & Props.
-  - **Module Targets:** `gwts/world/InteractiveProps.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_interactive_props.hpp`, `app/src/main/cpp/gwts_interactive_props.cpp`.
   - **Data & Math:** Registered interactive zones (`FuelPump`, `TollGate`, `RailBarrier`, `CargoDock`, `RepairBay`, `FerryTicketBooth`) with animated boom arms and collider toggles.
   - **Runtime Invariant:** Toll/rail barrier colliders rotate physically with the boom arm—closed barrier blocks trucks cleanly; open barrier clears overhead.
   - **Performance Budget:** `< 8` draw calls per service area; zero physics ticks on sleeping props outside `120 m`.
@@ -773,7 +618,7 @@
 - [ ] **Task 04.10 — Real-World Decal & Surface Wear System (Skid Marks, Oil, Crosswalks, Potholes)**
   - **Objective:** Break up repetitive urban/highway geometry with grounded road wear, tire marks, manhole covers, and dock markings.
   - **UE5.8 Reference:** Mesh Road Decals with Polygon Offset.
-  - **Module Targets:** `gwts/render/DecalSystem.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_decals.hpp`, `app/src/main/cpp/gwts_decals.cpp`.
   - **Data & Math:** Ground-projected quad strips (`+0.008 m` normal offset + `glPolygonOffset(-1, -1)`) plus dynamic circular ring buffer for live ABS skid marks during hard braking.
   - **Runtime Invariant:** Zero Z-fighting against asphalt at any camera distance from `0.5 m` to `500 m`.
   - **Performance Budget:** Max `512` live skid segments + batched static road decals in `2` draw calls.
@@ -785,7 +630,7 @@
 - [ ] **Task 04.11 — Asset Budget Validator, Streaming Cache Monitor & Packaging Pipeline**
   - **Objective:** Enforce strict mobile memory & draw-call limits across the entire 20×20 km asset catalog automatically.
   - **UE5.8 Reference:** Unreal SizeMap & Asset Audit Commandlet.
-  - **Module Targets:** `tools/validate_assets.py`, `gwts/assets/AssetBudget.kt`.
+  - **Module Targets:** `tools/validate_assets.py`, `app/src/main/cpp/gwts_asset_budget.hpp`, `app/src/main/cpp/gwts_asset_budget.cpp`.
   - **Data & Math:** Sums `.gwtmeshlet` cluster bytes, KTX2 VRAM bytes, and physics hull counts per `500 m` cell; fails build if any 3×3 neighborhood exceeds `280 MB` VRAM or `400` draw calls.
   - **Runtime Invariant:** Guarantees no single city center or seaport blows Redmi Note 14 4G RAM limits during gameplay.
   - **Performance Budget:** Startup manifest check `< 15 ms`.
@@ -803,12 +648,12 @@
 
 ## Phase 05: Chaos-Inspired Rigid-Body Physics, Multi-Wheel Suspension, Black-Ice/Crosswinds & Abyss Sinking
 **Phase Goal:** Build authentic, rock-solid Unreal/Chaos-grade rigid-body, wheel-suspension, powertrain, trailer-coupling, and collision physics—including Black-Ice (`mu = 0.18`) & Deep Snow (`mu = 0.32`) grip, dirt-road dust triggers, river/waterfall turbulence, `-250 m` ocean abyss sinking, and high-bridge crosswind sway.
-**Dependencies:** Phase 04 Complete `[x]`.
+**Dependencies:** Phase 04 Complete `[ ]`.
 
 - [ ] **Task 05.01 — Rigid-Body Dynamics Engine & Sequential-Impulse Contact Solver**
   - **Objective:** Implement a stable 6-DOF rigid-body solver with mass, inertia tensor, restitution, Coulomb friction, and sleeping islands.
   - **UE5.8 Reference:** **Chaos Physics** Rigid-Body Solver (`FPBDRigidsSolver`).
-  - **Module Targets:** `gwts/physics/RigidBody.kt`, `gwts/physics/ContactSolver.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_physics_rb.hpp`, `app/src/main/cpp/gwts_physics_rb.cpp`.
   - **Data & Math:** Symplectic Euler integration (`v += F/m * dt`, `w += I^-1 * (tau - w x Iw) * dt`), 8-iteration sequential impulse solver with split-impulse positional stabilization.
   - **Runtime Invariant:** Heavy 40-ton semi-trucks push light sedans realistically based on mass ratio (`40,000 kg` vs `1,600 kg`) without exploding or passing through.
   - **Performance Budget:** `< 1.1 ms` per physics step for `64` active dynamic rigid bodies + `500` static colliders.
@@ -820,7 +665,7 @@
 - [ ] **Task 05.02 — Narrowphase GJK-EPA / SAT Convex Hull & Capsule Collision + CCD**
   - **Objective:** Prevent vehicles, trailers, pedestrians, buildings, poles, and trees from ever clipping or tunneling at highway speed.
   - **UE5.8 Reference:** Chaos Narrowphase + Speculative Continuous Collision Detection (CCD).
-  - **Module Targets:** `gwts/physics/Narrowphase.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_narrowphase.hpp`, `app/src/main/cpp/gwts_narrowphase.cpp`.
   - **Data & Math:** Analytical Box-Box SAT, Capsule-Box/Convex, Sphere-Convex, and GJK + EPA for tapered vehicle hulls + swept speculative contacts (`dist <= v*dt + margin`).
   - **Runtime Invariant:** A motorcycle or sedan hitting a wall/truck at `180 km/h` never tunnels through; pedestrians never clip inside car bodies.
   - **Performance Budget:** `< 0.5 ms` per step via early AABB rejection from Phase 01 SpatialGrid.
@@ -832,7 +677,7 @@
 - [ ] **Task 05.03 — Multi-Wheel Raycast/Sphere-Cast Suspension & Zero-Sink Tire Alignment**
   - **Objective:** Simulate real 2-, 4-, 6-, and 8-wheel independent/axle suspension with accurate wheel-to-ground contact and zero tire sinking.
   - **UE5.8 Reference:** **Chaos Vehicle** `UChaosWheeledVehicleMovementComponent` suspension ray/sweep.
-  - **Module Targets:** `gwts/physics/WheelSuspension.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_suspension.hpp`, `app/src/main/cpp/gwts_suspension.cpp`.
   - **Data & Math:** Sphere-cast from wheel hardpoint downward (`restLength + radius`), Hooke spring + asymmetric bump/rebound damping (`F_s = k*x - c*v`), anti-roll bar roll torque, and `wheelHubY = hitY + wheelRadius` clamping.
   - **Runtime Invariant:** Tires sit flush on asphalt/curbs/bridges/seabed at all times—never sunk halfway into roads and never hovering in mid-air.
   - **Performance Budget:** `< 0.35 ms` across `48` active simulated wheels.
@@ -844,7 +689,7 @@
 - [ ] **Task 05.04 — Pacejka-Inspired Tire Slip, Black-Ice (`mu = 0.18`), Deep Snow (`mu = 0.32`) & Dirt-Dust Triggers**
   - **Objective:** Deliver realistic handling differences across dry asphalt (`1.0`), wet asphalt (`0.68`), dirt/gravel (`0.55`), deep snow (`0.32`), and Alpine Black-Ice (`0.18`), plus real-time wheel-dust/spray particle triggers.
   - **UE5.8 Reference:** Chaos Vehicle `UChaosVehicleWheel` Pacejka curve + Physical Surface FX Trigger.
-  - **Module Targets:** `gwts/physics/TireModel.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_tire_model.hpp`, `app/src/main/cpp/gwts_tire_model.cpp`.
   - **Data & Math:** Slip ratio `kappa` & slip angle `alpha` fed into Magic Formula `F = D * sin(C * atan(B*x - E*(B*x - atan(B*x))))` scaled by normal load `Fz` and surface `mu` (`Dry: 1.00`, `Wet: 0.68`, `Dirt/Gravel: 0.55`, `Deep Snow: 0.32`, `Black-Ice: 0.18`); emits wheel dust intensity when `surface == DIRT && wheelSpeed > 2.5 m/s` or snow spray when `surface == SNOW`.
   - **Runtime Invariant:** Hitting an icy shaded Alpine bridge at speed produces authentic low-grip lateral slide and extended braking distance—requiring gentle steering and retarder control!
   - **Performance Budget:** `< 0.15 ms` for all wheels combined.
@@ -856,7 +701,7 @@
 - [ ] **Task 05.05 — Authentic Engine Torque Curve, Automatic & 12-Speed Manual Transmission**
   - **Objective:** Implement ETS2-style diesel/petrol engine curves, turbo boost, clutch engagement, Real Automatic (`P/R/N/D`), Simple Auto, Sequential, and 12-Speed Splitter Manual gearboxes.
   - **UE5.8 Reference:** Chaos Vehicle Engine/Transmission/Differential Simulation.
-  - **Module Targets:** `gwts/physics/Powertrain.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_powertrain.hpp`, `app/src/main/cpp/gwts_powertrain.cpp`.
   - **Data & Math:** Spline torque curve `T(rpm)` (Scania V8 `3,500 Nm @ 1,000–1,400 RPM`, idle `600`, redline `2,200`), gear ratios `[11.32 .. 0.80]`, final drive, differential torque split, and engine braking drag.
   - **Runtime Invariant:** Realistic acceleration curve—a loaded semi takes `~18–25 s` to reach `80 km/h`, while an executive car reaches `100 km/h` in `~7.5 s`.
   - **Performance Budget:** `< 0.08 ms` per vehicle.
@@ -868,7 +713,7 @@
 - [ ] **Task 05.06 — Strict Brake-vs-Reverse Separation, ABS, Retarder & Parking Brake**
   - **Objective:** Guarantee that pressing the Brake pedal ONLY slows and stops the vehicle cleanly—NEVER reversing unless shifted into Reverse (`R`) with Throttle pressed.
   - **UE5.8 Reference:** Dedicated Brake/Handbrake/Retarder vs Throttle Directional Pipeline.
-  - **Module Targets:** `gwts/physics/BrakingSystem.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_braking.hpp`, `app/src/main/cpp/gwts_braking.cpp`.
   - **Data & Math:** `brakeTorque` opposes current wheel rotation direction strictly down to `omega = 0`; ABS modulates pressure when slip `kappa < -0.18`; 3-stage hydraulic/exhaust retarder applies smooth downhill drag without overheating service brakes; parking brake locks rear axles (`100%`).
   - **Runtime Invariant:** Braking at zero speed holds the vehicle still; holding Brake never initiates reverse motion. Reverse motion requires `gear == REVERSE && throttle > 0`.
   - **Performance Budget:** `< 0.05 ms`.
@@ -880,7 +725,7 @@
 - [ ] **Task 05.07 — Articulated Fifth-Wheel Trailer Coupling, Air Lines & Jackknife Physics**
   - **Objective:** Simulate true SCS-style semi-truck + trailer articulation, coupling/uncoupling, landing gear, and load-dependent handling.
   - **UE5.8 Reference:** Chaos Physics Ball-Socket / Limited Cone-Twist Constraint (`FJointConstraint`).
-  - **Module Targets:** `gwts/physics/TrailerCoupling.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_trailer_coupling.hpp`, `app/src/main/cpp/gwts_trailer_coupling.cpp`.
   - **Data & Math:** 3-DOF spherical constraint at fifth-wheel kingpin (`yaw ±85°`, `pitch ±14°`, `roll ±8°`) solving mutual traction/braking impulses between tractor and `13.6 m` tri-axle trailer; retractable landing legs support parked uncoupled trailers.
   - **Runtime Invariant:** Uncoupled trailers sit solidly on front landing legs + rear axles; backing tractor kingpin into saddle locks coupling cleanly and raises legs; sharp braking while turning risks realistic jackknife.
   - **Performance Budget:** `< 0.12 ms` per coupled rig.
@@ -892,7 +737,7 @@
 - [ ] **Task 05.08 — Hydrodynamic Buoyancy, River/Waterfall Turbulence & `-250 m` Ocean Abyss Sinking Physics**
   - **Objective:** Drive river boats, coastal ferries, and cargo ships with realistic buoyancy, river current push, and waterfall turbulence—while non-buoyant road vehicles driven off bridges/quays physically flood, sink down onto the `-250 m` ocean seabed, and trigger a recovery/tow prompt!
   - **UE5.8 Reference:** Buoyancy Component (`UBuoyancyComponent`) + Submersion Hydro-Drag & Engine Stall.
-  - **Module Targets:** `gwts/physics/WaterBuoyancy.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_buoyancy.hpp`, `app/src/main/cpp/gwts_buoyancy.cpp`.
   - **Data & Math:** `8`-pontoon hull volume sampling against `WaterSystem::getHeightAndFlow(x, z, t)` applying Archimedes upward buoyancy + river downstream current force + waterfall plunge-pool vertical turbulence for vessels; non-buoyant road vehicles (`buoyancyFactor < 0.25`) experience cabin air displacement decay (`3.5 s` flood ramp) -> engine hydro-lock stall -> downward sink velocity (`~3.2 m/s`) under quadratic water drag until wheels/chassis rest solidly on `SampleGroundSurface()` `-250 m` seabed!
   - **Runtime Invariant:** Ferries float and carry trucks cleanly; cars/trucks driven off piers or cliffs sink realistically into deep rivers/ocean abyss, collide cleanly with the seabed floor, and offer `[Call Tow Recovery]` (never bouncing off water like concrete or falling forever!).
   - **Performance Budget:** `< 0.15 ms` per active vessel/submerged vehicle.
@@ -904,7 +749,7 @@
 - [ ] **Task 05.09 — Aerodynamic Lift, Drag, Flaps & Runway Ground-Roll Airplane Physics**
   - **Objective:** Simulate realistic regional airplane taxiing, takeoff rotation, flight aerodynamics, flaps, landing gear, and crosswind landings.
   - **UE5.8 Reference:** Custom Aerodynamic Forces + Chaos Wheeled Landing Gear.
-  - **Module Targets:** `gwts/physics/FlightDynamics.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_flight_dynamics.hpp`, `app/src/main/cpp/gwts_flight_dynamics.cpp`.
   - **Data & Math:** 6-DOF airfoil lift `CL(alpha, flaps)` & induced/parasitic drag `CD`, control surface moments (`Elevator`, `Aileron`, `Rudder`), engine thrust + reverse thrust, and tricycle landing gear suspension on runway.
   - **Runtime Invariant:** Plane remains firmly on tricycle wheels while taxiing; rotates cleanly off runway at `V_r` (`~135 kt`), banks smoothly in turns, and requires flare & touchdown on runway.
   - **Performance Budget:** `< 0.15 ms` per active aircraft.
@@ -916,7 +761,7 @@
 - [ ] **Task 05.10 — Rail Bogie Spline Constraint, Diesel-Electric Traction & Train Braking**
   - **Objective:** Simulate heavy multi-car freight and passenger trains bound strictly to Phase 02 railway splines with realistic stopping distances.
   - **UE5.8 Reference:** Spline-Constrained Multi-Body Bogie Chain.
-  - **Module Targets:** `gwts/physics/TrainDynamics.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_train_dynamics.hpp`, `app/src/main/cpp/gwts_train_dynamics.cpp`.
   - **Data & Math:** Front & rear bogie pins solved along continuous `RailNetwork` arc-length `s`, longitudinal tractive effort (`Notch 0–8`), rolling resistance, grade gravity `m*g*sin(theta)`, dynamic brake, and pneumatic train-line brake propagation delay.
   - **Runtime Invariant:** Locomotive and all coupled freight wagons track curved rails and switches accurately with zero lateral derailment or floating above sleepers.
   - **Performance Budget:** `< 0.12 ms` per 8-car train consist.
@@ -928,7 +773,7 @@
 - [ ] **Task 05.11 — Motorcycle Dynamic Lean, Counter-Steering & Vehicle Damage Model**
   - **Objective:** Implement authentic 2-wheel lean physics for motorcycles plus realistic mechanical collision damage across all vehicles.
   - **UE5.8 Reference:** Dynamic Roll Constraint + Impulse Damage Thresholds.
-  - **Module Targets:** `gwts/physics/MotorcycleLean.kt`, `gwts/physics/DamageModel.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_moto_damage.hpp`, `app/src/main/cpp/gwts_moto_damage.cpp`.
   - **Data & Math:** Speed-coupled target lean angle `theta = atan((v * yawRate) / g)` bounded to `±46°`, gyroscopic self-righting stability above `12 km/h`, kickstand lean at rest; collision impulse `J > J_min` increments `chassisWear`, `engineWear`, `tireWear`, `glassCrack`.
   - **Runtime Invariant:** Motorcycles lean naturally into curves and rest on angled kickstands when dismounted; high-speed collisions deform lights/reduce max engine power realistically without instant arcade explosions.
   - **Performance Budget:** `< 0.08 ms`.
@@ -940,7 +785,7 @@
 - [ ] **Task 05.12 — High-Bridge & Mountain-Pass Crosswind Sway Physics**
   - **Objective:** Simulate realistic lateral aerodynamic gusts across exposed high coastal bridges, Alpine mountain passes, and airport runways acting on high-sided semi-trailers, double-decker buses, and regional aircraft.
   - **UE5.8 Reference:** Directional Wind Field Volume + Lateral Aerodynamic Drag/Roll Torque.
-  - **Module Targets:** `gwts/physics/CrosswindForce.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_crosswind.hpp`, `app/src/main/cpp/gwts_crosswind.cpp`.
   - **Data & Math:** Samples local wind exposure (`bridgeDeck` / `elevation > 900 m` / `stormIntensity`) and lateral vehicle projected area `A_side` (e.g., `42 m²` box semi-trailer vs `6 m²` sedan), applying gusty lateral force `F_wind = 0.5 * rho * Cd_side * A_side * v_rel²` at center-of-pressure height (`+2.2 m` above CoG) creating realistic counter-steer drift and suspension roll sway!
   - **Runtime Invariant:** Empty high-sided box trailers and touring coaches visibly sway and require subtle counter-steering on exposed viaducts during storms, while heavy low-slung sedans feel minimal sway.
   - **Performance Budget:** `< 0.03 ms` per active vehicle.
@@ -963,7 +808,7 @@
 - [ ] **Task 06.01 — Unified Vehicle Door, Ramp & Hatch Animation State Machine**
   - **Objective:** Animate hinged cab doors, sliding van doors, bi-fold bus doors, cargo tailgates, canopy hatches, and ferry Ro-Ro ramps smoothly.
   - **UE5.8 Reference:** Control Rig / Procedural Pivot Animation Component.
-  - **Module Targets:** `gwts/vehicles/DoorAnimator.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_door_animator.hpp`, `app/src/main/cpp/gwts_door_animator.cpp`.
   - **Data & Math:** Per-door descriptor (`pivotNode`, `openAxis`, `openAngleDeg` or `slideVector`, `durationSec`, `soundTag`, `colliderDetachFlag`) driven by cubic ease-in-out curve.
   - **Runtime Invariant:** Doors swing smoothly along real hinge pivots (`0° -> 72°`), never detaching or clipping fenders; opening cargo doors allows walking inside vans/trailers.
   - **Performance Budget:** `< 0.05 ms` for all nearby vehicle door transforms.
@@ -975,7 +820,7 @@
 - [ ] **Task 06.02 — Climb-In, Step-Up & Disembark Camera + Character Transition Sequence**
   - **Objective:** Let the player physically walk to any vehicle door, open it, climb up the cab steps into the seat, and step back down cleanly.
   - **UE5.8 Reference:** Sequencer / Camera Blend + Character Seat Attachment.
-  - **Module Targets:** `gwts/vehicles/EntryExitSequence.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_entry_exit.hpp`, `app/src/main/cpp/gwts_entry_exit.cpp`.
   - **Data & Math:** 3-stage spline timeline (`WalkToDoorPoint -> StepUpGrabHandle -> SitAndCloseDoor`, `~1.4 s` smooth cubic Hermite camera + character IK blend) with safe ground-verified exit spot search (`leftDoor`, fallback `rightDoor`).
   - **Runtime Invariant:** Exiting ANY vehicle places the player cleanly on solid ground beside the door—never spinning the parked car or trapping the player inside geometry.
   - **Performance Budget:** `< 0.05 ms` during transition.
@@ -987,7 +832,7 @@
 - [ ] **Task 06.03 — Heavy Semi-Truck (Scania S730 V8 Class) Cockpit & ETS2 Mechanics**
   - **Objective:** Deliver full SCS Euro Truck Simulator-level semi-truck systems: ignition, air-brake release, axle lift, differential lock, retarder, cruise control, cab lights, and trailer coupling.
   - **UE5.8 Reference:** Interactive Cockpit Instrument Cluster & Truck Pawn.
-  - **Module Targets:** `gwts/vehicles/ClassSemiTruck.kt`, `gwts/hud/TruckControlDeck.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_class_truck.hpp`, `app/src/main/cpp/gwts_class_truck.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
   - **Data & Math:** Live dashboard needle angles (`RPM`, `Speed`, `TurboBar`, `Fuel`, `AirPressure`, `CoolantTemp`), steering wheel rotation (`900°` lock-to-lock), hazard/left/right blinkers, high-beam, beacons, horn, air-horn, lift axle, diff lock, and trailer latch.
   - **Runtime Invariant:** Starting engine requires `Ignition On` -> starter crank (`0.9 s`) -> air pressure build before releasing parking brake.
   - **Performance Budget:** Full detailed interior cockpit + mirrors holds target FPS on baseline device.
@@ -999,7 +844,7 @@
 - [ ] **Task 06.04 — Delivery Van & Minivan: Walk-In Cargo Bay & Sliding Doors**
   - **Objective:** Implement commercial panel vans (`Sprinter`-class) and passenger minivans with sliding side doors, opening rear doors, and walk-in cargo loading.
   - **UE5.8 Reference:** Enterable Multi-Compartment Vehicle Pawn.
-  - **Module Targets:** `gwts/vehicles/ClassVan.kt`, `gwts/hud/VanControlDeck.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_class_van.hpp`, `app/src/main/cpp/gwts_class_van.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
   - **Data & Math:** Independent toggles for `Driver Door`, `Sliding Side Door`, and `Rear Double Doors`; walkable interior floor collider allowing player to step inside back bay and inspect/stack parcels.
   - **Runtime Invariant:** Closing rear doors secures cargo parcels inside; driving with rear doors open risks loose cargo sliding out under hard acceleration.
   - **Performance Budget:** `< 0.1 ms` extra for interior floor collider when player is within `8 m`.
@@ -1011,7 +856,7 @@
 - [ ] **Task 06.05 — Executive Car / Sedan: Passenger Comfort, Trunk & Real Urban Driving**
   - **Objective:** Implement responsive everyday sedans/executive cars with 4 doors, opening hood/trunk, sport/eco drive modes, and smooth urban steering.
   - **UE5.8 Reference:** Standard 4-Wheel Passenger Vehicle Pawn.
-  - **Module Targets:** `gwts/vehicles/ClassCar.kt`, `gwts/hud/CarControlDeck.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_class_car.hpp`, `app/src/main/cpp/gwts_class_car.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
   - **Data & Math:** Speed-sensitive steering curve, `Eco / Normal / Sport` throttle & shift maps, electronic stability control (`ESC`), trunk cargo slots.
   - **Runtime Invariant:** Smooth realistic city driving (`0–50 km/h` traffic pace, `130 km/h` motorway) with crisp braking and zero spin-out glitches.
   - **Performance Budget:** Minimal overhead (`<= 32k` tris `LOD0` with interior).
@@ -1023,7 +868,7 @@
 - [ ] **Task 06.06 — City & Touring Bus: Pneumatic Doors, Kneeling Suspension & Passenger Boarding**
   - **Objective:** Build articulated/coach buses with front & center pneumatic out-swing doors, curb-kneeling suspension, interior aisle, and passenger boarding.
   - **UE5.8 Reference:** Articulated/Long-Wheelbase Commercial Vehicle + Passenger Socket Grid.
-  - **Module Targets:** `gwts/vehicles/ClassBus.kt`, `gwts/hud/BusControlDeck.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_class_bus.hpp`, `app/src/main/cpp/gwts_class_bus.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
   - **Data & Math:** `Front Door` & `Rear Door` pneumatic switches, `Kneel` button lowering right-side suspension springs by `85 mm`, `Stop Brake` interlock preventing throttle while doors are open, and interior destination LED sign.
   - **Runtime Invariant:** At city bus stops, opening doors triggers nearby waiting pedestrians to walk up steps and sit in open bus seats.
   - **Performance Budget:** Passenger seating uses instanced seated pedestrian LODs inside windows (`< 0.3 ms`).
@@ -1035,7 +880,7 @@
 - [ ] **Task 06.07 — Tourer Motorcycle: Rider Mount, Visor View, Kickstand & Lean Controls**
   - **Objective:** Deliver agile motorcycle riding with authentic helmet/handlebar POV, dynamic lean, kickstand toggle, and pannier cargo.
   - **UE5.8 Reference:** Two-Wheeled Vehicle Pawn with Rider IK.
-  - **Module Targets:** `gwts/vehicles/ClassMotorcycle.kt`, `gwts/hud/MotoControlDeck.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_class_moto.hpp`, `app/src/main/cpp/gwts_class_moto.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
   - **Data & Math:** Counter-steer target lean, rider torso counter-weight shift, kickstand deploy/retract animation, front/rear independent brake bias, and hazard/high-beam switches.
   - **Runtime Invariant:** Dismounting automatically drops kickstand and tilts bike stably to `-7°` left; riding off auto-retracts kickstand.
   - **Performance Budget:** `< 0.1 ms` rider IK attachment.
@@ -1047,7 +892,7 @@
 - [ ] **Task 06.08 — Heavy Freight & Passenger Train: Notch Throttle, Air Brake & Cab Controls**
   - **Objective:** Allow players to walk up to docked locomotives, climb into the train cab, raise the pantograph, and operate continental freight/passenger trains.
   - **UE5.8 Reference:** Rail Locomotive Pawn with Multi-Car Consist Telemetry.
-  - **Module Targets:** `gwts/vehicles/ClassTrain.kt`, `gwts/hud/TrainControlDeck.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_class_train.hpp`, `app/src/main/cpp/gwts_class_train.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
   - **Data & Math:** Reverser (`Forward / Neutral / Reverse`), 8-Notch Master Controller (`N0–N8`), Dynamic Brake slider, Independent Loco Brake, Automatic Train Air Brake (`Release / Lap / Service / Emergency`), Pantograph Raise/Lower, Sander, Horn (`Low / High`), Headlight dimmer, and Track Switch toggle.
   - **Runtime Invariant:** Train responds with authentic multi-hundred-ton inertia—requiring early braking signals ahead of stations and level crossings.
   - **Performance Budget:** `< 0.2 ms` cab control logic.
@@ -1059,7 +904,7 @@
 - [ ] **Task 06.09 — Ro-Ro Ferry & Cargo Ship: Helm, Bow Thrusters, Anchor & Car-Deck Ramp**
   - **Objective:** Enable players to captain coastal Ro-Ro ferries and river cargo barges—or drive their own truck straight onto the ferry deck and sail across.
   - **UE5.8 Reference:** Maritime Vessel Pawn + Walkable Moving Deck Platform.
-  - **Module Targets:** `gwts/vehicles/ClassShip.kt`, `gwts/hud/ShipControlDeck.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_class_ship.hpp`, `app/src/main/cpp/gwts_class_ship.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
   - **Data & Math:** Engine Telegraph (`Full Astern .. Stop .. Full Ahead`), Helm Rudder Angle (`-35° .. +35°`), Lateral Bow Thruster (`Port / Starboard`), Anchor Drop/Winch, Stern Ro-Ro Ramp (`Raise / Lower`), Foghorn, and Navigation Lights.
   - **Runtime Invariant:** Players can park a semi-truck onto the ferry car deck, lock wheel chocks, climb stairs to the bridge, raise the ramp, and steer the ship—carrying their truck smoothly with zero sliding.
   - **Performance Budget:** Moving deck inherits vessel frame transform (`platformVel * dt`) in `< 0.05 ms`.
@@ -1071,7 +916,7 @@
 - [ ] **Task 06.10 — Regional Airplane: Flight Stick, Throttle Quadrants, Flaps, Gear & Runway Ops**
   - **Objective:** Operate a regional cargo/passenger turboprop from airport terminal walk-up to flight across the 20×20 km continent and back.
   - **UE5.8 Reference:** Aircraft Pawn with Moving Surface Control Rig.
-  - **Module Targets:** `gwts/vehicles/ClassAirplane.kt`, `gwts/hud/AirplaneControlDeck.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_class_plane.hpp`, `app/src/main/cpp/gwts_class_plane.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
   - **Data & Math:** Pitch/Roll virtual yoke (or tilt option), Rudder pedals (`Taxi nosewheel + Yaw`), Twin Throttle (`Idle -> TOGA`, `Reverse Thrust`), Flaps (`0° / 15° / 30°`), Landing Gear (`Down / Up`), Parking Brake, Cabin/Airstair Door, Strobe/Landing Lights, and Altimeter/Airspeed/Artificial Horizon PFD.
   - **Runtime Invariant:** Airstair door lowers cleanly on apron for player walk-up boarding; gear animates smoothly into nacelles after liftoff; spoilers/reverse thrust decelerate on runway.
   - **Performance Budget:** `< 0.15 ms` avionics & surface animation.
@@ -1083,7 +928,7 @@
 - [ ] **Task 06.11 — ETS2-Style InputMapper (Steering Sensitivity, Non-Linearity, Deadzone, Auto-Center & Pedal Swap)**
   - **Objective:** Bind all ETS2-grade control curves and input modes directly into the engine `InputMapper` and dynamically swap context HUDs per transport mode.
   - **UE5.8 Reference:** **Enhanced Input** Subsystem (`IMappingContext` per Pawn + Analog Curve Modifiers).
-  - **Module Targets:** `gwts/input/ControlContextManager.kt`, `gwts/input/InputMapper.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_input_context.hpp`, `app/src/main/cpp/gwts_input_context.cpp`.
   - **Data & Math:** Applies live `ControlSettings` directly in the input curve pipeline: `steeringSensitivity [0.2..2.5]`, `steeringNonLinearity [1.0..3.0]` (`sign(x) * |x|^nonLin`), `deadzone [0.0..0.25]`, `autoCenterSpeed [0.5..3.0]`, `walkCamLookSensitivity [0.2..2.5]`, `invertYAxis`, `pedalSwapLeftRight`, `steeringInputMode (WHEEL / BUTTONS / TILT / GAMEPAD)`, plus context decks (`OnFoot`, `Truck`, `CarVan`, `Bus`, `Motorcycle`, `Train`, `Ship`, `Airplane`).
   - **Runtime Invariant:** Adjusting Steering Non-Linearity or Deadzone in Settings Tab 3 immediately reshapes wheel response curve on the next frame with zero overlapping HUD buttons!
   - **Performance Budget:** `< 0.02 ms` per frame; zero per-frame object allocations.
@@ -1106,7 +951,7 @@
 - [ ] **Task 07.01 — Skinned Skeletal Human Rig & GPU Linear-Blend Skinning Shader**
   - **Objective:** Replace any rigid capsule/block person with a real-world anatomical human character (`22`-bone skeleton) and GPU skinning.
   - **UE5.8 Reference:** `USkeletalMeshComponent` + GPU Skin Cache.
-  - **Module Targets:** `gwts/render/shaders/SkinnedPbr.kt`, `gwts/character/HumanSkeleton.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_character_skin.hpp`, `app/src/main/cpp/gwts_character_skin.cpp`.
   - **Data & Math:** `22`-bone hierarchy (`Pelvis, Spine, Chest, Neck, Head, L/R Clavicle/UpperArm/Forearm/Hand, L/R Thigh/Shin/Foot`), `mat4 uBones[32]` uploaded via UBO, 4-bone vertex skinning weights.
   - **Runtime Invariant:** Elbows, knees, shoulders, and ankles deform organically during walking, sprinting, stair climbing, and steering wheel turning.
   - **Performance Budget:** Player character `~12k` tris; nearby pedestrians `~4.5k` tris (`LOD0`) / `~1.2k` (`LOD1`), `<= 0.4 ms` skinning cost total.
@@ -1118,7 +963,7 @@
 - [ ] **Task 07.02 — Mover 2.0 Grounded Locomotion, Curb Stepping & Anti-Spin Camera**
   - **Objective:** Ensure on-foot movement feels responsive, grounded, and solid—never sliding like ice, never rotating nearby parked vehicles, and smoothly climbing curbs/stairs.
   - **UE5.8 Reference:** UE5.8 **Mover 2.0** (`UMoverComponent`) Grounded Movement Mode.
-  - **Module Targets:** `gwts/character/PlayerMover.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_player_mover.hpp`, `app/src/main/cpp/gwts_player_mover.cpp`.
   - **Data & Math:** Capsule swept collision (`r = 0.32 m`, `h = 1.78 m`) with `0.36 m` auto-step-up for curbs/cab steps, `48°` slope limit, velocity-damped acceleration (`Walk 1.6 m/s`, `Jog 3.4 m/s`, `Sprint 5.6 m/s`), and strictly decoupled camera yaw.
   - **Runtime Invariant:** Player walks freely away from parked vehicles in any direction; looking around NEVER spins or drags parked cars/trucks.
   - **Performance Budget:** `< 0.08 ms` per frame.
@@ -1130,7 +975,7 @@
 - [ ] **Task 07.03 — Two-Bone Foot IK & Slope Ground Placement**
   - **Objective:** Plant character feet squarely on uneven hillsides, curbs, stairs, and vehicle running boards without hovering or ankle clipping.
   - **UE5.8 Reference:** Control Rig **Full-Body / Two-Bone Foot IK**.
-  - **Module Targets:** `gwts/character/FootIk.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_foot_ik.hpp`, `app/src/main/cpp/gwts_foot_ik.cpp`.
   - **Data & Math:** Per-foot raycast downward from ankle + analytic Law-of-Cosines two-bone IK solver adjusting pelvis height `min(leftFootDelta, rightFootDelta)` and ankle pitch to match ground normal.
   - **Runtime Invariant:** Standing still on an `18°` hill plants uphill knee bent and downhill foot flush on ground—zero floating toes.
   - **Performance Budget:** Active only on Ring-0 humans (`< 35 m` from camera, `< 0.08 ms`).
@@ -1142,7 +987,7 @@
 - [ ] **Task 07.04 — Procedural Hand IK for Steering Wheel, Gearshift, Door Handles & Fuel Nozzle**
   - **Objective:** Animate driver hands gripping the turning steering wheel, shifting gears, grabbing door handles, and holding fuel pump nozzles.
   - **UE5.8 Reference:** Control Rig Aim/Hand IK Constraints.
-  - **Module Targets:** `gwts/character/HandIk.kt`, `gwts/character/CockpitPose.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_hand_ik.hpp`, `app/src/main/cpp/gwts_hand_ik.cpp`.
   - **Data & Math:** Steering rim targets (`±10` & `2` o'clock sockets rotated by `steerWheelAngle`), hand-over-hand blend when `|angle| > 135°`, and 0.35 s reach-to-shifter blend on gear change.
   - **Runtime Invariant:** Driver hands visibly turn the physical steering wheel and pull doors open—never stiff mannequin arms.
   - **Performance Budget:** `< 0.04 ms` for active player driver.
@@ -1154,7 +999,7 @@
 - [ ] **Task 07.05 — On-Foot World Interaction Raycaster & Radial Context Prompt**
   - **Objective:** Allow players on foot to interact naturally with doors, trailers, fuel pumps, depot dispatchers, switches, and cargo crates.
   - **UE5.8 Reference:** Enhanced Interaction Trace + Focus Highlight.
-  - **Module Targets:** `gwts/character/InteractionRaycast.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_interaction_ray.hpp`, `app/src/main/cpp/gwts_interaction_ray.cpp`.
   - **Data & Math:** `2.6 m` center-camera sphere-trace querying `INTERACTABLE` layer returning nearest priority target (`Cab Door`, `Trailer Hitch`, `Fuel Nozzle`, `Cargo Pallet`, `Rail Switch`, `Dispatch Terminal`).
   - **Runtime Invariant:** Crisp contextual prompt (`[Open Driver Door]`, `[Refuel Diesel]`, `[Inspect Tire]`, `[Enter Terminal]`) appears only when within real reach.
   - **Performance Budget:** `1` raycast/frame (`< 0.005 ms`).
@@ -1166,7 +1011,7 @@
 - [ ] **Task 07.06 — Physical Walk-Around Pre-Trip Inspection, Fueling & Cargo Handling**
   - **Objective:** Bring real-world trucking immersion on foot: pump fuel manually, inspect engine/tires, couple trailer hoses, and load warehouse pallets.
   - **UE5.8 Reference:** Interactive Actor Components & Attachment Sockets.
-  - **Module Targets:** `gwts/world/WalkaroundTasks.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_walkaround.hpp`, `app/src/main/cpp/gwts_walkaround.cpp`.
   - **Data & Math:** Fuel nozzle hose Bezier curve from dispenser to tank cap (`Hold to Pump` metering liters & € cost live), tire tread/pressure check popup, manual jack/pallet interaction at dock doors.
   - **Runtime Invariant:** Refueling requires parking near pump, stepping out (or pump-side reach), opening cap, and filling tank physically rather than magic menu clicks.
   - **Performance Budget:** `< 0.05 ms` active only during fueling/inspection.
@@ -1178,7 +1023,7 @@
 - [ ] **Task 07.07 — Mass-Driven Living Pedestrian AI (Sidewalks, Crosswalks & Schedules)**
   - **Objective:** Populate city sidewalks, bus stops, train stations, and ferry terminals with hundreds of realistic walking people who behave like real life.
   - **UE5.8 Reference:** **Mass Framework** + **MetaHuman Crowd** mobile LOD pipeline.
-  - **Module Targets:** `gwts/ai/PedestrianMass.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_pedestrian_mass.hpp`, `app/src/main/cpp/gwts_pedestrian_mass.cpp`.
   - **Data & Math:** SoA arrays for `500` regional pedestrians (`posX, posZ, velX, velZ, yaw, state, gaitPhase, outfitId`), sidewalk lane graph, RVO2 social-force collision avoidance, and crosswalk traffic-light state checks.
   - **Runtime Invariant:** Pedestrians stay strictly on sidewalks and crosswalks, stop at Red pedestrian signals, look both ways before crossing, and step back if a truck approaches.
   - **Performance Budget:** `< 0.45 ms` CPU for `500` active pedestrians; `<= 8` instanced/batched draw calls for distant crowd (`LOD1/LOD2`).
@@ -1190,7 +1035,7 @@
 - [ ] **Task 07.08 — Pedestrian Time-of-Day Density, Weather Reactions & Ambient Life**
   - **Objective:** Make cities feel alive—busy morning commuters, afternoon shoppers, umbrellas in rain, and quiet late-night streets.
   - **UE5.8 Reference:** Mass Spawner Curves driven by `WorldClock` & `WeatherSystem`.
-  - **Module Targets:** `gwts/ai/CrowdScheduler.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_crowd_scheduler.hpp`, `app/src/main/cpp/gwts_crowd_scheduler.cpp`.
   - **Data & Math:** Target pedestrian density multiplier curve by hour (`03:00 -> 0.12`, `08:30 -> 0.95`, `13:00 -> 1.0`, `22:00 -> 0.35`) + rain shelter-seeking behavior (`walkSpeed * 1.35`, open umbrella flag).
   - **Runtime Invariant:** Crowd population shifts organically over the 1-hour day-night cycle without sudden pop-in spawns inside player sightline.
   - **Performance Budget:** Spawn/despawn strictly outside `95 m` camera radius or behind buildings (`< 0.05 ms`).
@@ -1202,7 +1047,7 @@
 - [ ] **Task 07.09 — Visible Articulated AI Drivers Inside Passing Cars, Trucks & Buses**
   - **Objective:** Ensure oncoming and overtaking vehicles are not empty ghost cars—drivers sit visibly behind steering wheels.
   - **UE5.8 Reference:** Lightweight Seated Character Socket Attachment.
-  - **Module Targets:** `gwts/ai/AiDriverVisuals.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_ai_driver_visuals.hpp`, `app/src/main/cpp/gwts_ai_driver_visuals.cpp`.
   - **Data & Math:** Attaches low-cost seated driver upper-body rig inside every Ring-0 (`< 65 m`) AI vehicle cabin oriented to steering angle.
   - **Runtime Invariant:** Looking through windshields of passing sedans, buses, and trucks reveals real seated drivers and bus passengers.
   - **Performance Budget:** `< 0.1 ms` batched with vehicle exterior pass.
@@ -1214,7 +1059,7 @@
 - [ ] **Task 07.10 — Character Physics Collision vs Moving Vehicles & Platforms**
   - **Objective:** Guarantee solid rigid interaction between walking humans and moving trucks, buses, trains, and ships—never clipping through hoods or falling off ferry decks.
   - **UE5.8 Reference:** Mover 2.0 Moving Base Tracking + Capsule Push-Out.
-  - **Module Targets:** `gwts/character/MovingPlatformTracker.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_moving_platform.hpp`, `app/src/main/cpp/gwts_moving_platform.cpp`.
   - **Data & Math:** Moving base delta transform inheritance (`baseBodyId` for ferry decks, bus aisles, flatbed trailers) + velocity-coupled capsule depenetration against moving AI bumpers.
   - **Runtime Invariant:** Walking on a sailing ferry or parked flatbed trailer keeps player firmly planted on deck; walking into a moving car bumper physically pushes/blocks the player.
   - **Performance Budget:** `< 0.05 ms`.
@@ -1226,7 +1071,7 @@
 - [ ] **Task 07.11 — Grounded Character Audio Footsteps, Breathing & Cloth Foley**
   - **Objective:** Sync crisp real-world footstep audio (asphalt, gravel, steel ferry deck, grass, puddle splash) to actual animation foot-plant frames.
   - **UE5.8 Reference:** AnimNotify Foot-Plant Events -> Spatial Audio.
-  - **Module Targets:** `gwts/character/FootstepEvents.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_footsteps.hpp`, `app/src/main/cpp/gwts_footsteps.cpp`.
   - **Data & Math:** Stride phase crossing (`0.0`, `0.5`) queries `SampleGroundSurface()` at foot position and triggers material-matched transient sample with ±8% pitch variation.
   - **Runtime Invariant:** Zero phantom footsteps when standing still or sliding down steep cliffs; puddle splashes play when stepping in rain puddles.
   - **Performance Budget:** `< 0.02 ms`.
@@ -1249,7 +1094,7 @@
 - [ ] **Task 08.01 — Mass-Style Data-Oriented (SoA) Regional Traffic Manager**
   - **Objective:** Simulate hundreds of vehicles across the 20×20 km road network seamlessly using LOD-tiered physics & kinematics.
   - **UE5.8 Reference:** UE5.8 **Mass Framework** (`MassEntity`, `MassTraffic` LOD zones).
-  - **Module Targets:** `gwts/ai/TrafficMassManager.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_traffic_mass.hpp`, `app/src/main/cpp/gwts_traffic_mass.cpp`.
   - **Data & Math:** Flat SoA arrays (`250` active regional vehicles): `Ring0 (<90 m)` runs full 4-wheel suspension & rigid colliders; `Ring1 (90–350 m)` runs bicycle kinematics + terrain clamp; `Ring2 (>350 m)` runs 1D lane spline scalars.
   - **Runtime Invariant:** Zero visible traffic pop-in; vehicles entering `90 m` promote smoothly to full rigid-body physics preserving exact speed & heading.
   - **Performance Budget:** `< 0.85 ms` CPU for `250` AI vehicles across all LOD tiers.
@@ -1261,7 +1106,7 @@
 - [ ] **Task 08.02 — Multi-Raycast Hazard Sensing & Intelligent Car-Following (IDM)**
   - **Objective:** Make AI cars and trucks respect the player and each other—never blindly rear-ending stopped player trucks or driving through obstacles.
   - **UE5.8 Reference:** MassTraffic Obstacle Avoidance + Intelligent Driver Model (IDM).
-  - **Module Targets:** `gwts/ai/TrafficIdm.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_traffic_idm.hpp`, `app/src/main/cpp/gwts_traffic_idm.cpp`.
   - **Data & Math:** 5-fan forward/diagonal raycasts (`0°, ±12°, ±28°` out to `110 m`) + exact spline lane-occupancy buffer driving continuous IDM acceleration `a = a_max * [1 - (v/v0)^4 - (s*/s)^2]`.
   - **Runtime Invariant:** AI traffic smoothly detects a parked or slow player vehicle ahead, lights brake lamps early, and stops safely `3.5–5.0 m` behind bumper.
   - **Performance Budget:** `< 0.35 ms` across all nearby AI drivers.
@@ -1273,7 +1118,7 @@
 - [ ] **Task 08.03 — Lane-Change & Safe Passing-Lane Overtaking Solver**
   - **Objective:** Enable faster sedans and empty trucks to indicate, check blind spots, pull into the passing lane, overtake slow player trucks, and merge back right.
   - **UE5.8 Reference:** MOBIL Lane-Change Model on Multi-Lane Splines.
-  - **Module Targets:** `gwts/ai/TrafficOvertake.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_traffic_overtake.hpp`, `app/src/main/cpp/gwts_traffic_overtake.cpp`.
   - **Data & Math:** Evaluates incentive (`v_curr < 0.78 * v_desired` for `> 2.5 s`) + safety gap check (`frontClear > 28 m`, `rearClear > 22 m` in target left lane, or clear oncoming view on 2-lane highway), engages left turn signal `1.2 s` before smooth quintic lateral lane transition.
   - **Runtime Invariant:** AI vehicles cleanly overtake slow uphill semi-trucks on European motorways and 2-lane roads without sideswiping or aborting mid-pass safely if oncoming headlights appear.
   - **Performance Budget:** `< 0.15 ms`.
@@ -1285,7 +1130,7 @@
 - [ ] **Task 08.04 — Intersection Signals, Roundabout Yielding & Level-Crossing Compliance**
   - **Objective:** Enforce real-world European right-of-way rules across traffic lights, roundabouts, highway merges, and active railway crossings.
   - **UE5.8 Reference:** MassTraffic Intersection Zone Reservation & Signal Controller.
-  - **Module Targets:** `gwts/ai/IntersectionController.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_intersections.hpp`, `app/src/main/cpp/gwts_intersections.cpp`.
   - **Data & Math:** Synchronized phase state machine (`NS_GREEN -> NS_AMBER -> ALL_RED -> EW_GREEN -> ...`), roundabout circulating-priority yield raycasts, and railway approach block signal triggering flashing red lights & lowering boom gates `14 s` before train arrival.
   - **Runtime Invariant:** Both AI cars AND AI trucks stop cleanly behind white stop bars on Red lights, yield to circulating roundabout traffic, and halt behind lowered railway gates.
   - **Performance Budget:** `< 0.12 ms`.
@@ -1297,7 +1142,7 @@
 - [ ] **Task 08.05 — Automated Continental Freight & Express Train Timetable Engine**
   - **Objective:** Run multiple freight and passenger trains continuously on realistic European timetable loops with block signaling and station stops.
   - **UE5.8 Reference:** Deterministic Timetable Spline Follower + Block Signal Graph.
-  - **Module Targets:** `gwts/ai/RailScheduler.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_rail_scheduler.hpp`, `app/src/main/cpp/gwts_rail_scheduler.cpp`.
   - **Data & Math:** Rail network partitioned into `800 m` signaling blocks (`OCCUPIED / CAUTION / CLEAR`), scheduled station dwell timers (`45 s` in-game), automatic braking curves into stations, and level-crossing trigger broadcasts.
   - **Runtime Invariant:** Trains never collide with each other on shared mainlines; crossing bells & gates close before every train passes and reopen cleanly after rear wagon clears.
   - **Performance Budget:** `< 0.15 ms` for `8` active continental train consists.
@@ -1309,7 +1154,7 @@
 - [ ] **Task 08.06 — Automated Maritime Ferries, River Barges & Coastal Container Ships**
   - **Objective:** Schedule Ro-Ro ferries crossing sea/estuary channels alongside coastal cargo ships and river barges completing maritime trade routes.
   - **UE5.8 Reference:** Maritime Spline Autopilot + Port Docking Berths.
-  - **Module Targets:** `gwts/ai/MaritimeScheduler.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_maritime_scheduler.hpp`, `app/src/main/cpp/gwts_maritime_scheduler.cpp`.
   - **Data & Math:** Port-to-port shipping lanes with approach deceleration, tug/thruster berthing alignment, stern ramp lower/dwell window (`20 s` real / `50 min` game time), ramp raise, and departure horn.
   - **Runtime Invariant:** Player trucks can drive onto AI-scheduled ferries during dock dwell windows and ride across the strait seamlessly without glitching.
   - **Performance Budget:** `< 0.12 ms` for `10` active vessels.
@@ -1321,7 +1166,7 @@
 - [ ] **Task 08.07 — Automated Air Traffic Corridors, Airport Landings & High-Altitude Contrails**
   - **Objective:** Fill European skies with commercial jets cruising along high-altitude airways, landing on airport ILS approaches, and taxiing to gates.
   - **UE5.8 Reference:** Spline Flight Corridor + Runway Occupancy Arbiter.
-  - **Module Targets:** `gwts/ai/AirTrafficAi.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_air_traffic.hpp`, `app/src/main/cpp/gwts_air_traffic.cpp`.
   - **Data & Math:** 3D cubic flight paths (`Cruise 3,200 m -> Descent Glideslope 3° -> Flare -> Rollout -> Taxiway -> Gate Hold -> Takeoff`), runway clearance lock, dynamic landing gear extension below `400 m` AGL, and fading ribbon contrails at cruise altitude.
   - **Runtime Invariant:** Two airliners never land simultaneously on the same runway; landing gear touches pavement cleanly without sinking.
   - **Performance Budget:** `< 0.10 ms` for `12` regional/high-altitude aircraft.
@@ -1333,7 +1178,7 @@
 - [ ] **Task 08.08 — Dynamic Traffic Patterns by Time-of-Day & Weather Conditions**
   - **Objective:** Modulate traffic volume, vehicle mix, speeds, and headlight usage authentically across rush hour, midnight, fog, and rain.
   - **UE5.8 Reference:** Data-Driven Environment Curves feeding Mass Spawners.
-  - **Module Targets:** `gwts/ai/TrafficPatterns.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_traffic_patterns.hpp`, `app/src/main/cpp/gwts_traffic_patterns.cpp`.
   - **Data & Math:** Hourly density multiplier (`07:30–09:30` & `16:30–18:30` commuter peaks, `01:00–04:30` freight-heavy night highways), weather speed reduction (`Rain: 0.85x`, `Heavy Fog: 0.65x`, `Snow/Ice: 0.60x`) with increased following headways (`1.8 s -> 2.8 s`).
   - **Runtime Invariant:** Heavy rain/fog visibly slows AI speeds and switches on headlights/taillights during daytime storms just like real European highways.
   - **Performance Budget:** `< 0.02 ms`.
@@ -1345,7 +1190,7 @@
 - [ ] **Task 08.09 — Emergency Response, Traffic Fines & Roadside Breakdowns**
   - **Objective:** Enforce real-world driving laws (speed cameras, red lights, collisions, headlights at night) with realistic European fines and traffic responses.
   - **UE5.8 Reference:** Rule Arbiter + Trigger Volume Listeners.
-  - **Module Targets:** `gwts/world/TrafficLawSystem.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_traffic_law.hpp`, `app/src/main/cpp/gwts_traffic_law.cpp`.
   - **Data & Math:** Speed radar zones along highways/cities, intersection red-light line sensors, headlight-at-night detector, collision fault estimator (`victim` vs `at-fault` based on lane/velocity).
   - **Runtime Invariant:** Running a red light or speeding past a radar flashes camera strobe and deducts authentic Euro fine (`€120–€450`) without breaking simulation flow.
   - **Performance Budget:** `< 0.03 ms`.
@@ -1357,7 +1202,7 @@
 - [ ] **Task 08.10 — Multimodal Port & Rail Yard Crane / Forklift Activity**
   - **Objective:** Animate port container cranes, reach stackers, and depot forklifts moving freight around terminals so logistics hubs feel truly alive.
   - **UE5.8 Reference:** Local Kinematic Prop Sequencers.
-  - **Module Targets:** `gwts/ai/TerminalMachinery.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_terminal_machinery.hpp`, `app/src/main/cpp/gwts_terminal_machinery.cpp`.
   - **Data & Math:** Deterministic crane trolley/spreader cycles lifting ISO containers from ship bays to dock stack slots (`Cull > 350 m`).
   - **Runtime Invariant:** Animated gantry cranes carry solid colliders on legs/spreaders and never clip through docked ships.
   - **Performance Budget:** `< 0.05 ms` total when inside port/rail terminal cell.
@@ -1369,7 +1214,7 @@
 - [ ] **Task 08.11 — Global World Traffic Stress & Anti-Deadlock Watchdog**
   - **Objective:** Guarantee 100% deadlock-free traffic flow over multi-hour sessions across every junction, roundabout, and merge ramp.
   - **UE5.8 Reference:** MassTraffic Deadlock Detection & Resolution Pass.
-  - **Module Targets:** `gwts/ai/TrafficWatchdog.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_traffic_watchdog.hpp`, `app/src/main/cpp/gwts_traffic_watchdog.cpp`.
   - **Data & Math:** Tracks stationary time at non-red-signal zones; resolves rare mutual roundabout standoffs via deterministic priority tie-break (`vehicleId` yield) or graceful off-camera recycle after `25 s`.
   - **Runtime Invariant:** City roundabouts and highway merges never permanently freeze into gridlock over multi-hour play sessions.
   - **Performance Budget:** `< 0.02 ms` (`1 Hz` staggered sweep).
@@ -1392,7 +1237,7 @@
 - [ ] **Task 09.01 — Persistent Career Profile & 5-Category Settings Storage (Atomic Save)**
   - **Objective:** Save complete career state AND all 5 ETS2-style Settings categories (`Account/Profile`, `Graphics/Lighting/Color`, `Controls/Sensitivity`, `Gameplay/Realism`, `Audio Mixers`) per driver profile atomically.
   - **UE5.8 Reference:** `USaveGame` Versioned Atomic Serialization.
-  - **Module Targets:** `gwts/career/CareerRepository.kt`, `gwts/career/SettingsRepository.kt`, `gwts/world/SaveState.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_career_save.hpp`, `app/src/main/cpp/gwts_career_save.cpp`, `gwts/bridge/StorageHost.kt` (Android app-files path & Room/Firestore bridge).
   - **Data & Math:** Versioned schema (`v2`) written atomically via temp-file + `fsync` + rename (`gwts_profile_N.json`) storing bank balance, XP/level, fleet, fuel, wear, active contract, world coords, plus full `GwtsUserSettings` struct across all 5 tabs!
   - **Runtime Invariant:** Auto-saves cleanly at job completion, Settings Apply, refueling, depot entry, and `onPause()` with zero UI hitch.
   - **Performance Budget:** Background coroutine write `< 12 ms`.
@@ -1404,7 +1249,7 @@
 - [ ] **Task 09.02 — First-Time Player Onboarding Wizard (SCS Software ETS2 Style)**
   - **Objective:** Give brand-new players a realistic, grounded launch: Company Creation -> Driver Avatar & Logo -> Select European HQ City Depot -> Guided Walk-In & First Quick Job.
   - **UE5.8 Reference:** Career Launch Flow -> Spawn at HQ Depot `PlayerStart` On Foot.
-  - **Module Targets:** `gwts/ui/OnboardingFlow.kt`, `gwts/ui/CompanySetupScreen.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_onboarding_slate.hpp`, `app/src/main/cpp/gwts_onboarding_slate.cpp`.
   - **Data & Math:** `isFirstTimePlayer == true` routes cleanly after splash into: (1) Driver Name & Avatar, (2) Company Name & Emblem, (3) Choose Starting Hub City (`Berlin`, `Paris`, `Rotterdam`, `Zurich`, `Milan`, `Calais`), (4) Spawn ON FOOT inside your HQ Depot yard facing the Dispatch Office & assigned Starter Quick-Job Truck.
   - **Runtime Invariant:** New players NEVER spawn inside a randomly moving vehicle. They walk up to their starter rig, inspect/accept the dispatch clipboard, open the cab door, climb in, start the engine, and begin their first haul.
   - **Performance Budget:** Seamless 3D yard background preloaded while player completes final HQ confirmation.
@@ -1416,7 +1261,7 @@
 - [ ] **Task 09.03 — Returning Player Launchpad, Direct-Resume Flow & Profile/Settings Hydration**
   - **Objective:** Respect returning players' time like ETS2's Launchpad—offering `"Continue Career"` (hydrating all 5 saved Settings categories into engine shaders/InputMapper/Audio immediately before resume) alongside Profile Switcher & Hub menus.
   - **UE5.8 Reference:** Profile-Aware Entry State Machine & Subsystem Settings Hydration.
-  - **Module Targets:** `gwts/ui/LaunchpadScreen.kt`, `gwts/career/SessionRouter.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_session_router.hpp`, `app/src/main/cpp/gwts_session_router.cpp`.
   - **Data & Math:** Detects saved profile -> hydrates `TargetFpsMode`, `PostColorParams`, `ControlSettings`, `RealismRules`, and `AudioMixers` into `EngineBridge` -> presents sleek Launchpad card with `[CONTINUE DRIVE]`, `[FREIGHT MARKET]`, `[FLEET GARAGE]`, `[WORLD MAP]`, `[SETTINGS]`, and `[FREE ROAM / AR]`.
   - **Runtime Invariant:** Returning player who closed app mid-haul resumes right back inside their truck with saved FPS, color grading, control curves, trailer, fuel, and route intact!
   - **Performance Budget:** Resume load `< 2.5 s` using targeted cell preload around saved `(x, z)`.
@@ -1428,7 +1273,7 @@
 - [ ] **Task 09.04 — European Freight Market, Multimodal Contracts & Dispatch Board**
   - **Objective:** Generate realistic road, rail, ferry-linked, and air-cargo contracts across all European depots, factories, farms, ports, and airports.
   - **UE5.8 Reference:** Economy Contract Generator + Route Cost Evaluator.
-  - **Module Targets:** `gwts/economy/FreightMarket.kt`, `gwts/ui/FreightMarketScreen.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_freight_market.hpp`, `app/src/main/cpp/gwts_freight_market.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
   - **Data & Math:** Contract generator pairing origin/destination hubs, cargo class (`Timber`, `Refrigerated Pharma`, `Fuel Tanker`, `Auto Parts`, `ISO Containers`, `Bus Passengers`, `Air Express`), mass (`2t–28t`), distance (`km`), deadline, fragile/ADR bonus, and mode (`Quick Job` vs `Freight Market` vs `Multimodal Transfer`).
   - **Runtime Invariant:** Selecting a contract places physical trailer/cargo at origin dock bay and sets turn-by-turn SatNav route automatically.
   - **Performance Budget:** `< 1 ms` contract pool refresh (`25` active regional contracts).
@@ -1440,7 +1285,7 @@
 - [ ] **Task 09.05 — Physical Cargo Weight, Center-of-Gravity Shift & Loading Bay Precision**
   - **Objective:** Make cargo weight tangibly affect braking distance, hill climbs, suspension squat, and trailer roll stability—plus reward real backing-up precision at docks.
   - **UE5.8 Reference:** Dynamic Rigid-Body Inertia & CoG Offset Update.
-  - **Module Targets:** `gwts/economy/CargoLoader.kt`, `gwts/physics/CargoInertia.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_cargo_loader.hpp`, `app/src/main/cpp/gwts_cargo_loader.cpp`.
   - **Data & Math:** Coupling `26t` timber trailer shifts combined `CoG` higher and rearward, compressing rear tractor suspension springs and requiring low manual gears on `7%` Alpine climbs; dock delivery scores `Alignment Angle` & `Bumper Clearance`.
   - **Runtime Invariant:** Empty tractor pulls briskly; `28t` loaded trailer visibly compresses tires/springs and demands careful downhill retarder control.
   - **Performance Budget:** `< 0.02 ms` on load/unload event.
@@ -1452,7 +1297,7 @@
 - [ ] **Task 09.06 — Realistic Fuel, AdBlue, Electricity & Toll/Ferry Operating Costs**
   - **Objective:** Simulate authentic fuel consumption (`L/100km`) driven by engine load, RPM, incline, and cargo weight—plus toll booths and ferry tickets.
   - **UE5.8 Reference:** Powertrain Fuel Consumption Integrator & Economic Ledger.
-  - **Module Targets:** `gwts/economy/FuelLedger.kt`, `gwts/world/TollSystem.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_fuel_toll.hpp`, `app/src/main/cpp/gwts_fuel_toll.cpp`.
   - **Data & Math:** Instant fuel flow `m_dot = BSFC(rpm, load) * powerKW`, realistic tank sizes (`Semi: 1,200 L`, `Van: 90 L`, `Car: 60 L`, `Train: 4,000 L`, `Plane: 2,500 L`), European diesel price `€1.68/L`, motorway toll distance pricing, and Ro-Ro ferry crossing fares.
   - **Runtime Invariant:** Climbing Alpine passes with `26t` burns realistic `~48 L/100km`, whereas empty highway cruise burns `~24 L/100km` (when Realism Fuel toggle is On).
   - **Performance Budget:** `< 0.01 ms`.
@@ -1464,7 +1309,7 @@
 - [ ] **Task 09.07 — Vehicle Maintenance, Mechanical Wear, Engine Overheat & Service Bays**
   - **Objective:** Track engine, transmission, brake pad, and tire wear over kilometers driven and collisions, with realistic symptoms and workshop repairs.
   - **UE5.8 Reference:** Component Health State & Service Station Trigger.
-  - **Module Targets:** `gwts/economy/MaintenanceSystem.kt`, `gwts/ui/WorkshopScreen.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_maintenance.hpp`, `app/src/main/cpp/gwts_maintenance.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
   - **Data & Math:** Per-component wear `[0..100%]`: worn tires reduce wet grip `mu`; worn gearbox causes occasional missed shift/crunch; damaged engine caps peak torque & raises coolant temp; worn brakes fade on long Alpine descents.
   - **Runtime Invariant:** Driving into any glowing green/blue Service Wrench Bay lets player repair/upgrade engine, gearbox, chassis, and tires with itemized Euro invoices.
   - **Performance Budget:** `< 0.02 ms`.
@@ -1476,7 +1321,7 @@
 - [ ] **Task 09.08 — Fleet Dealership, Vehicle Ownership, Garages & AI Hired Drivers**
   - **Objective:** Allow players to buy trucks, vans, cars, buses, motorcycles, boats, and aircraft, expand multi-bay garages, and hire AI drivers for passive income.
   - **UE5.8 Reference:** Company Progression & Fleet Ownership Manager.
-  - **Module Targets:** `gwts/career/FleetManager.kt`, `gwts/ui/DealershipScreen.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_fleet_dealership.hpp`, `app/src/main/cpp/gwts_fleet_dealership.cpp`.
   - **Data & Math:** Dealership catalog across all 9 transport classes with engine/chassis/paint customization; garage slots (`1 -> 3 -> 5` bays per city); hired AI drivers execute background simulated trips per in-game day generating net profit/loss reports.
   - **Runtime Invariant:** Purchased vehicles physically park in player's HQ garage bay so you can walk around your own fleet and hop into any vehicle you own.
   - **Performance Budget:** Background AI driver ledger runs once per in-game hour (`< 0.05 ms`).
@@ -1488,7 +1333,7 @@
 - [ ] **Task 09.09 — Driver Fatigue, Rest Stops, Hotels & Realistic Sleep Cycle**
   - **Objective:** Implement authentic European tachograph driving hours (`11 hr` work limit) requiring rest at motorway truck stops, motels, or sleeper cabs.
   - **UE5.8 Reference:** WorldClock Advance + Fatigue Post-Process Vignette.
-  - **Module Targets:** `gwts/economy/TachographFatigue.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_tachograph.hpp`, `app/src/main/cpp/gwts_tachograph.cpp`.
   - **Data & Math:** Continuous driving timer increments fatigue bar; approaching limit triggers cab tachograph alert + subtle eye-blink vignette; parking at designated Rest Areas or Sleeper Cab advances `WorldClock` by `8` in-game hours and refreshes stamina.
   - **Runtime Invariant:** Fatigue enforces safe driving cadence (respecting Settings Tab 4 `"Fatigue Simulation: On/Off"` toggle).
   - **Performance Budget:** `< 0.01 ms`.
@@ -1500,7 +1345,7 @@
 - [ ] **Task 09.10 — Interactive 20×20 km Continental Logistics Map & GPS SatNav Router**
   - **Objective:** Provide a crisp zoomable 20×20 km map displaying highways, railways, shipping lanes, airports, depots, fuel/repair icons, and A* SatNav turn-by-turn routing.
   - **UE5.8 Reference:** World Map UI + Graph A* Pathfinding over `RoadNetwork`.
-  - **Module Targets:** `gwts/world/SatNavRouter.kt`, `gwts/ui/WorldMapScreen.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_satnav_router.hpp`, `app/src/main/cpp/gwts_satnav_router.cpp`.
   - **Data & Math:** Bidirectional A* / Contraction-Hierarchy shortest-time router across the 180+ km road & ferry graph calculating ETA (`km/mi` per Settings Units + in-game minutes) and dynamic reroute if player takes a wrong motorway exit.
   - **Runtime Invariant:** Route spline projects crisply onto both full-screen Map UI AND the 3D in-cab dashboard SatNav tablet.
   - **Performance Budget:** Full 20×20 km A* route solve `< 0.8 ms`.
@@ -1512,7 +1357,7 @@
 - [ ] **Task 09.11 — Bank, Skill Progression (ADR, Long Distance, Eco Driving) & Logistics Reports**
   - **Objective:** Reward skillful, fuel-efficient, damage-free driving with ETS2-style XP ranks and unlockable high-value specializations.
   - **UE5.8 Reference:** Progression Component & Ledger Analytics.
-  - **Module Targets:** `gwts/career/ProgressionSystem.kt`, `gwts/ui/CompanyDashboard.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_progression.hpp`, `app/src/main/cpp/gwts_progression.cpp`.
   - **Data & Math:** Skill trees (`Long Distance`, `High-Value Cargo`, `Fragile Cargo`, `ADR Hazmat`, `Eco-Driving`, `Multimodal Captain`) unlocking higher-paying contracts and reducing fuel burn up to `15%`.
   - **Runtime Invariant:** Every delivery summary breaks down Gross Pay, Distance Bonus, Precision Parking Bonus, Fuel Spent, Tolls, and Damage Penalties transparently.
   - **Performance Budget:** Event-driven calculation (`0 ms` runtime overhead).
@@ -1535,7 +1380,7 @@
 - [ ] **Task 10.01 — Android Fused Location + IMU Sensor Fusion (Kalman-Filtered GPS)**
   - **Objective:** Track player movement in their real-world neighborhood smoothly without raw GPS jumping or compass spin.
   - **UE5.8 Reference:** Georeferencing Subsystem (`AGeoReferencingSystem`) + Sensor Fusion.
-  - **Module Targets:** `gwts/geo/GeoFusionTracker.kt`, `gwts/geo/KalmanGps.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_geo_fusion.hpp`, `app/src/main/cpp/gwts_geo_fusion.cpp`, `gwts/geo/AndroidSensorHost.kt` (thin GPS/IMU JNI feeder).
   - **Data & Math:** `FusedLocationProviderClient` (`HIGH_ACCURACY` 1 Hz) fused with `100 Hz` Rotation Vector + Linear Accelerometer via 2D Extended Kalman Filter mapping `(lat, lon)` via local ENU tangent plane into `Vec3d` meters.
   - **Runtime Invariant:** Walking down a real neighborhood street moves the character/beacon smoothly along the sidewalk with `< 1.5 m` jitter suppression.
   - **Performance Budget:** `< 0.04 ms` per frame; background sensor thread decouples GPS latency from render thread.
@@ -1547,7 +1392,7 @@
 - [ ] **Task 10.02 — Neighborhood Real-World Street & POI Map Adapter**
   - **Objective:** Align real-world neighborhood streets, sidewalks, parks, and local freight pickup zones with the player's live GPS coordinates.
   - **UE5.8 Reference:** Geospatial Tile / OpenStreetMap Spline Importer.
-  - **Module Targets:** `gwts/geo/NeighborhoodTileClient.kt`, `gwts/geo/OsmRoadAdapter.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_osm_tile_builder.hpp`, `app/src/main/cpp/gwts_osm_tile_builder.cpp`, `app/src/main/cpp/gwts_osm_road_adapter.cpp`.
   - **Data & Math:** Parses compact local GeoJSON / vector street segments (cached offline/fetched asynchronously on background thread) into temporary `RoadSegment` splines and ground-snapped neighborhood delivery/inspection waypoints.
   - **Runtime Invariant:** Neighborhood mode lets players walk physically to local real-world drop zones to unlock bonuses in their European company.
   - **Performance Budget:** Async background parse; zero frame drops on main/GL thread.
@@ -1559,7 +1404,7 @@
 - [ ] **Task 10.03 — CameraX / ARCore Live Neighborhood AR Mode**
   - **Objective:** Project real-world scale 3D GWTS trucks, cargo pallets, inspection zones, and route AR waypoints over the live phone camera feed in your neighborhood.
   - **UE5.8 Reference:** Handheld AR Pipeline (`ARCore` / Camera Passthrough Composite).
-  - **Module Targets:** `gwts/ar/ArSessionController.kt`, `gwts/render/ArPassthroughPass.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_ar_passthrough.hpp`, `app/src/main/cpp/gwts_ar_passthrough.cpp`, `gwts/ar/ArSessionHost.kt` (ARCore camera surface binder).
   - **Data & Math:** CameraX `SurfaceTexture` / ARCore `Session` camera pose (`6-DOF` tracking + planar ground detection) feeding our `GLES30` PBR + CSM shadow catcher plane.
   - **Runtime Invariant:** Switching to AR Mode places a life-size `1:1` Scania truck or delivery van parked realistically on your actual street/driveway with grounded contact shadows—while keeping target FPS.
   - **Performance Budget:** Shared `OES_EGL_image_external` zero-copy camera background texture (`< 1.2 ms` GPU overhead).
@@ -1571,7 +1416,7 @@
 - [ ] **Task 10.04 — Geolocation-to-Career Neighborhood Drops & AR Parcel Scanning**
   - **Objective:** Connect real-world neighborhood walking directly to your GWTS logistics company economy.
   - **UE5.8 Reference:** Gameplay Ability / Geo-Quest Trigger System.
-  - **Module Targets:** `gwts/geo/NeighborhoodContractManager.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_geo_contracts.hpp`, `app/src/main/cpp/gwts_geo_contracts.cpp`.
   - **Data & Math:** Spawns daily real-world neighborhood `"Local Courier Inspection / Express Dispatch"` beacons (`150–600 m` real walk radius); arriving on foot & scanning/loading AR pallet awards Euro capital & XP to your main fleet.
   - **Runtime Invariant:** Never forces walking into unsafe highways/private property—only snaps waypoints onto pedestrian sidewalks/public parks with anti-speed-spoof check (`<= 25 km/h` for walking quests).
   - **Performance Budget:** Negligible (`1 Hz` geofence distance check).
@@ -1583,7 +1428,7 @@
 - [ ] **Task 10.05 — Authoritative / Relay Multiplayer Transport Protocol (UDP/WebSocket)**
   - **Objective:** Connect real human drivers and on-foot players across the shared 20×20 km European world in real time.
   - **UE5.8 Reference:** **Iris** Replication System (Quantized Delta Snapshots + Relevance).
-  - **Module Targets:** `gwts/net/NetClient.kt`, `gwts/net/ReplicationCodec.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_net_client.hpp`, `app/src/main/cpp/gwts_net_client.cpp`, `app/src/main/cpp/gwts_net_codec.cpp`.
   - **Data & Math:** `20 Hz` compact binary vehicle/character state packets (`48 bytes`: `entityId`, `quantizedPosX/Y/Z`, `vel`, `compressedQuat`, `steerAngle`, `lightsDoorsBitmask`, `animState`, `timestampMs`) with interest-management filtering (`<= 1,200 m` radius).
   - **Runtime Invariant:** Real players see each other's trucks, cars, buses, planes, ships, and walking avatars moving smoothly with working blinkers, headlights, brake lamps, and opening doors.
   - **Performance Budget:** `< 18 KB/s` bandwidth per client with `16` nearby players; `< 0.15 ms` packet encode/decode.
@@ -1595,7 +1440,7 @@
 - [ ] **Task 10.06 — Client-Side Hermite Dead-Reckoning & Lag Compensation**
   - **Objective:** Keep remote player trucks and pedestrians moving silky smooth at 30/60/120 FPS even over 4G mobile LTE jitter (`60–150 ms` ping).
   - **UE5.8 Reference:** `FRepMovement` Cubic Hermite Interpolation Buffer.
-  - **Module Targets:** `gwts/net/RemoteInterpolator.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_net_interpolator.hpp`, `app/src/main/cpp/gwts_net_interpolator.cpp`.
   - **Data & Math:** Adaptive `100 ms` jitter buffer interpolating between validated server snapshots via cubic Hermite spline + velocity extrapolation clamp (`<= 350 ms`) + smooth error correction blend (`half-life 0.18 s`).
   - **Runtime Invariant:** Remote trucks never teleport or vibrate across highway lanes; wheel spin and steering follow interpolated velocity naturally.
   - **Performance Budget:** `< 0.08 ms` for `32` remote players.
@@ -1607,7 +1452,7 @@
 - [ ] **Task 10.07 — Shared Multiplayer Convoy Contracts, Synced WorldClock & CB Radio**
   - **Objective:** Let friends form logistics convoys hauling matching freight across Europe together with synced weather, sun time, and CB proximity comms.
   - **UE5.8 Reference:** Session Lobby + Replicated GameState (`WorldClock` & `WeatherSeed`).
-  - **Module Targets:** `gwts/net/ConvoyLobbyManager.kt`, `gwts/net/WorldSync.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_convoy_lobby.hpp`, `app/src/main/cpp/gwts_convoy_lobby.cpp`.
   - **Data & Math:** Server-authoritative `WorldClock` epoch + deterministic weather seed broadcast so every player in the convoy experiences sunset, rain, and traffic lights simultaneously, plus `1–8` channel CB Radio quick-pings & voice hooks.
   - **Runtime Invariant:** Convoy members share synchronized destination waypoints, live mini-map player icons, and convoy delivery bonuses.
   - **Performance Budget:** `< 0.02 ms`.
@@ -1619,7 +1464,7 @@
 - [ ] **Task 10.08 — Anti-Collision Griefing Protection & Multiplayer Physics Safety**
   - **Objective:** Prevent ramming trolls from ruining serious logistics hauls while keeping authentic physical interaction for honest convoy driving.
   - **UE5.8 Reference:** Physics Channel Filtering & Non-Blocking Zone Ghosting.
-  - **Module Targets:** `gwts/net/MpCollisionRules.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_mp_collision.hpp`, `app/src/main/cpp/gwts_mp_collision.cpp`.
   - **Data & Math:** Depot yards, fuel pumps, and ferry ramps operate as `"No-Collision Safe Zones"` (remote trucks render cleanly with soft alpha overlap if parked on same pad); open roads allow `"Convoy Real Collision"` or `"Non-Contact Ghost"` lobby rule + server-side speed/teleport sanity bounds.
   - **Runtime Invariant:** Loading docks and narrow ferry ramps never get blocked permanently by AFK players.
   - **Performance Budget:** `< 0.02 ms`.
@@ -1631,7 +1476,7 @@
 - [ ] **Task 10.09 — Multiplayer On-Foot Interaction & Multi-Crew Boarding**
   - **Objective:** Allow players to walk around each other's parked trucks at rest stops, board the same city bus or ferry, and travel together.
   - **UE5.8 Reference:** Multi-Seat Pawn Attachment Replication.
-  - **Module Targets:** `gwts/net/SeatReplication.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_seat_replication.hpp`, `app/src/main/cpp/gwts_seat_replication.cpp`.
   - **Data & Math:** Replicates `vehicleOwnerId`, `seatIndex` (`Driver=0`, `Passenger=1..N`), and `standingPlatformVehicleId` (for walking on a friend's ferry deck or bus aisle).
   - **Runtime Invariant:** Player A captains the Ro-Ro ferry or drives the touring coach while Player B walks aboard, sits in passenger seat, or stays inside their own parked truck on deck.
   - **Performance Budget:** `< 0.03 ms`.
@@ -1643,7 +1488,7 @@
 - [ ] **Task 10.10 — Real-World Live Weather & Regional Time Sync Toggle (Optional)**
   - **Objective:** Let players optionally sync in-game weather/lighting to their real-world neighborhood GPS weather & clock, or keep the 1-hour European game cycle.
   - **UE5.8 Reference:** Environment Data Provider Interface.
-  - **Module Targets:** `gwts/geo/LiveWeatherAdapter.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_live_weather.hpp`, `app/src/main/cpp/gwts_live_weather.cpp`.
   - **Data & Math:** Lightweight async weather JSON check (`15 min` interval) mapping real-world rain/fog/clear conditions + real local solar time onto `WeatherSystem` & `WorldClock` when `"Real-World Sync"` toggle is enabled.
   - **Runtime Invariant:** Default stays 1 real hour = 24 game hours; enabling `"Live Neighborhood Sync"` mirrors actual sky and weather outside your window.
   - **Performance Budget:** Zero runtime cost; async network call off UI thread.
@@ -1655,7 +1500,7 @@
 - [ ] **Task 10.11 — Geospatial Privacy, Battery Mode & Offline Simulator Guarantee**
   - **Objective:** Ensure GPS, AR camera, and Multiplayer are strictly opt-in, privacy-safe, and never prevent full offline 20×20 km single-player trucking.
   - **UE5.8 Reference:** Modular Subsystem Feature Gating.
-  - **Module Targets:** `gwts/privacy/PermissionsAndPrivacyManager.kt`.
+  - **Module Targets:** `gwts/privacy/PermissionsAndPrivacyHost.kt` (Android Photo Picker / GPS / Camera consent bridge), `app/src/main/cpp/gwts_privacy_state.hpp`.
   - **Data & Math:** Explicit consent sheet explaining why Location/Camera are used; automatic sensor tear-down when returning from Geo/AR back to Offline Euro Sim; exact GPS coordinates quantized/omitted from public multiplayer broadcasts by default.
   - **Runtime Invariant:** Denying Location & Camera permissions still runs 100% of the 20×20 km European transit career seamlessly offline.
   - **Performance Budget:** Zero background battery drain when app is minimized (`onPause` unregisters GPS & CameraX immediately).
@@ -1673,27 +1518,27 @@
 
 ## Phase 11: Cockpit HUD, 3D Spatial Audio, 5-Tab ETS2 Settings + Photo Mode, Redmi Note 14 Soak & Release
 **Phase Goal:** Polish the full player experience with an authentic ETS2-grade landscape cockpit HUD, procedural 3D spatial engine/world audio, a complete 5-tab ETS2 Settings suite + Photo Mode, sustained 30/60/120 FPS thermal verification on Redmi Note 14 4G hardware, and complete automated QA release gates.
-**Dependencies:** Phase 10 Complete `[x]`.
+**Dependencies:** Phase 10 Complete `[ ]`.
 
 - [ ] **Task 11.01 — Landscape Cockpit HUD, Multi-Camera Views & Live Dashboard Tablet**
   - **Objective:** Deliver a clean, unobstructed, ETS2-inspired landscape HUD with driver eye-point interior, chase, bumper, wheel-cam, trailer-cam, and interactive SatNav display.
-  - **UE5.8 Reference:** `APlayerCameraManager` Smooth Camera Rig + Compose HUD.
-  - **Module Targets:** `gwts/render/CameraRig.kt`, `gwts/hud/CockpitHudOverlay.kt`.
+  - **UE5.8 Reference:** `APlayerCameraManager` Smooth Camera Rig + Native C++ Unreal Slate HUD.
+  - **Module Targets:** `app/src/main/cpp/gwts_camera_rig.hpp`, `app/src/main/cpp/gwts_camera_rig.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
   - **Data & Math:** Smooth critically damped spring-arm chase camera + cockpit interior seat-adjust (`FOV`, `Seat Height`, `Fore/Aft` saved per vehicle), live mini-map SatNav, crisp RPM/Speed/Gear (`R/N/D` + `1–12` splitter) cluster, and zero overlapping buttons.
   - **Runtime Invariant:** Windshield view remains `>= 72%` clear on 1080×2400 screens; Accel & Brake pedals stay cleanly pinned (respecting Left/Right Pedal Swap!), collapsible ETS2 system drawer top/side.
-  - **Performance Budget:** `< 0.4 ms` UI layout/draw pass (zero per-frame allocations in Compose tree).
+  - **Performance Budget:** `< 0.4 ms` UI layout/draw pass (zero per-frame heap allocations in C++ Slate vertex buffer).
   - **Asset/Data Spec:** Crisp vector dashboard gauges, retarder/diff-lock/beacon/wiper/door indicator LEDs.
   - **Edge Cases:** Camera collision spring prevents chase cam from clipping inside tunnel walls or bridges.
   - **Mobile Constraint:** Supports full 120 Hz touch sampling rate on Redmi Note 14 display.
-  - **Verification:** Screenshot & bounds-overlap automated UI test across all 9 transport modes confirms zero occluded pedals or clipped text.
+  - **Verification:** Screenshot & bounds-overlap automated C++20 UI test across all 9 transport modes confirms zero occluded pedals or clipped text.
 
-- [ ] **Task 11.02 — Oboe/AAudio / AudioTrack 3D Spatial Audio & Multi-Band Engine Synthesizer**
-  - **Objective:** Build rich real-world vehicle & world acoustics—diesel V8 growl, turbo spool, air-brake PSSSH, rain on cab roof, waterfalls, Doppler trains, and city ambience.
+- [ ] **Task 11.02 — Oboe / AAudio Native 3D Spatial Audio & Multi-Band Engine Synthesizer**
+  - **Objective:** Build rich real-world vehicle & world acoustics—diesel V8 growl, turbo spool, air-brake PSSSH, rain on cab roof, waterfalls, Doppler trains, and city ambience in native C++ DSP.
   - **UE5.8 Reference:** Unreal Audio Mixer + MetaSounds Procedural Engine DSP.
-  - **Module Targets:** `gwts/audio/SpatialAudioEngine.kt`, `gwts/audio/EngineSynth.kt`.
-  - **Data & Math:** Low-latency audio thread (`48 kHz`, `192/256`-frame buffer) mixing crossfaded multi-RPM engine harmonic loops + dynamic low-pass filter when cab doors/windows are closed vs open + stereo panning & Doppler shift `f' = f * c/(c - v_rel)`, scaled by Settings Tab 5 Audio Mixers.
+  - **Module Targets:** `app/src/main/cpp/gwts_audio_engine.hpp`, `app/src/main/cpp/gwts_audio_engine.cpp`, `app/src/main/cpp/gwts_engine_synth.cpp`.
+  - **Data & Math:** Low-latency native AAudio/Oboe audio thread (`48 kHz`, `192/256`-frame buffer) mixing crossfaded multi-RPM engine harmonic loops + dynamic low-pass filter when cab doors/windows are closed vs open + stereo panning & Doppler shift `f' = f * c/(c - v_rel)`, scaled by Settings Tab 5 Audio Mixers.
   - **Runtime Invariant:** Opening cab door or window immediately boosts exterior road, rain, waterfall, and oncoming traffic volume realistically.
-  - **Performance Budget:** `< 0.5 ms` per audio buffer on dedicated audio thread.
+  - **Performance Budget:** `< 0.5 ms` per audio buffer on dedicated real-time audio thread.
   - **Asset/Data Spec:** Compressed PCM/Opus bank (`Scania V8`, `Inline-4 Sedan`, `Moto`, `Train Horn`, `Ship Foghorn`, `Turboprop`, `Air Brakes`, `Turn Signal Click`, `Waterfall`, `Rain`, `Thunder`).
   - **Edge Cases:** App backgrounding (`onPause`) smoothly fades master gain to 0 and pauses audio stream cleanly.
   - **Mobile Constraint:** Pooled voices capped to `24` simultaneous with distance priority culling.
@@ -1702,7 +1547,7 @@
 - [ ] **Task 11.03 — Sustained 30-Minute Redmi Note 14 4G Thermal & Frame-Pacing Soak Test**
   - **Objective:** Prove GWTS holds steady **30 FPS (Battery/Cool)** and **60 FPS (Default Mali-G57 MC2)** on Redmi Note 14 4G and **120 FPS** on flagship tier without thermal collapse.
   - **UE5.8 Reference:** Device Profile Scalability & Frame Pacing Validation.
-  - **Module Targets:** `tools/soak_benchmark.sh`, `gwts/core/FramePacer.kt`.
+  - **Module Targets:** `tools/soak_benchmark.sh`, `app/src/main/cpp/gwts_rhi_gles3.cpp` (`GwtsNativeEngine` hybrid pacer).
   - **Data & Math:** Automated 30-minute scripted tour driving across Central Metro -> Alpine Tunnel -> Waterfall Pass -> Seaport -> Airport -> Flight while recording `P50 / P95 / P99` frame times, GPU temp, and PSS RAM.
   - **Runtime Invariant:** `P99 <= 20.0 ms` in 60 FPS mode (`Mean >= 59.5 FPS` on Redmi Note 14 4G profile), zero OOMs, and Thermal Protection Scaler keeps temperature stable.
   - **Performance Budget:** Peak PSS RAM `<= 650 MB`; peak draw calls `<= 400`.
@@ -1714,7 +1559,7 @@
 - [ ] **Task 11.04 — Android GPU Inspector (AGI) / Mali Offline Shader & TBDR Bandwidth Audit**
   - **Objective:** Eliminate hidden mobile GPU bottlenecks—overdraw, full-screen stalls, redundant state switches, and LPDDR4X external writebacks.
   - **UE5.8 Reference:** RenderGraph State Caching & TBDR Best Practices (`glInvalidateFramebuffer`).
-  - **Module Targets:** `gwts/render/GlStateCache.kt`, `tools/shader_audit.sh`.
+  - **Module Targets:** `app/src/main/cpp/gwts_rhi_gles3.cpp`, `tools/shader_audit.sh`.
   - **Data & Math:** Front-to-back opaque sorting within material buckets, `glInvalidateFramebuffer` on depth/stencil attachments after offscreen passes (saving ~35–40% LPDDR4X bandwidth on Mali-G57 MC2), and redundant `glUseProgram`/`glBindTexture` elimination.
   - **Runtime Invariant:** Tile SRAM stays on-chip cleanly during Near/Far pass without unnecessary external RAM flushes.
   - **Performance Budget:** Cuts fragment bandwidth by `~40%` on Mali-G57 MC2 & IMG BXM-8-256.
@@ -1726,33 +1571,33 @@
 - [ ] **Task 11.05 — Automated Physics, Grounding & World Integrity Test Suite**
   - **Objective:** Lock down all critical engine invariants in CI so no future change can reintroduce floating water, floating rails, sinking cars, spinning parked vehicles, or broken brakes.
   - **UE5.8 Reference:** Unreal Automation Functional & Unit Tests.
-  - **Module Targets:** `test/gwts/GwtsPhysicsTests.kt`, `test/gwts/WorldGroundingTests.kt`.
+  - **Module Targets:** `tests/cpp/gwts_physics_tests.cpp`, `tests/cpp/gwts_world_grounding_tests.cpp`.
   - **Data & Math:** Automated tests covering: (1) 20×20 km Ground/Rail/Bridge/Hydrology audit (`0` floating water/rails/piers/buildings), (2) `-250 m` ocean seabed collision test, (3) Black-Ice (`mu=0.18`) & Crosswind tests, (4) Brake-never-reverses test, (5) Enter/Exit zero-car-spin test, (6) Traffic AI stop-behind-player & overtake test, (7) Floating-origin & GWTS-VirtualGeo v2 tests.
   - **Runtime Invariant:** 100% of unit tests compile & pass on CI in `< 30 s`.
   - **Performance Budget:** Offline test suite.
   - **Asset/Data Spec:** Deterministic test fixtures reproducing real highway/hill/tunnel/city/ocean scenarios.
   - **Edge Cases:** Regression fixtures cover every historical bug reported during earlier prototypes.
   - **Mobile Constraint:** Runs headless without requiring physical GPU via CPU math + geometry validators.
-  - **Verification:** `gradle :app:testDebugUnitTest` reports `100%` pass across all test suites.
+  - **Verification:** C++20 `clang++` test suite + `gradle :app:testDebugUnitTest` report `100%` pass across all test suites.
 
-- [ ] **Task 11.06 — Automated Android Instrumentation & Career Flow Tests**
-  - **Objective:** Verify end-to-end Android startup, SCS-style new-player onboarding, returning-player resume, 5-tab Settings persistence, ViewModel gears, and multi-vehicle HUD switching.
+- [ ] **Task 11.06 — Automated Career Flow, Multi-Vehicle HUD & Robolectric Host Tests**
+  - **Objective:** Verify end-to-end Android startup, SCS-style new-player onboarding, returning-player resume, 5-tab Settings persistence, ViewModel/Native telemetry, and multi-vehicle Slate HUD switching.
   - **UE5.8 Reference:** Gauntlet Automated Device Testing.
-  - **Module Targets:** `androidTest/gwts/CareerAndHudTest.kt`, `test/gwts/GwtsViewModelTest.kt`.
-  - **Data & Math:** Compose UI + ViewModel tests validating: New-player -> Company Setup -> On-Foot Depot Spawn; Returning-player -> Continue Drive; 5-tab Settings round-trip; Auto/Manual 12-speed gears + Reverse lock; all 9 transport control decks.
+  - **Module Targets:** `app/src/test/java/com/example/Phase01And02VerificationTest.kt`, `tests/cpp/gwts_slate_hud_tests.cpp`.
+  - **Data & Math:** Native Slate HUD + Robolectric tests validating: New-player -> Company Setup -> On-Foot Depot Spawn; Returning-player -> Continue Drive; 5-tab Settings round-trip; Auto/Manual 12-speed gears + Reverse lock; all 9 transport control decks.
   - **Runtime Invariant:** Zero startup timeouts, zero ANRs, zero memory leaks on lifecycle pause/resume.
-  - **Performance Budget:** Completes cleanly on emulator & physical device.
-  - **Asset/Data Spec:** Automated screenshot verification hooks.
+  - **Performance Budget:** Completes cleanly on Robolectric JVM + C++20 host harness without emulator.
+  - **Asset/Data Spec:** Automated UI bounds & overlap verification hooks.
   - **Edge Cases:** Rapid `onPause/onResume` lifecycle cycling confirms clean EGL & Audio recovery.
-  - **Mobile Constraint:** Validates 1080×2400 landscape notch safe-areas.
-  - **Verification:** `./gradlew test connectedAndroidTest` passes 100%.
+  - **Mobile Constraint:** Validates 1080×2400 landscape cutout safe-insets.
+  - **Verification:** `gradle :app:testDebugUnitTest` and C++20 HUD bounds tests pass 100%.
 
 - [ ] **Task 11.07 — Accessibility, Localization & Scalable Control Ergonomics**
   - **Objective:** Make GWTS comfortable for all players—left-handed pedal swap, HUD scaling, automatic clutch/steering assist options, and multi-language string tables.
   - **UE5.8 Reference:** CommonUI Input & Localization String Tables.
-  - **Module Targets:** `res/values/strings.xml`, `gwts/ui/SettingsScreen.kt`.
-  - **Data & Math:** Configurable steering sensitivity curve, deadzone sliders, auto-retarder assist, colorblind-safe SatNav markers, and externalized `strings.xml` ready for EN/DE/FR/PL/ES/SW.
-  - **Runtime Invariant:** Zero hardcoded English UI strings inside Kotlin/Compose widgets.
+  - **Module Targets:** `res/values/strings.xml`, `app/src/main/cpp/gwts_slate_hud.cpp`, `app/src/main/cpp/gwts_loc_strings.hpp`.
+  - **Data & Math:** Configurable steering sensitivity curve, deadzone sliders, auto-retarder assist, colorblind-safe SatNav markers, and externalized localization tables ready for EN/DE/FR/PL/ES/SW.
+  - **Runtime Invariant:** Zero hardcoded non-localized UI strings inside C++ Slate widgets or Android resources.
   - **Performance Budget:** Negligible.
   - **Asset/Data Spec:** Clean localization tables covering all 5 Settings tabs and Photo Mode.
   - **Edge Cases:** Switching graphics quality preset or FPS mode live inside game updates shader/pacer settings smoothly without forcing app restart.
@@ -1774,7 +1619,7 @@
 - [ ] **Task 11.09 — Live Showcase Tutorial & Guided Multimodal First-Haul Checklist**
   - **Objective:** Ensure new players effortlessly discover walking, entering trucks, coupling trailers, boarding ferries, riding trains, and flying planes.
   - **UE5.8 Reference:** Contextual Non-Intrusive Tutorial Toast Subsystem.
-  - **Module Targets:** `gwts/ui/GuidedHintSystem.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_guided_hints.hpp`, `app/src/main/cpp/gwts_guided_hints.cpp`.
   - **Data & Math:** Stateful milestone checklist (`Walk to Truck -> Open Door & Board -> Start Ignition -> Shift to D -> Couple Trailer -> Refuel -> Dock Delivery`) that disappears permanently once completed (or toggled off).
   - **Runtime Invariant:** Helpful contextual key prompts appear subtly without blocking driving controls or forcing modal popups mid-highway.
   - **Performance Budget:** `0 ms` once completed.
@@ -1784,7 +1629,7 @@
   - **Verification:** First-haul guided playthrough completes every step organically from depot yard walk-in to delivery payout.
 
 - [ ] **Task 11.10 — Full Architecture & Operations Documentation Update (`GWTS_ARCHITECTURE_FINAL.md`)**
-  - **Objective:** Document the final built engine modules, Kotlin/GLSL pipeline, GWTS-VirtualGeo v2 & SkyBounce GI v2 internals, Fab `.glb`/KTX2 import guide, and benchmark results accurately.
+  - **Objective:** Document the final built engine modules, C++20/GLES 3.0 TBDR pipeline, GWTS-VirtualGeo v2 & SkyBounce GI v2 internals, Fab `.glb`/KTX2 import guide, and benchmark results accurately.
   - **UE5.8 Reference:** Engine Developer Manual & Asset Pipeline Guide.
   - **Module Targets:** `GWTS_ARCHITECTURE_FINAL.md`.
   - **Data & Math:** Exact verified module tree, build commands (`Gradle`, `compile_meshlets.py`), step-by-step guide for exporting custom Fab.com / Quixel `.glb` vehicles/buildings into GWTS, and actual device benchmark tables.
@@ -1810,19 +1655,19 @@
 - [ ] **Task 11.12 — Complete 5-Tab ETS2-Style Settings UI & Photo Mode**
   - **Objective:** Deliver a full-featured, industrial-luxury 5-tab Settings suite inspired by Euro Truck Simulator 2 plus an interactive ETS2 Photo Mode directly overlaid over the live 3D world.
   - **UE5.8 Reference:** CommonUI Tabbed Options Menu + Sequencer/CineCamera Photo Studio.
-  - **Module Targets:** `gwts/ui/SettingsScreen.kt`, `gwts/ui/PhotoModeOverlay.kt`, `gwts/ui/SettingsViewModel.kt`.
-  - **Data & Math:** Five persistent tabs synced live with `SettingsRepository` and `EngineBridge`:
+  - **Module Targets:** `app/src/main/cpp/gwts_slate_settings.hpp`, `app/src/main/cpp/gwts_slate_settings.cpp`, `app/src/main/cpp/gwts_photo_mode.cpp`.
+  - **Data & Math:** Five persistent tabs rendered inside native C++ Unreal Slate UI synced with `SettingsRepository`:
     - **Tab 1 — Account & Profile:** Driver name/avatar, company name/emblem, 3 save slots, multiplayer callsign, and opt-in Geo/AR privacy toggles.
     - **Tab 2 — Graphics & Lighting:** Target FPS (`30 / 60 / 120`), Render Scale (`540p / 720p / 900p / 1080p / Auto`), live Brightness/Exposure (`EV`), Saturation, Contrast, Gamma sliders, Shadow Quality, Mirrors (`Off / 30Hz / 60Hz`), Water Quality, and Traffic/Crowd Density—rendered over a **live transparent 3D world preview** so every visual tweak updates immediately!
     - **Tab 3 — Controls & Sensitivity:** Steering Mode (`Wheel / Buttons / Tilt / Gamepad`), Steering Sensitivity, Non-Linearity, Deadzone, Auto-Center Speed, Walk/Cam Look Sensitivity, Invert Y-Axis, Left/Right Pedal Swap, and Haptic Feedback.
     - **Tab 4 — Gameplay & Realism:** Gearbox Mode (`Real Auto / Simple Auto / Sequential / 12-Speed Splitter`), Fatigue Simulation, Traffic Offenses/Fines, Realistic Fuel Consumption, Air-Brakes Simulation, High-Bridge Crosswinds, Alpine Black-Ice, Time Scale (`1:24 Sim / Real-Time`), and Metric/Imperial (`km/h / mph`) Units.
     - **Tab 5 — Audio Mixers & Photo Mode:** Independent volume sliders (`Master`, `Engine/Exhaust`, `Turbo/Air-Brakes`, `Traffic`, `Nature/Waterfalls/Rain`, `Radio/CB`, `UI`) + **ETS2 Photo Mode** (free-flying camera, FOV slider, Depth-of-Field aperture blur, Time-of-Day & Weather preview scrubbers, and PNG snapshot capture to gallery).
   - **Runtime Invariant:** Opening Settings or Photo Mode pauses traffic/physics safely without resetting active haul state, and clicking `[Apply]` persists atomically per driver profile.
-  - **Performance Budget:** Zero per-frame UI allocations; Photo Mode shares main `GwtsRenderer` HDR pipeline (`< 0.5 ms` DoF pass).
-  - **Asset/Data Spec:** Clean tabbed Compose landscape layout with 48dp+ sliders, segmented controls, and `testTag` identifiers.
+  - **Performance Budget:** Zero per-frame UI heap allocations; Photo Mode shares main C++ HDR pipeline (`< 0.5 ms` DoF pass).
+  - **Asset/Data Spec:** Clean tabbed C++ Slate landscape layout with `>= 48 dp` sliders, segmented controls, and automated layout-bounds checks.
   - **Edge Cases:** Photo Mode camera collision prevents flying underground below `SampleGroundSurface()` or outside active 3×3/HLOD boundary.
-  - **Mobile Constraint:** All 5 tabs scroll comfortably on 1080×2400 landscape screens with safe-drawing insets.
-  - **Verification:** UI instrumentation & ViewModel tests verify all 5 tabs bind to live engine/persistence and Photo Mode captures valid scene transforms cleanly.
+  - **Mobile Constraint:** All 5 tabs scroll comfortably on 1080×2400 landscape screens with safe-drawing cutout insets.
+  - **Verification:** C++20 Slate bounds & settings round-trip tests verify all 5 tabs bind to live engine/persistence and Photo Mode captures valid scene transforms cleanly.
 
 **Phase 11 Exit Gate:**
 - [ ] All Tasks `11.01`–`11.12` implemented, tested, and ticked `[x]`.

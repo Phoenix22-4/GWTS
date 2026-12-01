@@ -151,7 +151,8 @@ struct TunnelVolume {
     double dirX = 1.0, dirZ = 0.0, rightX = 0.0, rightZ = 1.0;
 
     void finalize();
-    bool shouldCutTerrainMouth(double x, double z, double quadHalfSizeM = 12.5) const;
+    bool shouldCutTerrainMouth(double x, double z, double quadHalfSizeM = 6.0) const;
+    double applyPortalAndMassifProfile(double x, double z, double terrainY) const;
 };
 
 struct BridgeSpan {
@@ -164,8 +165,33 @@ struct BridgeSpan {
     double dirX = 0.0, dirZ = 1.0, rightX = -1.0, rightZ = 0.0;
 
     void finalize();
-    double sampleDeckYOrNaN(double x, double z) const;
+    bool sampleDeckY(double x, double z, double& outY) const;
     void computePierPositions(std::vector<std::pair<double, double>>& outPiers) const;
+};
+
+class EuropeDemAsset {
+public:
+    bool loadFromMemory(const uint8_t* data, size_t len);
+    bool loadFromFile(const char* path);
+    void clear();
+
+    bool isLoaded() const { return width_ >= 4 && height_ >= 4 && heightsM_.size() == static_cast<size_t>(width_ * height_); }
+    int width() const { return width_; }
+    int height() const { return height_; }
+    double sampleBicubic(double x, double z) const;
+
+private:
+    int width_ = 0;
+    int height_ = 0;
+    double minX_ = -10000.0;
+    double maxX_ = 10000.0;
+    double minZ_ = -10000.0;
+    double maxZ_ = 10000.0;
+    float minElevM_ = -250.0f;
+    float maxElevM_ = 2800.0f;
+    std::vector<float> heightsM_;
+
+    float atClamped(int ix, int iz) const;
 };
 
 class TunnelAndBridgeManager {
@@ -176,8 +202,8 @@ public:
     TunnelAndBridgeManager();
 
     bool shouldCutTerrainAt(double x, double z, double quadHalfSizeM = 12.5) const;
-    double sampleTunnelDeckOrNaN(double x, double z, double refY) const;
-    double sampleBridgeDeckOrNaN(double x, double z, double refY) const;
+    bool sampleTunnelDeck(double x, double z, double refY, double& outY) const;
+    bool sampleBridgeDeck(double x, double z, double refY, double& outY) const;
     bool buildStructuralMeshes(double cellOriginX, double cellOriginZ, double cellSizeM,
                                const ContinentalTerrainWorld& world, RichMeshData& outMesh) const;
 };
@@ -225,9 +251,23 @@ struct RoadSample {
     bool isTunnel = false;
 };
 
+struct RoadJunction {
+    int32_t id = 0;
+    std::string name;
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    double radiusM = 14.0;
+    RoadTier primaryTier = RoadTier::CITY_STREET;
+    bool isSignalized = false;
+    bool isRoundabout = false;
+    std::vector<double> approachAnglesRad;
+};
+
 class RoadNetwork {
 public:
     std::vector<RoadPolySegment> segments;
+    std::vector<RoadJunction> junctions;
     std::unordered_map<std::string, std::pair<double, double>> hubNodes;
     double totalCenterlineKm = 0.0;
     double totalLaneKm = 0.0;
@@ -235,6 +275,8 @@ public:
 
     void build(const ContinentalTerrainWorld& world);
     bool sampleRoadAt(double x, double z, RoadSample& out) const;
+    bool sampleJunctionAt(double x, double z, double& outY, double& outRadius) const;
+    const RoadJunction* findNearestJunction(double x, double z, double maxDistM = 25.0) const;
     double applyRoadbedCarving(double x, double z, double terrainY, RoadSample& scratch) const;
     bool buildCellRoadMesh(double cellOriginX, double cellOriginZ, double cellSizeM, RichMeshData& outMesh) const;
 
@@ -248,7 +290,9 @@ private:
     void addSplineRoute(const std::string& name, RoadTier tier,
                         const std::vector<std::pair<double, double>>& waypoints,
                         const ContinentalTerrainWorld& world,
-                        double forcedStartY, bool hasForcedStart, double stepLenM);
+                        bool hasForcedStart, double forcedStartY,
+                        bool hasForcedEnd, double forcedEndY,
+                        double stepLenM);
     void addExplicitElevRoute(const std::string& name, RoadTier tier,
                               const std::vector<std::array<double, 3>>& waypoints,
                               bool isBridge, bool isTunnel, double stepLenM);
@@ -331,7 +375,7 @@ constexpr double kQuayY = 2.40;
 constexpr double kRampMinX = -6225.0;
 
 bool isInsideQuay(double x, double z);
-double sampleRampYOrNaN(double x, double z);
+bool sampleRampY(double x, double z, double& outY);
 double applyQuayGrading(double x, double z, double terrainY);
 bool buildSeaportCellMesh(double cellOriginX, double cellOriginZ, double cellSizeM, RichMeshData& outMesh);
 } // namespace HubSeaport
@@ -388,9 +432,17 @@ public:
     TunnelAndBridgeManager tunnelBridgeManager;
     RoadNetwork roadNetwork;
     RailNetwork railNetwork;
+    EuropeDemAsset europeDem;
 
     ContinentalTerrainWorld();
+    explicit ContinentalTerrainWorld(bool buildImmediately);
 
+    void buildNetworks();
+    bool loadDemFromMemory(const uint8_t* data, size_t len);
+    bool loadDemFromFile(const char* path);
+    bool hasLoadedDem() const { return europeDem.isLoaded(); }
+
+    static constexpr double kNoRefY = -1e9;
     double sampleBaseRelief(double x, double z) const;
     double sampleBasePlusHydrology(double x, double z) const;
     double sampleTerrainBeforeRail(double x, double z) const;

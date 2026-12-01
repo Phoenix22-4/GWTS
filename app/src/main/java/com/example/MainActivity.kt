@@ -1,23 +1,16 @@
 package com.example
 
 import android.os.Bundle
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.WindowCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.gwts.bridge.InputActionType
 import com.example.gwts.render.GwtsSurfaceView
-import com.example.gwts.ui.GwtsHudOverlay
 import com.example.gwts.ui.GwtsViewModel
-import com.example.ui.theme.GwtsTheme
 
 class MainActivity : ComponentActivity() {
 
@@ -26,49 +19,44 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
 
-        setContent {
-            GwtsTheme {
-                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-                Box(modifier = Modifier.fillMaxSize()) {
-                    AndroidView(
-                        factory = { ctx ->
-                            GwtsSurfaceView(ctx, viewModel.bridge).also {
-                                glSurfaceView = it
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+        val surfaceView = GwtsSurfaceView(this, viewModel.bridge).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            contentDescription = "GWTS 3D Viewport"
+        }
+        glSurfaceView = surfaceView
 
-                    GwtsHudOverlay(
-                        state = uiState,
-                        onMoveInput = viewModel::sendMoveInput,
-                        onToggleFastTravel = viewModel::toggleFastTravelSheet,
-                        onToggleSettings = viewModel::toggleGameSettings,
-                        onToggleProfiler = viewModel::toggleProfilerOverlay,
-                        onTogglePause = viewModel::togglePause,
-                        onCycleCameraPass = viewModel::cycleCameraPassMode,
-                        onCycleTargetFps = viewModel::cycleTargetFpsMode,
-                        onTeleportMetro = {
-                            viewModel.teleportTo("Metro Central", 0.0, 14.0, 0.0)
-                        },
-                        onTeleportAlpine = {
-                            viewModel.teleportTo("Alpine Tunnel", 4560.0, 420.0, 6200.0)
-                        },
-                        onTeleportWaterfall = {
-                            viewModel.teleportTo("Waterfall", 3980.0, 220.0, 3980.0)
-                        },
-                        onTeleportViaduct = {
-                            viewModel.teleportTo("Viaduct & Rail", 0.0, 48.0, 2120.0)
-                        },
-                        onTeleportSeaport = {
-                            viewModel.teleportTo("Seaport & Abyss", -6050.0, 2.4, -50.0)
-                        },
-                        onTeleportAirport = {
-                            viewModel.teleportTo("Airport", -2400.0, 18.0, -3560.0)
-                        }
-                    )
-                }
+        val density = resources.displayMetrics.density.toDouble()
+        ViewCompat.setOnApplyWindowInsetsListener(surfaceView) { _, insets ->
+            val safe = insets.getInsets(
+                WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemBars()
+            )
+            viewModel.bridge.inputRing.tryPush(
+                InputActionType.SET_DISPLAY_METRICS,
+                arg0 = density,
+                arg1 = safe.left.toDouble(),
+                arg2 = safe.top.toDouble()
+            )
+            viewModel.bridge.inputRing.tryPush(
+                InputActionType.SET_SAFE_INSETS,
+                arg0 = safe.right.toDouble(),
+                arg1 = safe.bottom.toDouble()
+            )
+            insets
+        }
+
+        setContentView(surfaceView)
+
+        // Defer immersive system-bar hiding until after the first SurfaceSyncGroup traversal finishes
+        // so WindowManager doesn't stall SurfaceView#0 / VRI[MainActivity] startup transactions.
+        surfaceView.post {
+            WindowInsetsControllerCompat(window, surfaceView).apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
             }
         }
     }

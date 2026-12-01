@@ -1,8 +1,21 @@
 #pragma once
 
+#include "gwts_atmosphere.hpp"
+#include "gwts_cloud_layer.hpp"
+#include "gwts_light_cluster.hpp"
 #include "gwts_math.hpp"
+#include "gwts_mirror_renderer.hpp"
+#include "gwts_pbr_post.hpp"
+#include "gwts_shadow_csm.hpp"
+#include "gwts_sky_atmosphere.hpp"
+#include "gwts_skybounce_gi.hpp"
+#include "gwts_slate_hud.hpp"
 #include "gwts_spatial.hpp"
+#include "gwts_time_of_day.hpp"
 #include "gwts_virtual_geo.hpp"
+#include "gwts_waterfall_fx.hpp"
+#include "gwts_weather.hpp"
+#include "gwts_wetness_fx.hpp"
 #include "gwts_world.hpp"
 #include <GLES3/gl3.h>
 #include <array>
@@ -24,6 +37,10 @@ constexpr int32_t ROAD_OR_RAIL       = 1 << 5;
 constexpr int32_t POST_ACES_BLIT     = 1 << 6;
 constexpr int32_t SKY_DOME           = 1 << 7;
 constexpr int32_t NATIVE_SLATE_UI    = 1 << 8;
+constexpr int32_t SHADOW_DEPTH       = 1 << 9;
+constexpr int32_t WEATHER_PARTICLES  = 1 << 10;
+constexpr int32_t WATERFALL_FX       = 1 << 11;
+constexpr int32_t MIRROR_BLIT        = 1 << 12;
 } // namespace ShaderFeatures
 
 namespace InputActionType {
@@ -38,6 +55,8 @@ constexpr int32_t SET_TARGET_FPS_MODE = 7;
 constexpr int32_t TOUCH_DOWN = 8;
 constexpr int32_t TOUCH_MOVE = 9;
 constexpr int32_t TOUCH_UP = 10;
+constexpr int32_t SET_DISPLAY_METRICS = 11; // arg0=density, arg1=safeLeft, arg2=safeTop
+constexpr int32_t SET_SAFE_INSETS = 12;     // arg0=safeRight, arg1=safeBottom
 } // namespace InputActionType
 
 struct NativeInputEvent {
@@ -47,6 +66,23 @@ struct NativeInputEvent {
     double arg2 = 0.0;
     int32_t intArg = 0;
 };
+
+struct LightingPbrUboData {
+    float cascadeVP0[16]{};
+    float cascadeVP1[16]{};
+    float sunColorAndShadow[4]{};     // rgb = sunColor * intensity, w = shadowStrength
+    float skyMoodAndCloud[4]{};       // x = starVisibility, y = cloudCoverage, z = windOffX, w = windOffZ
+    float moonDirAndIntensity[4]{};   // xyz = moonDir, w = moonIntensity
+    float weatherFx[4]{};             // x = wetness, y = blackIceMask, z = ripplePhase, w = rainIntensity
+    float underwaterAndFog[4]{};      // x = heightFalloff, y = mieInscatter, z = causticsStrength, w = abyssDarkness
+    float probeOriginAndSpan[4]{};    // x = volOriginX, y = volMinY, z = volOriginZ, w = spanXZ
+    float probeVertAndLights[4]{};    // x = spanY, y = activeLightCount, z = giScale, w = adaptedExposure
+    float sh9[9 * 4]{};               // 9 * vec4(rgb, 0)
+    float lights[8 * 12]{};           // 8 lights * 3 vec4(posRange, dirSpot, colorInt)
+    float colorGrade[4]{};            // totalExposure, contrast, saturation, invGamma
+    float wiperParams[4]{};           // wiperAngleRad, dropletIntensity, isSubmerged, snowIntensity
+};
+static_assert(sizeof(LightingPbrUboData) == 200 * sizeof(float), "LightingPbrUboData must be 200 floats");
 
 class NativeLockFreeInputRing {
 public:
@@ -81,6 +117,7 @@ private:
 class NativeShaderCache {
 public:
     static constexpr GLuint kPerFrameUboBinding = 0;
+    static constexpr GLuint kLightingPbrUboBinding = 1;
     static constexpr int kPerFrameUboFloats = 28;
 
     static std::string buildVertexSource(int32_t featureMask);
@@ -92,11 +129,13 @@ public:
                            float sunX, float sunY, float sunZ, float simTimeSec,
                            float fogR, float fogG, float fogB, float fogDensity,
                            float camOffX, float camOffY, float camOffZ, float passIndex);
+    void updateLightingPbrUbo(const LightingPbrUboData& data);
     void release();
 
 private:
     std::unordered_map<int32_t, GLuint> programs_;
     GLuint perFrameUboId_ = 0;
+    GLuint lightingPbrUboId_ = 0;
     float uboScratch_[kPerFrameUboFloats]{};
 
     static GLuint compileShader(GLenum type, const std::string& src);
@@ -134,43 +173,6 @@ public:
     void updateInstancesAndDraw(const InstanceBatcher& batcher);
     void drawSingle();
     void release();
-};
-
-struct NativeSlateVertex {
-    float x, y;
-    float u, v;
-    float r, g, b, a;
-    float mode;              // 0 = rect, 1 = circle/ring
-    float innerRadiusRatio;  // inner/outer radius ratio for rings
-};
-
-class NativeSlateBatcher {
-public:
-    static constexpr int kMaxVertices = 4096;
-
-    NativeSlateBatcher();
-    ~NativeSlateBatcher();
-
-    void init();
-    void release();
-    void begin(int32_t viewportW, int32_t viewportH);
-    void addRect(float x, float y, float w, float h, float r, float g, float b, float a);
-    void addRoundedRect(float x, float y, float w, float h, float cornerRadius, float r, float g, float b, float a);
-    void addCircle(float cx, float cy, float radius, float r, float g, float b, float a, float innerRadius = 0.0f);
-    void addLine(float x0, float y0, float x1, float y1, float thickness, float r, float g, float b, float a);
-    void flush(GLuint prog, GLint locViewportSize);
-
-    int32_t vertexCount() const { return static_cast<int32_t>(vertices_.size()); }
-
-private:
-    GLuint vaoId_ = 0;
-    GLuint vboId_ = 0;
-    int32_t viewportW_ = 1920;
-    int32_t viewportH_ = 1080;
-    std::vector<NativeSlateVertex> vertices_;
-
-    void pushTri(const NativeSlateVertex& v0, const NativeSlateVertex& v1, const NativeSlateVertex& v2);
-    void pushQuad(const NativeSlateVertex& v0, const NativeSlateVertex& v1, const NativeSlateVertex& v2, const NativeSlateVertex& v3);
 };
 
 struct NativeTelemetrySnapshot {
@@ -219,7 +221,8 @@ public:
     GwtsNativeEngine();
     ~GwtsNativeEngine();
 
-    void onSurfaceCreated(const std::string& gpuRendererName, int64_t totalRamMb);
+    void onSurfaceCreated(const std::string& gpuRendererName, int64_t totalRamMb,
+                          const uint8_t* demData = nullptr, size_t demSize = 0);
     void onSurfaceChanged(int32_t width, int32_t height);
     void onDrawFrame(float thermalHeadroom);
     void onHostPause();
@@ -257,6 +260,21 @@ private:
     VirtualGeoEvaluator virtualGeo_;
     NativeTbdrOffscreenTarget tbdrTarget_;
 
+    // Phase 03: Physically based lighting, GI, Weather, Mirrors & Hydrology FX
+    WorldClock worldClock_;
+    WeatherPreset weatherPreset_ = WeatherPreset::CLEAR;
+    SkyAtmosphereLut skyLut_;
+    CloudLayerSystem cloudLayer_;
+    CascadedShadowMap shadowCsm_;
+    PostColorParams postColorParams_;
+    AutoExposureController autoExposure_;
+    SkyBounceGiSystem skyBounceGi_;
+    ClusteredLightSystem lightCluster_;
+    WeatherEngine weatherEngine_;
+    WetnessAndWiperSystem wetnessFx_;
+    SideMirrorRenderer sideMirrorRenderer_;
+    WaterfallAndUnderwaterFx waterfallFx_;
+
     std::array<InstanceBatcher, 4> nearBatchers_{
         InstanceBatcher(1024), InstanceBatcher(1024), InstanceBatcher(1024), InstanceBatcher(1024)
     };
@@ -264,11 +282,12 @@ private:
         InstanceBatcher(1024), InstanceBatcher(1024), InstanceBatcher(1024), InstanceBatcher(1024)
     };
     std::array<NativeGpuMesh, 4> propMeshes_{};
+    NativeGpuMesh playerRigMesh_;
     NativeGpuMesh fullscreenQuadMesh_;
     NativeGpuMesh farContinentMesh_;
     std::array<CellGpuBundle, kMaxResidentGpuCells> cellBundles_{};
 
-    ContinentalTerrainWorld world_;
+    ContinentalTerrainWorld world_{false};
     WorldPartitionManager worldPartition_{9, 40};
     std::vector<MeshletCluster> worldProps_;
 
@@ -292,8 +311,14 @@ private:
     double orbitYawRad_ = 0.68;
     double orbitPitchRad_ = 0.26;
     double orbitDistM_ = 58.0;
+    double playerYawRad_ = 0.0;
     int32_t viewportWidth_ = 2400;
     int32_t viewportHeight_ = 1080;
+    float displayDensity_ = 2.75f;
+    float safeLeft_ = 0.0f;
+    float safeTop_ = 0.0f;
+    float safeRight_ = 0.0f;
+    float safeBottom_ = 0.0f;
     int32_t cameraPassMode_ = 0;
     int32_t targetFpsMode_ = 1;
     int32_t effectiveFpsMode_ = 1;
@@ -304,20 +329,26 @@ private:
     int32_t thermalCoolCount_ = 0;
     int64_t frameCounter_ = 0;
     int64_t prevPaceEndNs_ = 0;
+    bool headlightsOn_ = true;
+    bool highBeamOn_ = false;
 
     GLint locPostSceneTex_ = -1;
     GLint locSkyRight_ = -1, locSkyUp_ = -1, locSkyFwd_ = -1;
     GLint locFarModel_ = -1, locTerrainModel_ = -1, locRoadModel_ = -1, locWaterModel_ = -1;
+    GLint locShadowModel_ = -1, locShadowInstVP_ = -1, locShadowMeshVP_ = -1;
+    GLint locMirrorTex_ = -1, locMirrorRect_ = -1;
     GLint locSlateViewport_ = -1;
+    GLint locSlateFontTex_ = -1;
     std::string gpuLabel_ = "Native C++20 Mali-G57 60FPS";
 
     NativeSlateBatcher slateBatcher_;
+    SlateHudLayout hudLayout_;
 
     bool touchStickActive_ = false;
     int32_t touchStickPointerId_ = -1;
-    float touchStickOriginX_ = 140.0f;
+    float touchStickOriginX_ = 240.0f;
     float touchStickOriginY_ = 820.0f;
-    float touchStickKnobX_ = 140.0f;
+    float touchStickKnobX_ = 240.0f;
     float touchStickKnobY_ = 820.0f;
 
     bool touchOrbitActive_ = false;
@@ -325,14 +356,30 @@ private:
     float touchLastOrbitX_ = 0.0f;
     float touchLastOrbitY_ = 0.0f;
 
+    bool turnLeftHeld_ = false;
+    int32_t turnLeftPtrId_ = -1;
+    bool turnRightHeld_ = false;
+    int32_t turnRightPtrId_ = -1;
+
     bool showNativeProfiler_ = false;
     bool showNativeFastTravel_ = false;
+    bool showNativeEnvPanel_ = false;
 
     void buildPropUnitMeshes();
+    void refreshHudLayout();
     void updateActiveCellsAndUpload(double camX, double camZ, int64_t frameStamp, int maxUploads);
     void buildAndUploadCell(CellGpuBundle& bundle, int cx, int cz, int64_t key, int64_t frameStamp);
+    void bindSceneLightingTextures();
+    void updateLightingAndEnvironment(double dtSec, double camX, double camY, double camZ,
+                                      const EphemerisState& ephem, const HeightFogProfile& fogProf,
+                                      const UnderwaterAbyssState& uwState);
+    void renderShadowCsmPass(int32_t* outStats);
+    void renderMirrorCapturePass(double camX, double camY, double camZ,
+                                 const EphemerisState& ephem, const HeightFogProfile& fogProf,
+                                 int32_t* outStats);
+    void renderWingMirrorOverlays();
     void renderFarPass(int32_t* outStats);
-    void renderNearPass(int64_t frameStamp, int32_t* outStats);
+    void renderNearPass(int64_t frameStamp, float offX, float offY, float offZ, int32_t* outStats);
     void evaluateGroundedProps(float projY);
     void handleTouchDown(int32_t pointerId, float x, float y);
     void handleTouchMove(int32_t pointerId, float x, float y);

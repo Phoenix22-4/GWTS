@@ -1,6 +1,9 @@
 #include "gwts_rhi_gles3.hpp"
+#include <android/asset_manager.h>
+#include <android/asset_manager_jni.h>
 #include <jni.h>
 #include <string>
+#include <vector>
 
 extern "C" {
 
@@ -15,13 +18,32 @@ Java_com_example_gwts_bridge_GwtsNativeEngine_nativeDestroy(JNIEnv*, jclass, jlo
 }
 
 JNIEXPORT void JNICALL
-Java_com_example_gwts_bridge_GwtsNativeEngine_nativeOnSurfaceCreated(JNIEnv* env, jclass, jlong handle, jstring rendererName, jlong totalRamMb) {
+Java_com_example_gwts_bridge_GwtsNativeEngine_nativeOnSurfaceCreated(JNIEnv* env, jclass, jlong handle,
+                                                                      jstring rendererName, jlong totalRamMb,
+                                                                      jobject assetManager) {
     auto* engine = reinterpret_cast<gwts::GwtsNativeEngine*>(handle);
     if (!engine) return;
     const char* raw = rendererName ? env->GetStringUTFChars(rendererName, nullptr) : "Mali-G57";
     std::string name(raw ? raw : "Mali-G57");
     if (rendererName && raw) env->ReleaseStringUTFChars(rendererName, raw);
-    engine->onSurfaceCreated(name, static_cast<int64_t>(totalRamMb));
+
+    std::vector<uint8_t> demBytes;
+    if (assetManager != nullptr) {
+        AAssetManager* mgr = AAssetManager_fromJava(env, assetManager);
+        if (mgr != nullptr) {
+            AAsset* asset = AAssetManager_open(mgr, "europe_dem_20km.gwtdem", AASSET_MODE_BUFFER);
+            if (asset != nullptr) {
+                const off_t len = AAsset_getLength(asset);
+                if (len > 0) {
+                    demBytes.resize(static_cast<size_t>(len));
+                    AAsset_read(asset, demBytes.data(), static_cast<size_t>(len));
+                }
+                AAsset_close(asset);
+            }
+        }
+    }
+    engine->onSurfaceCreated(name, static_cast<int64_t>(totalRamMb),
+                             demBytes.empty() ? nullptr : demBytes.data(), demBytes.size());
 }
 
 JNIEXPORT void JNICALL
