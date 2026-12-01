@@ -1,0 +1,6 @@
+{
+  "name": "GWTS",
+  "description": "Grand World Transit Simulator — 20x20 km Open-World Transit Engine",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

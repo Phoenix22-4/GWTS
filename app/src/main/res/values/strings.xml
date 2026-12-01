@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">GWTS</string>
+    <string name="hud_fast_travel">Fast Travel</string>
+    <string name="hud_game_settings">Display &amp; Performance</string>
+    <string name="hud_profiler_toggle">Engine Telemetry</string>
+    <string name="hud_camera_mode">Camera Pass</string>
+    <string name="hud_fps_mode">Target FPS</string>
+    <string name="hud_roam_stick">Roam Stick</string>
+    <string name="hud_teleport_metro">Metro Central</string>
+    <string name="hud_teleport_alpine">Alpine Tunnel</string>
+    <string name="hud_teleport_waterfall">Waterfall</string>
+    <string name="hud_teleport_viaduct">Viaduct &amp; Rail</string>
+    <string name="hud_teleport_seaport">Seaport &amp; Abyss</string>
+    <string name="hud_teleport_airport">Airport</string>
+</resources>
