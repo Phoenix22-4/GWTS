@@ -1,0 +1,162 @@
+#include "gwts_powertrain.hpp"
+#include <algorithm>
+#include <cmath>
+
+namespace gwts {
+
+PowertrainProfile PowertrainSystem::getProfile(PowertrainClass klass) {
+    PowertrainProfile p{};
+    p.klass = klass;
+    switch (klass) {
+        case PowertrainClass::SCANIA_V8_730HP:
+            p.idleRpm = 600.0; p.redlineRpm = 2200.0;
+            p.peakTorqueNm = 3500.0; p.peakTorqueRpmLow = 1000.0; p.peakTorqueRpmHigh = 1450.0;
+            p.finalDriveRatio = 3.08; p.reverseRatio = -10.78;
+            p.engineInertiaKgM2 = 3.2; p.engineBrakeFactor = 0.22;
+            p.forwardGearCount = 12;
+            p.gearRatios = {11.32, 9.16, 7.19, 5.82, 4.63, 3.75, 3.02, 2.44, 1.92, 1.55, 1.00, 0.80};
+            p.upshiftRpm = 1700.0; p.downshiftRpm = 1050.0; p.hasTurbo = true;
+            break;
+        case PowertrainClass::VAN_DIESEL_150HP:
+            p.idleRpm = 750.0; p.redlineRpm = 4500.0;
+            p.peakTorqueNm = 380.0; p.peakTorqueRpmLow = 1600.0; p.peakTorqueRpmHigh = 2700.0;
+            p.finalDriveRatio = 3.73; p.reverseRatio = -4.20;
+            p.engineInertiaKgM2 = 0.65; p.engineBrakeFactor = 0.16;
+            p.forwardGearCount = 6;
+            p.gearRatios = {4.58, 2.66, 1.72, 1.24, 1.00, 0.81, 0.81, 0.81, 0.81, 0.81, 0.81, 0.81};
+            p.upshiftRpm = 3300.0; p.downshiftRpm = 1500.0; p.hasTurbo = true;
+            break;
+        case PowertrainClass::SEDAN_TURBO_260HP:
+            p.idleRpm = 800.0; p.redlineRpm = 6500.0;
+            p.peakTorqueNm = 420.0; p.peakTorqueRpmLow = 2000.0; p.peakTorqueRpmHigh = 4400.0;
+            p.finalDriveRatio = 3.42; p.reverseRatio = -3.80;
+            p.engineInertiaKgM2 = 0.35; p.engineBrakeFactor = 0.14;
+            p.forwardGearCount = 7;
+            p.gearRatios = {4.38, 2.86, 1.92, 1.37, 1.00, 0.82, 0.68, 0.68, 0.68, 0.68, 0.68, 0.68};
+            p.upshiftRpm = 5200.0; p.downshiftRpm = 1850.0; p.hasTurbo = true;
+            break;
+        case PowertrainClass::BUS_360HP:
+            p.idleRpm = 600.0; p.redlineRpm = 2400.0;
+            p.peakTorqueNm = 1750.0; p.peakTorqueRpmLow = 1050.0; p.peakTorqueRpmHigh = 1550.0;
+            p.finalDriveRatio = 4.10; p.reverseRatio = -6.20;
+            p.engineInertiaKgM2 = 2.4; p.engineBrakeFactor = 0.20;
+            p.forwardGearCount = 6;
+            p.gearRatios = {5.95, 3.85, 2.50, 1.68, 1.15, 0.82, 0.82, 0.82, 0.82, 0.82, 0.82, 0.82};
+            p.upshiftRpm = 1950.0; p.downshiftRpm = 1150.0; p.hasTurbo = true;
+            break;
+        case PowertrainClass::MOTO_140HP:
+            p.idleRpm = 1150.0; p.redlineRpm = 11500.0;
+            p.peakTorqueNm = 128.0; p.peakTorqueRpmLow = 5800.0; p.peakTorqueRpmHigh = 9200.0;
+            p.finalDriveRatio = 2.45; p.reverseRatio = 0.0;
+            p.engineInertiaKgM2 = 0.12; p.engineBrakeFactor = 0.12;
+            p.forwardGearCount = 6;
+            p.gearRatios = {2.75, 2.05, 1.64, 1.38, 1.21, 1.08, 1.08, 1.08, 1.08, 1.08, 1.08, 1.08};
+            p.upshiftRpm = 9400.0; p.downshiftRpm = 3800.0; p.hasTurbo = false;
+            break;
+    }
+    return p;
+}
+
+double PowertrainSystem::sampleEngineTorqueNm(const PowertrainProfile& prof, double rpm, double turboBoost01) {
+    if (rpm > prof.redlineRpm) return 0.0;
+    const double r = std::clamp(rpm, prof.idleRpm * 0.7, prof.redlineRpm);
+    double normCurve = 1.0;
+    if (r < prof.peakTorqueRpmLow) {
+        const double t = std::clamp((r - prof.idleRpm) / std::max(1.0, prof.peakTorqueRpmLow - prof.idleRpm), 0.0, 1.0);
+        normCurve = 0.45 + 0.55 * t;
+    } else if (r > prof.peakTorqueRpmHigh) {
+        const double t = std::clamp((r - prof.peakTorqueRpmHigh) / std::max(1.0, prof.redlineRpm - prof.peakTorqueRpmHigh), 0.0, 1.0);
+        normCurve = 1.0 - 0.34 * t * t;
+    }
+    const double boostMul = prof.hasTurbo ? (0.76 + 0.24 * std::clamp(turboBoost01, 0.0, 1.0)) : 1.0;
+    return prof.peakTorqueNm * normCurve * boostMul;
+}
+
+bool PowertrainSystem::requestSelector(PowertrainState& state, GearSelector target, double vehicleSpeedMps) {
+    state.reverseInterlockBlocked = false;
+    if ((state.selector == GearSelector::DRIVE && target == GearSelector::REVERSE) ||
+        (state.selector == GearSelector::REVERSE && target == GearSelector::DRIVE)) {
+        if (std::abs(vehicleSpeedMps) >= 1.2) {
+            state.reverseInterlockBlocked = true;
+            return false;
+        }
+    }
+    state.selector = target;
+    if (target == GearSelector::DRIVE && state.currentGear <= 0) state.currentGear = 1;
+    else if (target == GearSelector::REVERSE) state.currentGear = -1;
+    else if (target == GearSelector::NEUTRAL || target == GearSelector::PARK) state.currentGear = 0;
+    return true;
+}
+
+void PowertrainSystem::shiftUp(PowertrainState& state, const PowertrainProfile& prof) {
+    if (state.selector != GearSelector::DRIVE) return;
+    if (state.currentGear < prof.forwardGearCount) state.currentGear++;
+}
+
+void PowertrainSystem::shiftDown(PowertrainState& state, const PowertrainProfile& prof) {
+    (void)prof;
+    if (state.selector != GearSelector::DRIVE) return;
+    if (state.currentGear > 1) state.currentGear--;
+}
+
+void PowertrainSystem::update(const PowertrainProfile& prof,
+                              PowertrainState& state,
+                              double throttle01,
+                              double avgDrivenWheelOmega,
+                              double vehicleSpeedMps,
+                              double dtSec) {
+    const double thr = std::clamp(throttle01, 0.0, 1.0);
+    state.shiftCooldownSec = std::max(0.0, state.shiftCooldownSec - dtSec);
+
+    // Turbo boost spool dynamics
+    const double targetBoost = (prof.hasTurbo && state.engineRpm > prof.idleRpm * 1.25) ? thr : 0.0;
+    state.turboBoostBar += (targetBoost * 1.8 - state.turboBoostBar) * std::min(1.0, dtSec * 3.8);
+
+    // Neutral or Park: Engine revs freely against internal flywheel inertia with strictly ZERO wheel torque!
+    if (state.selector == GearSelector::NEUTRAL || state.selector == GearSelector::PARK || state.currentGear == 0) {
+        state.clutchEngagement = 0.0;
+        state.wheelDriveTorqueNm = 0.0;
+        state.engineBrakeTorqueNm = 0.0;
+        const double freeAccel = (thr * 3200.0 - (state.engineRpm - prof.idleRpm) * 0.45);
+        state.engineRpm = std::clamp(state.engineRpm + freeAccel * dtSec, prof.idleRpm, prof.redlineRpm);
+        return;
+    }
+
+    const double gearRatio = (state.selector == GearSelector::REVERSE)
+        ? prof.reverseRatio
+        : prof.gearRatios[std::clamp(state.currentGear - 1, 0, prof.forwardGearCount - 1)];
+    const double totalRatio = gearRatio * prof.finalDriveRatio;
+
+    // Wheel-coupled engine RPM & smooth clutch launch blend
+    const double wheelSideRpm = std::abs(avgDrivenWheelOmega * totalRatio) * (60.0 / 6.283185307179586);
+    const double launchBlend = std::clamp(std::abs(vehicleSpeedMps) / 4.0, 0.18, 1.0);
+    state.clutchEngagement = (thr > 0.02 || std::abs(vehicleSpeedMps) > 2.5) ? launchBlend : 0.35;
+
+    const double targetRpm = std::max(prof.idleRpm + thr * 380.0, wheelSideRpm);
+    state.engineRpm += (std::clamp(targetRpm, prof.idleRpm, prof.redlineRpm) - state.engineRpm) * std::min(1.0, dtSec * 8.0);
+
+    // Automatic shifting when in REAL_AUTO or SIMPLE_AUTO
+    if ((state.mode == TransmissionMode::REAL_AUTO || state.mode == TransmissionMode::SIMPLE_AUTO) &&
+        state.selector == GearSelector::DRIVE && state.shiftCooldownSec <= 0.0) {
+        if (state.engineRpm > prof.upshiftRpm && state.currentGear < prof.forwardGearCount) {
+            state.currentGear++;
+            state.shiftCooldownSec = 0.42;
+        } else if (state.engineRpm < prof.downshiftRpm && state.currentGear > 1 && thr > 0.25) {
+            state.currentGear--;
+            state.shiftCooldownSec = 0.38;
+        } else if (wheelSideRpm < prof.idleRpm * 0.95 && state.currentGear > 1 && thr < 0.1) {
+            state.currentGear--;
+            state.shiftCooldownSec = 0.30;
+        }
+    }
+
+    const double engTq = sampleEngineTorqueNm(prof, state.engineRpm, state.turboBoostBar / 1.8);
+    // Apply driveline mechanical efficiency (88%)
+    state.wheelDriveTorqueNm = engTq * thr * totalRatio * state.clutchEngagement * 0.88;
+    // Closed-throttle engine compression braking torque
+    state.engineBrakeTorqueNm = (thr < 0.03)
+        ? prof.peakTorqueNm * prof.engineBrakeFactor * std::abs(totalRatio) * ((state.engineRpm - prof.idleRpm) / std::max(1.0, prof.redlineRpm - prof.idleRpm))
+        : 0.0;
+}
+
+} // namespace gwts

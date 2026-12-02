@@ -278,6 +278,9 @@ void testPhase03ShaderSourceContracts() {
         ShaderFeatures::NATIVE_SLATE_UI,
         ShaderFeatures::SHADOW_DEPTH,
         ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::INSTANCING,
+        ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::FOLIAGE_WIND,
+        ShaderFeatures::FOLIAGE_WIND,
+        ShaderFeatures::DECAL_OVERLAY,
         ShaderFeatures::WEATHER_PARTICLES,
         ShaderFeatures::WATERFALL_FX,
         ShaderFeatures::MIRROR_BLIT
@@ -291,9 +294,11 @@ void testPhase03ShaderSourceContracts() {
             assert(fs.find("precision highp sampler3D") != std::string::npos);
         }
     }
+    const std::string folVs = NativeShaderCache::buildVertexSource(ShaderFeatures::FOLIAGE_WIND);
+    assert(folVs.find("uWindParams") != std::string::npos && folVs.find("aColorAndParam.w") != std::string::npos);
     const std::string postFs = NativeShaderCache::buildFragmentSource(ShaderFeatures::POST_ACES_BLIT);
     assert(postFs.find("uColorGrade") != std::string::npos && postFs.find("acesFilm") != std::string::npos);
-    std::printf("[PASS] All 14 GLSL ES 3.00 Shader Programs Verified (UBO & sampler3D precision)\n");
+    std::printf("[PASS] All 17 GLSL ES 3.00 Shader Programs Verified (UBO, Wind & sampler3D precision)\n");
 }
 
 } // namespace

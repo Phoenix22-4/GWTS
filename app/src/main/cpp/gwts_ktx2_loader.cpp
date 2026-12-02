@@ -35,6 +35,10 @@ bool Ktx2Texture::loadFromMemory(const uint8_t* data, size_t size) {
         levels = 1;
         glInternalFormat = GL_RGBA8;
         totalGpuBytes = 256 * 256 * 4;
+        if (path.empty()) {
+            path = "mem_tex_" + std::to_string(reinterpret_cast<uintptr_t>(this));
+        }
+        Ktx2Streamer::instance().registerTexture(path, totalGpuBytes);
         return true;
     }
 
@@ -60,6 +64,9 @@ bool Ktx2Texture::loadFromMemory(const uint8_t* data, size_t size) {
         totalGpuBytes = width * height * 4;
     }
 
+    if (path.empty()) {
+        path = "mem_ktx2_" + std::to_string(reinterpret_cast<uintptr_t>(this));
+    }
     Ktx2Streamer::instance().registerTexture(path, totalGpuBytes);
     return true;
 }
@@ -98,11 +105,25 @@ void Ktx2Texture::uploadToGpu() {
 }
 
 void Ktx2Streamer::registerTexture(const std::string& key, size_t bytes) {
+    auto it = trackedBytes_.find(key);
+    if (it != trackedBytes_.end()) {
+        currentVramBytes_ = (currentVramBytes_ >= it->second) ? (currentVramBytes_ - it->second) : 0;
+    }
+    trackedBytes_[key] = bytes;
     currentVramBytes_ += bytes;
 }
 
 void Ktx2Streamer::unregisterTexture(const std::string& key) {
-    if (currentVramBytes_ >= 680) currentVramBytes_ -= 680;
+    auto it = trackedBytes_.find(key);
+    if (it != trackedBytes_.end()) {
+        currentVramBytes_ = (currentVramBytes_ >= it->second) ? (currentVramBytes_ - it->second) : 0;
+        trackedBytes_.erase(it);
+    }
+}
+
+void Ktx2Streamer::resetBudget() {
+    trackedBytes_.clear();
+    currentVramBytes_ = 0;
 }
 
 } // namespace gwts

@@ -12,6 +12,7 @@ add_library(
     gwts_spatial.cpp
     gwts_virtual_geo.cpp
     gwts_world.cpp
+    gwts_road_solver.cpp
     gwts_time_of_day.cpp
     gwts_atmosphere.cpp
     gwts_sky_atmosphere.cpp
@@ -28,6 +29,29 @@ add_library(
     gwts_shader_cache.cpp
     gwts_rhi_gles3.cpp
     gwts_jni.cpp
+    gwts_gltf_loader.cpp
+    gwts_ktx2_loader.cpp
+    gwts_meshlet_asset.cpp
+    gwts_urban_builder.cpp
+    gwts_foliage.cpp
+    gwts_power_grid.cpp
+    gwts_street_furniture.cpp
+    gwts_vehicle_registry.cpp
+    gwts_interactive_props.cpp
+    gwts_decals.cpp
+    gwts_asset_budget.cpp
+    gwts_physics_rb.cpp
+    gwts_narrowphase.cpp
+    gwts_suspension.cpp
+    gwts_tire_model.cpp
+    gwts_powertrain.cpp
+    gwts_braking.cpp
+    gwts_trailer_coupling.cpp
+    gwts_buoyancy.cpp
+    gwts_flight_dynamics.cpp
+    gwts_train_dynamics.cpp
+    gwts_moto_damage.cpp
+    gwts_crosswind.cpp
 )
 
 target_compile_options(

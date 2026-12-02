@@ -267,6 +267,12 @@ void GwtsNativeEngine::CellGpuBundle::release() {
     structMesh.release(); hasStruct = false;
     airportMesh.release(); hasAirport = false;
     seaportMesh.release(); hasSeaport = false;
+    buildingMesh.release(); hasBuilding = false;
+    foliageMesh.release(); hasFoliage = false;
+    powerGridMesh.release(); hasPowerGrid = false;
+    furnitureMesh.release(); hasFurniture = false;
+    interactiveMesh.release(); hasInteractive = false;
+    decalMesh.release(); hasDecal = false;
     cellKey = -1;
 }
 
@@ -276,6 +282,7 @@ void GwtsNativeEngine::CellGpuBundle::release() {
 GwtsNativeEngine::GwtsNativeEngine() {
     engineLoop_.configure(60, 4);
     playerYawRad_ = std::atan2(std::sin(orbitYawRad_), -std::cos(orbitYawRad_));
+    initPlayerPhysicsAt(targetX_, targetY_, targetZ_, playerYawRad_);
     refreshHudLayout();
     worldPartition_.teleportAndBarrier(targetX_, targetZ_, 0);
 }
@@ -390,19 +397,45 @@ void GwtsNativeEngine::onSurfaceCreated(const std::string& gpuRendererName, int6
     }
     if (demOk || worldProps_.empty()) {
         world_.populateGroundedWorldProps(worldProps_);
+        urbanBuilder_.buildCityParcels(world_);
+        foliageSystem_.populateWorldFoliage(world_);
+        powerGrid_.buildGridCorridors(world_);
+        streetFurniture_.populateFurniture(world_);
+        interactiveProps_.populateWorldProps(world_);
+        decalSystem_.populateStaticRoadDecals(world_);
+
         spatialGrid_.clear();
         for (const auto& p : worldProps_) {
             const double px = p.transform.position.x, py = p.transform.position.y, pz = p.transform.position.z;
             const double hx = p.transform.scaleX * 0.5, hy = p.transform.scaleY * 0.5, hz = p.transform.scaleZ * 0.5;
             spatialGrid_.addCollider(px - hx, py - hy, pz - hz, px + hx, py + hy, pz + hz, CollisionLayer::BUILDING, 1);
         }
+        for (const auto& bld : urbanBuilder_.buildings) {
+            const double hx = bld.widthX * 0.5, hz = bld.lengthZ * 0.5;
+            spatialGrid_.addCollider(bld.originX - hx, bld.foundationY, bld.originZ - hz,
+                                     bld.originX + hx, bld.foundationY + bld.heightY, bld.originZ + hz,
+                                     CollisionLayer::BUILDING, 2);
+        }
+
+        int validRigs = 0;
+        for (int vc = 0; vc <= static_cast<int>(TransportClass::HUMAN_PEDESTRIAN); ++vc) {
+            GltfModel rigModel;
+            std::vector<std::string> missing;
+            const auto cls = static_cast<TransportClass>(vc);
+            VehicleRegistry::instance().generateParametricVehicleRig(cls, rigModel);
+            if (VehicleRegistry::instance().validateRigContract(rigModel, cls, missing)) validRigs++;
+        }
+
         world_.sampleGroundSurface(targetX_, targetZ_, ContinentalTerrainWorld::kNoRefY, GroundLayerMask::ALL_WITH_WATER, groundHit_);
         targetY_ = std::isfinite(groundHit_.hitY) ? groundHit_.hitY : 14.0;
+        initPlayerPhysicsAt(targetX_, targetY_, targetZ_, playerYawRad_);
         lightCluster_.buildStaticWorldLights(world_);
-        GWTS_LOGI("Loaded European DEM (%dx%d), built %.1f km roads, %.1f km rail, %zu props, %zu static lights",
+        GWTS_LOGI("Loaded European DEM (%dx%d), %.1f km roads, %.1f km rail | Phase 04: %zu bldgs, %zu foliage, %zu pylons, %zu furn, %zu props, %zu decals, %d/10 rigs",
                   world_.europeDem.width(), world_.europeDem.height(),
-                  world_.roadNetwork.totalLaneKm, world_.railNetwork.totalTrackKm, worldProps_.size(),
-                  lightCluster_.staticLights().size());
+                  world_.roadNetwork.totalLaneKm, world_.railNetwork.totalTrackKm,
+                  urbanBuilder_.buildings.size(), foliageSystem_.instances.size(),
+                  powerGrid_.pylons.size(), streetFurniture_.items.size(),
+                  interactiveProps_.props.size(), decalSystem_.staticDecals.size(), validRigs);
     }
 
     if (totalRamMb >= 7500) {
@@ -439,6 +472,16 @@ void GwtsNativeEngine::onSurfaceCreated(const std::string& gpuRendererName, int6
     locShadowModel_  = glGetUniformLocation(shProg, "uModel");
     locShadowMeshVP_ = glGetUniformLocation(shProg, "uCascadeVP");
     locShadowInstVP_ = glGetUniformLocation(shaderCache_.getOrCompile(ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::INSTANCING), "uCascadeVP");
+
+    const GLuint folProg = shaderCache_.getOrCompile(ShaderFeatures::FOLIAGE_WIND);
+    locFoliageModel_ = glGetUniformLocation(folProg, "uModel");
+    locWindParams_   = glGetUniformLocation(folProg, "uWindParams");
+    locDecalModel_   = glGetUniformLocation(shaderCache_.getOrCompile(ShaderFeatures::DECAL_OVERLAY), "uModel");
+
+    const GLuint shFolProg = shaderCache_.getOrCompile(ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::FOLIAGE_WIND);
+    locShadowFoliageModel_ = glGetUniformLocation(shFolProg, "uModel");
+    locShadowFoliageVP_    = glGetUniformLocation(shFolProg, "uCascadeVP");
+    locShadowFoliageWind_  = glGetUniformLocation(shFolProg, "uWindParams");
 
     const GLuint mirProg = shaderCache_.getOrCompile(ShaderFeatures::MIRROR_BLIT);
     locMirrorTex_  = glGetUniformLocation(mirProg, "uMirrorTex");
@@ -512,6 +555,66 @@ void GwtsNativeEngine::buildAndUploadCell(CellGpuBundle& b, int cx, int cz, int6
     }
     if (HubSeaport::buildSeaportCellMesh(ox, oz, 500.0, mesh)) {
         b.seaportMesh.uploadRichMesh(mesh); b.hasSeaport = true;
+    }
+
+    size_t cellBytes = static_cast<size_t>(pkg.mesh.vertices10.size()) * sizeof(float)
+                     + static_cast<size_t>(pkg.mesh.indices.size()) * sizeof(int32_t);
+    int cellDraws = b.hasTerrain ? 1 : 0;
+    auto accBytes = [&](const RichMeshData& m, bool present) {
+        if (!present) return;
+        cellBytes += static_cast<size_t>(m.vertices10.size()) * sizeof(float)
+                   + static_cast<size_t>(m.indices.size()) * sizeof(int32_t);
+        cellDraws++;
+    };
+
+    if (urbanBuilder_.buildCellBuildingMesh(ox, oz, 500.0, mesh)) {
+        b.buildingMesh.uploadRichMesh(mesh); b.hasBuilding = true;
+        accBytes(mesh, true);
+    }
+    if (foliageSystem_.buildCellFoliageMesh(ox, oz, 500.0, 0.0f, 0.0f, 1.0f, 0.0f, mesh)) {
+        b.foliageMesh.uploadRichMesh(mesh); b.hasFoliage = true;
+        accBytes(mesh, true);
+    }
+    if (powerGrid_.buildCellPowerGridMesh(ox, oz, 500.0, mesh)) {
+        b.powerGridMesh.uploadRichMesh(mesh); b.hasPowerGrid = true;
+        accBytes(mesh, true);
+    }
+    if (streetFurniture_.buildCellFurnitureMesh(ox, oz, 500.0, mesh)) {
+        b.furnitureMesh.uploadRichMesh(mesh); b.hasFurniture = true;
+        accBytes(mesh, true);
+    }
+    if (interactiveProps_.buildCellPropsMesh(ox, oz, 500.0, mesh)) {
+        b.interactiveMesh.uploadRichMesh(mesh); b.hasInteractive = true;
+        accBytes(mesh, true);
+    }
+    if (decalSystem_.buildCellDecalMesh(ox, oz, 500.0, mesh)) {
+        b.decalMesh.uploadRichMesh(mesh); b.hasDecal = true;
+        accBytes(mesh, true);
+    }
+    AssetBudgetValidator::instance().recordCellBudget(cx, cz, cellBytes, 4 * 1024 * 1024, cellDraws, 32);
+}
+
+void GwtsNativeEngine::refreshCenterCellDynamicMeshes(double camX, double camZ, bool refreshInteractives, bool refreshDecals) {
+    const int centerCx = std::clamp(static_cast<int>(std::floor((camX + 10000.0) / 500.0)), 0, 39);
+    const int centerCz = std::clamp(static_cast<int>(std::floor((camZ + 10000.0) / 500.0)), 0, 39);
+    const int64_t key = (static_cast<int64_t>(centerCz) << 16) | static_cast<int64_t>(centerCx);
+    for (auto& b : cellBundles_) {
+        if (b.cellKey != key) continue;
+        RichMeshData mesh;
+        if (refreshInteractives) {
+            if (streetFurniture_.buildCellFurnitureMesh(b.cellOriginX, b.cellOriginZ, 500.0, mesh)) {
+                b.furnitureMesh.uploadRichMesh(mesh); b.hasFurniture = true;
+            }
+            if (interactiveProps_.buildCellPropsMesh(b.cellOriginX, b.cellOriginZ, 500.0, mesh)) {
+                b.interactiveMesh.uploadRichMesh(mesh); b.hasInteractive = true;
+            }
+        }
+        if (refreshDecals) {
+            if (decalSystem_.buildCellDecalMesh(b.cellOriginX, b.cellOriginZ, 500.0, mesh)) {
+                b.decalMesh.uploadRichMesh(mesh); b.hasDecal = true;
+            }
+        }
+        break;
     }
 }
 
@@ -649,13 +752,11 @@ void GwtsNativeEngine::renderShadowCsmPass(int32_t* outStats) {
     if (!shMeshProg || !shInstProg) return;
 
     float rigModel[16];
-    Mat4f::setIdentity(rigModel);
-    const float c = static_cast<float>(std::cos(playerYawRad_));
-    const float s = static_cast<float>(std::sin(playerYawRad_));
-    rigModel[0] = c; rigModel[2] = -s; rigModel[8] = s; rigModel[10] = c;
-    rigModel[12] = static_cast<float>(targetX_ - floatingOrigin_.cameraWorldPos.x);
-    rigModel[13] = static_cast<float>(targetY_ - floatingOrigin_.cameraWorldPos.y);
-    rigModel[14] = static_cast<float>(targetZ_ - floatingOrigin_.cameraWorldPos.z);
+    buildPlayerRigModelMatrix(
+        static_cast<float>(floatingOrigin_.cameraWorldPos.x),
+        static_cast<float>(floatingOrigin_.cameraWorldPos.y),
+        static_cast<float>(floatingOrigin_.cameraWorldPos.z),
+        rigModel);
 
     float cellModel[16];
 
@@ -686,6 +787,11 @@ void GwtsNativeEngine::renderShadowCsmPass(int32_t* outStats) {
                 outStats[0]++;
                 outStats[1] += b.structMesh.triangleCount;
             }
+            if (b.hasBuilding) {
+                b.buildingMesh.drawSingle();
+                outStats[0]++;
+                outStats[1] += b.buildingMesh.triangleCount;
+            }
             if (cascade == 1 && b.hasTerrain) {
                 b.terrainMesh.drawSingle();
                 outStats[0]++;
@@ -693,7 +799,28 @@ void GwtsNativeEngine::renderShadowCsmPass(int32_t* outStats) {
             }
         }
 
-        // 2. Instanced shadow casters (towers, barns, Alpine trees, cargo boxes)
+        // 2. Wind-animated foliage shadow casters (double-sided crowns)
+        const GLuint shFolProg = shaderCache_.getOrCompile(ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::FOLIAGE_WIND);
+        if (shFolProg) {
+            glDisable(GL_CULL_FACE);
+            glUseProgram(shFolProg);
+            glUniformMatrix4fv(locShadowFoliageVP_, 1, GL_FALSE, vp);
+            glUniform4f(locShadowFoliageWind_, simWindDirX_, simWindDirZ_, simWindSpeed_, static_cast<float>(engineLoop_.totalSimTimeSec));
+            for (auto& b : cellBundles_) {
+                if (b.cellKey < 0 || !b.hasFoliage || frameCounter_ - b.lastUsedFrame > 16) continue;
+                Mat4f::setIdentity(cellModel);
+                cellModel[12] = static_cast<float>(b.cellOriginX - floatingOrigin_.cameraWorldPos.x);
+                cellModel[13] = static_cast<float>(-floatingOrigin_.cameraWorldPos.y);
+                cellModel[14] = static_cast<float>(b.cellOriginZ - floatingOrigin_.cameraWorldPos.z);
+                glUniformMatrix4fv(locShadowFoliageModel_, 1, GL_FALSE, cellModel);
+                b.foliageMesh.drawSingle();
+                outStats[0]++;
+                outStats[1] += b.foliageMesh.triangleCount;
+            }
+            glEnable(GL_CULL_FACE);
+        }
+
+        // 3. Instanced shadow casters (towers, barns, Alpine trees, cargo boxes)
         glUseProgram(shInstProg);
         glUniformMatrix4fv(locShadowInstVP_, 1, GL_FALSE, vp);
         for (size_t k = 0; k < 4; ++k) {
@@ -780,8 +907,24 @@ void GwtsNativeEngine::renderMirrorCapturePass(double camX, double camY, double 
         if (b.cellKey < 0 || frameCounter_ - b.lastUsedFrame > 16) continue;
         setRelModel(b.cellOriginX, b.cellOriginZ);
         glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
-        if (b.hasRoad)   { b.roadMesh.drawSingle();   outStats[0]++; }
-        if (b.hasStruct) { b.structMesh.drawSingle(); outStats[0]++; }
+        if (b.hasRoad)     { b.roadMesh.drawSingle();     outStats[0]++; }
+        if (b.hasStruct)   { b.structMesh.drawSingle();   outStats[0]++; }
+        if (b.hasBuilding) { b.buildingMesh.drawSingle(); outStats[0]++; }
+    }
+
+    const GLuint folProg = shaderCache_.getOrCompile(ShaderFeatures::FOLIAGE_WIND);
+    if (folProg) {
+        glDisable(GL_CULL_FACE);
+        glUseProgram(folProg);
+        glUniform4f(locWindParams_, simWindDirX_, simWindDirZ_, simWindSpeed_, simTime);
+        for (auto& b : cellBundles_) {
+            if (b.cellKey < 0 || !b.hasFoliage || frameCounter_ - b.lastUsedFrame > 16) continue;
+            setRelModel(b.cellOriginX, b.cellOriginZ);
+            glUniformMatrix4fv(locFoliageModel_, 1, GL_FALSE, modelM);
+            b.foliageMesh.drawSingle();
+            outStats[0]++;
+        }
+        glEnable(GL_CULL_FACE);
     }
 
     sideMirrorRenderer_.invalidateDepthAndEndCapture();
@@ -855,29 +998,71 @@ void GwtsNativeEngine::renderNearPass(int64_t frameStamp, float offX, float offY
         if (b.cellKey < 0 || frameStamp - b.lastUsedFrame > 16) continue;
         setCellModel(b.cellOriginX, b.cellOriginZ);
         glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
-        if (b.hasRoad)    { b.roadMesh.drawSingle();    outStats[0]++; outStats[1] += b.roadMesh.triangleCount; }
-        if (b.hasRail)    { b.railMesh.drawSingle();    outStats[0]++; outStats[1] += b.railMesh.triangleCount; }
-        if (b.hasStruct)  { b.structMesh.drawSingle();  outStats[0]++; outStats[1] += b.structMesh.triangleCount; }
-        if (b.hasAirport) { b.airportMesh.drawSingle(); outStats[0]++; outStats[1] += b.airportMesh.triangleCount; }
-        if (b.hasSeaport) { b.seaportMesh.drawSingle(); outStats[0]++; outStats[1] += b.seaportMesh.triangleCount; }
+        if (b.hasRoad)        { b.roadMesh.drawSingle();        outStats[0]++; outStats[1] += b.roadMesh.triangleCount; }
+        if (b.hasRail)        { b.railMesh.drawSingle();        outStats[0]++; outStats[1] += b.railMesh.triangleCount; }
+        if (b.hasStruct)      { b.structMesh.drawSingle();      outStats[0]++; outStats[1] += b.structMesh.triangleCount; }
+        if (b.hasAirport)     { b.airportMesh.drawSingle();     outStats[0]++; outStats[1] += b.airportMesh.triangleCount; }
+        if (b.hasSeaport)     { b.seaportMesh.drawSingle();     outStats[0]++; outStats[1] += b.seaportMesh.triangleCount; }
+        if (b.hasBuilding)    { b.buildingMesh.drawSingle();    outStats[0]++; outStats[1] += b.buildingMesh.triangleCount; }
     }
 
-    // Draw visible 3D Player Transit Rig rotated by playerYawRad_ at (targetX_, targetY_, targetZ_)
+    // Thin double-sided poles, catenary conductors, signs, and interactive barriers
+    glDisable(GL_CULL_FACE);
+    for (auto& b : cellBundles_) {
+        if (b.cellKey < 0 || frameStamp - b.lastUsedFrame > 16) continue;
+        setCellModel(b.cellOriginX, b.cellOriginZ);
+        glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+        if (b.hasPowerGrid)   { b.powerGridMesh.drawSingle();   outStats[0]++; outStats[1] += b.powerGridMesh.triangleCount; }
+        if (b.hasFurniture)   { b.furnitureMesh.drawSingle();   outStats[0]++; outStats[1] += b.furnitureMesh.triangleCount; }
+        if (b.hasInteractive) { b.interactiveMesh.drawSingle(); outStats[0]++; outStats[1] += b.interactiveMesh.triangleCount; }
+    }
+    glEnable(GL_CULL_FACE);
+
+    // Wind-swaying 3D trees & meadow grass
+    const GLuint folProg = shaderCache_.getOrCompile(ShaderFeatures::FOLIAGE_WIND);
+    if (folProg) {
+        glDisable(GL_CULL_FACE);
+        glUseProgram(folProg);
+        glUniform4f(locWindParams_, simWindDirX_, simWindDirZ_, simWindSpeed_, static_cast<float>(engineLoop_.totalSimTimeSec));
+        for (auto& b : cellBundles_) {
+            if (b.cellKey < 0 || !b.hasFoliage || frameStamp - b.lastUsedFrame > 16) continue;
+            setCellModel(b.cellOriginX, b.cellOriginZ);
+            glUniformMatrix4fv(locFoliageModel_, 1, GL_FALSE, modelM);
+            b.foliageMesh.drawSingle();
+            outStats[0]++; outStats[1] += b.foliageMesh.triangleCount;
+        }
+        glEnable(GL_CULL_FACE);
+    }
+
+    // Draw visible 3D Player Transit Rig oriented by Phase 05 6-DOF quaternion & zero-sink wheel contacts
+    glUseProgram(shaderCache_.getOrCompile(ShaderFeatures::ROAD_OR_RAIL));
     if (playerRigMesh_.indexCount > 0) {
-        Mat4f::setIdentity(modelM);
-        const float c = static_cast<float>(std::cos(playerYawRad_));
-        const float s = static_cast<float>(std::sin(playerYawRad_));
-        modelM[0] = c;
-        modelM[2] = -s;
-        modelM[8] = s;
-        modelM[10] = c;
-        modelM[12] = static_cast<float>(targetX_ - offX);
-        modelM[13] = static_cast<float>(targetY_ - offY);
-        modelM[14] = static_cast<float>(targetZ_ - offZ);
+        buildPlayerRigModelMatrix(offX, offY, offZ, modelM);
         glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
         playerRigMesh_.drawSingle();
         outStats[0]++;
         outStats[1] += playerRigMesh_.triangleCount;
+    }
+
+    // Surface road decals (crosswalks, stop lines, arrows, oil stains, ABS tire skids)
+    const GLuint decalProg = shaderCache_.getOrCompile(ShaderFeatures::DECAL_OVERLAY);
+    if (decalProg) {
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(-1.0f, -2.0f);
+        glDepthMask(GL_FALSE);
+        glUseProgram(decalProg);
+        for (auto& b : cellBundles_) {
+            if (b.cellKey < 0 || !b.hasDecal || frameStamp - b.lastUsedFrame > 16) continue;
+            setCellModel(b.cellOriginX, b.cellOriginZ);
+            glUniformMatrix4fv(locDecalModel_, 1, GL_FALSE, modelM);
+            b.decalMesh.drawSingle();
+            outStats[0]++; outStats[1] += b.decalMesh.triangleCount;
+        }
+        glDepthMask(GL_TRUE);
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        glDisable(GL_BLEND);
     }
 
     glEnable(GL_BLEND);
@@ -959,6 +1144,7 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
                 targetY_ = std::isfinite(groundHit_.hitY) ? groundHit_.hitY : 14.0;
                 speedMps_ = 0.0;
                 playerYawRad_ = std::atan2(std::sin(orbitYawRad_), -std::cos(orbitYawRad_));
+                initPlayerPhysicsAt(targetX_, targetY_, targetZ_, playerYawRad_);
                 worldPartition_.teleportAndBarrier(targetX_, targetZ_, frameCounter_);
                 didTeleport = true;
                 break;
@@ -991,49 +1177,16 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
     });
 
     const int64_t physStartNs = nowNanos();
-    auto wrapAngleDiff = [](double target, double current) {
-        double d = std::fmod(target - current + kPi, 2.0 * kPi);
-        if (d < 0.0) d += 2.0 * kPi;
-        return d - kPi;
-    };
 
     double frameSimDt = 0.0;
     engineLoop_.tickWallClock(frameStartNs, [&](double fixedDt) {
         frameSimDt += fixedDt;
         if (!playerHasInteracted_) orbitYawRad_ += 0.008 * fixedDt;
-
-        const double turnDir = (turnRightHeld_ ? 1.0 : 0.0) - (turnLeftHeld_ ? 1.0 : 0.0);
-        if (turnDir != 0.0) {
-            playerHasInteracted_ = true;
-            orbitYawRad_ += turnDir * 1.85 * fixedDt;
-        }
-
-        const double mag = std::sqrt(moveStrafe_ * moveStrafe_ + moveForward_ * moveForward_);
-        if (mag > 0.04) {
-            const double fwdX = -std::cos(orbitYawRad_), fwdZ = -std::sin(orbitYawRad_);
-            const double rightX = std::sin(orbitYawRad_), rightZ = -std::cos(orbitYawRad_);
-            const double dirX = (fwdX * moveForward_ + rightX * moveStrafe_) / mag;
-            const double dirZ = (fwdZ * moveForward_ + rightZ * moveStrafe_) / mag;
-            const double targetSpd = kMaxRoamSpeedMps * std::min(1.0, mag);
-            speedMps_ += (targetSpd - speedMps_) * std::min(1.0, fixedDt * 5.0);
-            targetX_ = std::clamp(targetX_ + dirX * speedMps_ * fixedDt, -9900.0, 9900.0);
-            targetZ_ = std::clamp(targetZ_ + dirZ * speedMps_ * fixedDt, -9900.0, 9900.0);
-
-            const double desiredYaw = std::atan2(-dirZ, dirX);
-            playerYawRad_ += wrapAngleDiff(desiredYaw, playerYawRad_) * std::min(1.0, fixedDt * 8.0);
-        } else {
-            speedMps_ *= (1.0 - std::min(1.0, fixedDt * 6.0));
-            if (speedMps_ < 0.05) speedMps_ = 0.0;
-            if (turnDir != 0.0) {
-                const double lookYaw = std::atan2(std::sin(orbitYawRad_), -std::cos(orbitYawRad_));
-                playerYawRad_ += wrapAngleDiff(lookYaw, playerYawRad_) * std::min(1.0, fixedDt * 9.0);
-            }
-        }
+        stepPlayerPhysics(fixedDt);
     });
 
-    const double refGroundY = std::isfinite(targetY_) ? (targetY_ + 2.2) : ContinentalTerrainWorld::kNoRefY;
+    const double refGroundY = std::isfinite(playerBody_.pos.y) ? (playerBody_.pos.y + 1.5) : ContinentalTerrainWorld::kNoRefY;
     world_.sampleGroundSurface(targetX_, targetZ_, refGroundY, GroundLayerMask::ALL_WITH_WATER, groundHit_);
-    targetY_ = std::isfinite(groundHit_.hitY) ? groundHit_.hitY : 14.0;
 
     // Task 03.06: 1-Hour Real-World Day-Night WorldClock progression
     if (!engineLoop_.isPaused && frameSimDt > 0.0) {
@@ -1081,8 +1234,56 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
     const double fxDt = std::max(0.016, frameSimDt);
     weatherEngine_.setPreset(weatherPreset_);
     weatherEngine_.update(fxDt, targetX_, targetY_, targetZ_, speedMps_, groundHit_, camX, camY, camZ);
+    weatherEngine_.setTireSurfaceParticles(simWheelDust_, simWheelSnowSpray_);
     wetnessFx_.update(fxDt, weatherEngine_.state().rainIntensity, weatherEngine_.state().wetness);
     cloudLayer_.update(fxDt, weatherPreset_, weatherEngine_.state().windX, weatherEngine_.state().windZ);
+
+    // Phase 04 Dynamic Signals, Toll/Rail Barriers, Live Wind Sway & Tire Skid Marks
+    if (!engineLoop_.isPaused) {
+        const auto& ws = weatherEngine_.state();
+        const float wLen = std::sqrt(ws.windX * ws.windX + ws.windZ * ws.windZ);
+        if (wLen > 0.05f) {
+            simWindDirX_ = ws.windX / wLen;
+            simWindDirZ_ = ws.windZ / wLen;
+            simWindSpeed_ = std::clamp(wLen * 0.45f, 0.9f, 4.5f);
+        } else {
+            simWindDirX_ = 0.85f;
+            simWindDirZ_ = 0.52f;
+            simWindSpeed_ = 1.35f;
+        }
+        streetFurniture_.updateSignals(static_cast<float>(engineLoop_.totalSimTimeSec));
+        interactiveProps_.update(static_cast<float>(fxDt), targetX_, targetY_, targetZ_);
+
+        const bool onAsphalt = (groundHit_.surfaceType == SurfaceType::ASPHALT_DRY ||
+                                groundHit_.surfaceType == SurfaceType::ASPHALT_WET);
+        const double decelMps2 = (prevSpeedMps_ - speedMps_) / fxDt;
+        const bool isSkidding = onAsphalt && (prevSpeedMps_ > 8.0) &&
+                                (playerBrakes_.absActive || decelMps2 > 11.0 || (speedMps_ > 20.0 && std::abs(moveStrafe_) > 0.85));
+        if (isSkidding && prevSkidValid_) {
+            const double dx = targetX_ - prevSkidX_;
+            const double dz = targetZ_ - prevSkidZ_;
+            if (dx * dx + dz * dz >= 1.2 * 1.2) {
+                decalSystem_.addSkidSegment(prevSkidX_, targetY_, prevSkidZ_, targetX_, targetY_, targetZ_, 0.36f, 0.72f);
+                prevSkidX_ = targetX_;
+                prevSkidZ_ = targetZ_;
+            }
+        } else {
+            prevSkidX_ = targetX_;
+            prevSkidZ_ = targetZ_;
+            prevSkidValid_ = true;
+        }
+        prevSpeedMps_ = speedMps_;
+
+        dynamicPropsRefreshTimer_ += static_cast<float>(fxDt);
+        const bool needInteractives = (dynamicPropsRefreshTimer_ >= 0.25f);
+        const bool needDecals = (decalSystem_.activeSkidCount() != lastSkidCount_);
+        if (needInteractives || needDecals) {
+            refreshCenterCellDynamicMeshes(targetX_, targetZ_, needInteractives, needDecals);
+            if (needInteractives) dynamicPropsRefreshTimer_ = 0.0f;
+            lastSkidCount_ = decalSystem_.activeSkidCount();
+        }
+    }
+
     const HeightFogProfile fogProf = HeightFogSolver::profileForWeather(weatherPreset_, ephem.sunElevDeg, ephem.sunColor);
     const UnderwaterAbyssState uwState = WaterfallAndUnderwaterFx::evaluateUnderwaterState(camX, camY, camZ, world_);
     updateLightingAndEnvironment(fxDt, camX, camY, camZ, ephem, fogProf, uwState);
@@ -1281,6 +1482,14 @@ void GwtsNativeEngine::publishTelemetry(float physMs, float cullMs, float render
     snap.headingDeg = static_cast<float>(deg);
     snap.speedKmh = static_cast<float>(speedMps_ * 3.6);
     snap.isPaused = engineLoop_.isPaused;
+    snap.airPressureBar = playerBrakes_.airPressureBar;
+    snap.absActive = playerBrakes_.absActive;
+    snap.retarderStage = playerBrakes_.retarderStage;
+    snap.parkingBrake = playerBrakes_.parkingBrake;
+    snap.engineRpm = static_cast<float>(playerPowertrain_.engineRpm);
+    snap.currentGear = playerPowertrain_.currentGear;
+    snap.needsTowRecovery = playerHydro_.needsTowRecovery;
+    snap.engineHealth = playerDamage_.engineHealth;
 
     std::snprintf(snap.surfaceName, sizeof(snap.surfaceName), "%s", surfaceTypeName(groundHit_.surfaceType));
     std::snprintf(snap.regionName, sizeof(snap.regionName), "%s", resolveRegionName(targetX_, targetZ_, groundHit_.inTunnel, groundHit_.onBridge));
@@ -1397,7 +1606,21 @@ void GwtsNativeEngine::handleTouchDown(int32_t pointerId, float x, float y) {
         return;
     }
 
-    // 4. Dedicated bottom-right Turn L / Turn R / Zoom buttons (>= 52dp)
+    // 3b. Submerged Tow Recovery button (only visible when vehicle sunk deep into water / seabed)
+    if (playerHydro_.needsTowRecovery && hudLayout_.towRecoveryBtn.contains(x, y)) {
+        recoverSubmergedPlayerVehicle();
+        return;
+    }
+
+    // 4. Dedicated bottom-right Turn L / Turn R / Zoom / Parking Brake / Retarder buttons (>= 48dp)
+    if (hudLayout_.parkingBrakeBtn.contains(x, y)) {
+        playerBrakes_.parkingBrake = !playerBrakes_.parkingBrake;
+        return;
+    }
+    if (hudLayout_.retarderBtn.contains(x, y)) {
+        BrakingSystem::setRetarderStage(playerBrakes_, (playerBrakes_.retarderStage + 1) % 4);
+        return;
+    }
     if (hudLayout_.turnLeftBtn.contains(x, y)) {
         turnLeftHeld_ = true;
         turnLeftPtrId_ = pointerId;
@@ -1516,16 +1739,24 @@ void GwtsNativeEngine::renderNativeSlateHud() {
         slateBatcher_.addRect(b.x + dp(3.0f), b.y + dp(6.0f), dp(4.0f), b.h - dp(12.0f), 0.22f, 0.68f, 1.00f, 0.95f);
 
         const char* reg = resolveRegionName(targetX_, targetZ_, groundHit_.inTunnel, groundHit_.onBridge);
-        slateBatcher_.addText(b.x + dp(14.0f), b.y + dp(8.0f), textH, reg, 0.96f, 0.98f, 1.00f, 1.0f);
+        slateBatcher_.addText(b.x + dp(14.0f), b.y + dp(6.0f), textH, reg, 0.96f, 0.98f, 1.00f, 1.0f);
 
-        std::snprintf(buf, sizeof(buf), "%.0f km/h %.0fm %02d:%02d", speedMps_ * 3.6, groundHit_.hitY, hh, mm);
-        slateBatcher_.addText(b.x + dp(14.0f), b.y + dp(26.0f), smallH, buf, 0.68f, 0.82f, 0.96f, 0.95f);
+        char gearCh[8];
+        if (playerPowertrain_.selector == GearSelector::REVERSE) std::snprintf(gearCh, sizeof(gearCh), "R");
+        else if (playerPowertrain_.selector == GearSelector::NEUTRAL) std::snprintf(gearCh, sizeof(gearCh), "N");
+        else std::snprintf(gearCh, sizeof(gearCh), "D%d", std::max(1, playerPowertrain_.currentGear));
 
-        const float speedRatio = static_cast<float>(std::min(1.0, (speedMps_ * 3.6) / 140.0));
+        std::snprintf(buf, sizeof(buf), "%.0fkm/h %s %.0fRPM %.1fb",
+                      speedMps_ * 3.6, gearCh, playerPowertrain_.engineRpm, playerBrakes_.airPressureBar);
+        slateBatcher_.addText(b.x + dp(14.0f), b.y + dp(25.0f), smallH * 0.92f, buf, 0.68f, 0.82f, 0.96f, 0.95f);
+
+        const float speedRatio = static_cast<float>(std::min(1.0, (speedMps_ * 3.6) / 120.0));
         const float barW = b.w - dp(24.0f);
         slateBatcher_.addRect(b.x + dp(14.0f), b.y + b.h - dp(7.0f), barW, dp(3.5f), 0.16f, 0.22f, 0.30f, 0.75f);
         if (speedRatio > 0.01f) {
-            slateBatcher_.addRect(b.x + dp(14.0f), b.y + b.h - dp(7.0f), barW * speedRatio, dp(3.5f), 0.20f, 0.88f, 0.48f, 0.95f);
+            const float rC = playerBrakes_.absActive ? 0.98f : 0.20f;
+            const float gC = playerBrakes_.absActive ? 0.68f : 0.88f;
+            slateBatcher_.addRect(b.x + dp(14.0f), b.y + b.h - dp(7.0f), barW * speedRatio, dp(3.5f), rC, gC, 0.48f, 0.95f);
         }
     }
 
@@ -1711,6 +1942,29 @@ void GwtsNativeEngine::renderNativeSlateHud() {
             slateBatcher_.addRect(zx - dp(1.0f), zy - dp(3.5f), dp(2.0f), dp(7.0f), 0.35f, 0.86f, 1.00f, 1.0f);
         }
     }
+    // Parking Brake & 3-Stage Retarder Icon Buttons
+    {
+        const HudRect& rP = hudLayout_.parkingBrakeBtn;
+        drawBtnBase(rP, playerBrakes_.parkingBrake || playerBrakes_.lowAirEmergencyLock, 0.78f, 0.18f, 0.16f);
+        slateBatcher_.addCircle(rP.cx(), rP.cy(), dp(11.0f), 0.96f, 0.98f, 1.00f, 0.96f, dp(8.4f));
+        slateBatcher_.addText(rP.x, rP.y + (rP.h - smallH) * 0.5f, smallH, "P", 0.98f, 0.98f, 1.00f, 1.0f, true, rP.w);
+    }
+    {
+        const HudRect& rRet = hudLayout_.retarderBtn;
+        drawBtnBase(rRet, playerBrakes_.retarderStage > 0, 0.76f, 0.46f, 0.12f);
+        slateBatcher_.addText(rRet.x, rRet.y + dp(8.0f), smallH * 0.88f, "RET", 0.96f, 0.98f, 1.00f, 1.0f, true, rRet.w);
+        for (int st = 0; st < 3; ++st) {
+            const bool lit = (st < playerBrakes_.retarderStage);
+            slateBatcher_.addCircle(rRet.cx() + (st - 1) * dp(6.0f), rRet.y + rRet.h - dp(11.0f), dp(2.4f),
+                                    lit ? 0.98f : 0.42f, lit ? 0.74f : 0.52f, lit ? 0.18f : 0.62f, lit ? 1.0f : 0.45f, 0.0f);
+        }
+    }
+    // Call Tow Recovery banner when road vehicle sank into deep water / ocean abyss
+    if (playerHydro_.needsTowRecovery) {
+        const HudRect& rT = hudLayout_.towRecoveryBtn;
+        slateBatcher_.addRoundedRect(rT.x, rT.y, rT.w, rT.h, dp(12.0f), 0.78f, 0.22f, 0.14f, 0.94f);
+        slateBatcher_.addText(rT.x, rT.y + (rT.h - smallH) * 0.5f, smallH, "CALL TOW RECOVERY", 1.0f, 0.96f, 0.90f, 1.0f, true, rT.w);
+    }
 
     // 7. Profiler Telemetry Overlay Card
     if (showNativeProfiler_) {
@@ -1827,6 +2081,358 @@ bool GwtsNativeEngine::pushInput(int32_t type, double arg0, double arg1, double 
 
 NativeTelemetrySnapshot GwtsNativeEngine::readTelemetry() const {
     return telemetryBuffers_[activeTelemetryIdx_.load(std::memory_order_acquire)];
+}
+
+void GwtsNativeEngine::initPlayerPhysicsAt(double x, double groundY, double z, double yawRad) {
+    playerBody_.configureBoxMass(18500.0, {4.4, 1.45, 1.25});
+    playerBody_.pos = {x, groundY + 1.45, z};
+    playerBody_.orientation = Quatd::fromYawPitchRoll(yawRad, 0.0, 0.0);
+    playerBody_.vel = {};
+    playerBody_.angVel = {};
+    playerBody_.forceAccum = {};
+    playerBody_.torqueAccum = {};
+    playerBody_.sleeping = false;
+
+    playerSuspension_.configureSemiTruck4x2(18500.0);
+    playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::SCANIA_V8_730HP);
+    playerPowertrain_ = {};
+    playerPowertrain_.selector = GearSelector::DRIVE;
+    playerPowertrain_.currentGear = 1;
+    playerPowertrain_.engineRpm = playerPowertrainProf_.idleRpm;
+
+    playerBrakes_ = {};
+    playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
+    playerHydro_ = {};
+    playerDamage_ = {};
+    playerCrosswind_ = {};
+    simWheelDust_ = 0.0f;
+    simWheelSnowSpray_ = 0.0f;
+    lastGoodRoadX_ = x;
+    lastGoodRoadZ_ = z;
+    playerPhysicsInitialized_ = true;
+}
+
+void GwtsNativeEngine::recoverSubmergedPlayerVehicle() {
+    double recX = lastGoodRoadX_;
+    double recZ = lastGoodRoadZ_;
+    const RoadJunction* junc = world_.roadNetwork.findNearestJunction(targetX_, targetZ_, 2500.0);
+    if (junc != nullptr) {
+        recX = junc->x;
+        recZ = junc->z;
+    } else if (targetX_ < -5600.0) {
+        recX = -6050.0;
+        recZ = -50.0;
+    }
+    world_.sampleGroundSurface(recX, recZ, ContinentalTerrainWorld::kNoRefY, GroundLayerMask::ALL_SOLID, groundHit_);
+    const double recY = std::isfinite(groundHit_.hitY) ? groundHit_.hitY : 14.0;
+    targetX_ = recX;
+    targetY_ = recY;
+    targetZ_ = recZ;
+    speedMps_ = 0.0;
+    initPlayerPhysicsAt(recX, recY, recZ, playerYawRad_);
+    worldPartition_.teleportAndBarrier(recX, recZ, frameCounter_);
+}
+
+void GwtsNativeEngine::buildPlayerRigModelMatrix(float offX, float offY, float offZ, float out16[16]) const {
+    Mat4f::setIdentity(out16);
+    const Vec3d ax = playerBody_.orientation.rotate({1.0, 0.0, 0.0});
+    const Vec3d ay = playerBody_.orientation.rotate({0.0, 1.0, 0.0});
+    const Vec3d az = playerBody_.orientation.rotate({0.0, 0.0, 1.0});
+    out16[0] = static_cast<float>(ax.x); out16[1] = static_cast<float>(ax.y); out16[2]  = static_cast<float>(ax.z);
+    out16[4] = static_cast<float>(ay.x); out16[5] = static_cast<float>(ay.y); out16[6]  = static_cast<float>(ay.z);
+    out16[8] = static_cast<float>(az.x); out16[9] = static_cast<float>(az.y); out16[10] = static_cast<float>(az.z);
+
+    // Rig mesh origin (y = 0) sits flush at the tire-ground contact baseline (body.pos - up * halfExtents.y)
+    const double baseWorldX = playerBody_.pos.x - ay.x * playerBody_.halfExtents.y;
+    const double baseWorldY = playerBody_.pos.y - ay.y * playerBody_.halfExtents.y;
+    const double baseWorldZ = playerBody_.pos.z - ay.z * playerBody_.halfExtents.y;
+    out16[12] = static_cast<float>(baseWorldX - offX);
+    out16[13] = static_cast<float>(baseWorldY - offY);
+    out16[14] = static_cast<float>(baseWorldZ - offZ);
+}
+
+void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
+    if (!playerPhysicsInitialized_) {
+        initPlayerPhysicsAt(targetX_, targetY_, targetZ_, playerYawRad_);
+    }
+
+    auto wrapAngleDiff = [](double target, double current) {
+        double d = std::fmod(target - current + kPi, 2.0 * kPi);
+        if (d < 0.0) d += 2.0 * kPi;
+        return d - kPi;
+    };
+
+    const double turnDir = (turnRightHeld_ ? 1.0 : 0.0) - (turnLeftHeld_ ? 1.0 : 0.0);
+    if (turnDir != 0.0) {
+        playerHasInteracted_ = true;
+        orbitYawRad_ += turnDir * 1.85 * dtSec;
+    }
+
+    const Vec3d fwdWorld = playerBody_.orientation.rotate({1.0, 0.0, 0.0});
+    const Vec3d rgtWorld = playerBody_.orientation.rotate({0.0, 0.0, 1.0});
+    const double forwardSpeedMps = playerBody_.vel.x * fwdWorld.x + playerBody_.vel.z * fwdWorld.z;
+    const double absSpeed = std::abs(forwardSpeedMps);
+
+    double throttle01 = 0.0;
+    double brake01 = 0.0;
+    double steerRad = 0.0;
+
+    const double mag = std::hypot(moveStrafe_, moveForward_);
+    if (mag > 0.04) {
+        // Compute camera-relative desired travel vector so touch thumbstick steers intuitively
+        const double camFwdX = -std::cos(orbitYawRad_), camFwdZ = -std::sin(orbitYawRad_);
+        const double camRightX = std::sin(orbitYawRad_), camRightZ = -std::cos(orbitYawRad_);
+        const double dirX = (camFwdX * moveForward_ + camRightX * moveStrafe_) / mag;
+        const double dirZ = (camFwdZ * moveForward_ + camRightZ * moveStrafe_) / mag;
+
+        const double dotFwd = dirX * fwdWorld.x + dirZ * fwdWorld.z;
+        const double dotRgt = dirX * rgtWorld.x + dirZ * rgtWorld.z;
+
+        // If player pulls stick directly opposite current forward velocity while moving > 1.2 m/s, apply STRICT SERVICE BRAKE (never reverses!)
+        if (dotFwd < -0.35 && forwardSpeedMps > 1.2) {
+            brake01 = std::min(1.0, mag);
+            throttle01 = 0.0;
+            PowertrainSystem::requestSelector(playerPowertrain_, GearSelector::DRIVE, absSpeed);
+        } else if (dotFwd < -0.55 && absSpeed <= 0.35) {
+            // Only engage REVERSE from near-standstill on deliberate reverse hold
+            PowertrainSystem::requestSelector(playerPowertrain_, GearSelector::REVERSE, absSpeed);
+            throttle01 = std::min(1.0, mag * 0.72);
+            brake01 = 0.0;
+            steerRad = std::clamp(dotRgt * 0.55, -0.52, 0.52);
+        } else {
+            PowertrainSystem::requestSelector(playerPowertrain_, GearSelector::DRIVE, absSpeed);
+            throttle01 = std::min(1.0, mag);
+            brake01 = 0.0;
+            const double desiredYaw = std::atan2(-dirZ, dirX);
+            const double yawErr = wrapAngleDiff(desiredYaw, playerYawRad_);
+            steerRad = std::clamp(-yawErr * 0.85, -0.52, 0.52);
+        }
+    } else if (turnDir != 0.0) {
+        steerRad = std::clamp(-turnDir * 0.38, -0.52, 0.52);
+    }
+
+    // 1. Multi-wheel sphere-cast suspension & zero-sink ground alignment
+    playerSuspension_.update(playerBody_, world_, dtSec, weatherEngine_.state().blackIceMask, true);
+
+    // Compute average driven wheel omega & aggregate ground contact flags
+    double drivenOmegaSum = 0.0;
+    int drivenCount = 0;
+    bool anyOnBridge = false;
+    bool anyInTunnel = false;
+    bool anyOnRunway = false;
+    bool anyOnRoad = false;
+    SurfaceType primarySurf = SurfaceType::ASPHALT_DRY;
+    for (size_t i = 0; i < playerSuspension_.specs.size(); ++i) {
+        const auto& sp = playerSuspension_.specs[i];
+        auto& ws = playerSuspension_.states[i];
+        if (sp.isSteerable) ws.steerAngleRad = steerRad;
+        if (ws.inContact) {
+            primarySurf = ws.surfaceType;
+            anyOnBridge = anyOnBridge || ws.onBridge;
+            anyInTunnel = anyInTunnel || ws.inTunnel;
+            if (ws.surfaceType == SurfaceType::ASPHALT_DRY || ws.surfaceType == SurfaceType::ASPHALT_WET ||
+                ws.surfaceType == SurfaceType::CONCRETE || ws.surfaceType == SurfaceType::COBBLESTONE) {
+                anyOnRoad = true;
+            }
+        }
+        if (sp.isDriven) {
+            drivenOmegaSum += ws.wheelOmegaRadS;
+            drivenCount++;
+        }
+    }
+    const double avgDrivenOmega = (drivenCount > 0) ? (drivenOmegaSum / drivenCount) : 0.0;
+    if (anyOnRoad && !playerHydro_.inWater && std::abs(playerBody_.pos.x) < 6200.0) {
+        lastGoodRoadX_ = playerBody_.pos.x;
+        lastGoodRoadZ_ = playerBody_.pos.z;
+    }
+
+    // 2. ETS2 Diesel Powertrain + 12-speed Auto/Manual
+    const bool engineRunning = !playerHydro_.engineHydroLocked;
+    PowertrainSystem::update(playerPowertrainProf_, playerPowertrain_,
+                             engineRunning ? throttle01 : 0.0,
+                             avgDrivenOmega, forwardSpeedMps, dtSec);
+    const double effDriveTorqueNm = engineRunning
+        ? (playerPowertrain_.wheelDriveTorqueNm * static_cast<double>(playerDamage_.maxPowerMultiplier()))
+        : 0.0;
+    const double drivePerWheelNm = (drivenCount > 0) ? (effDriveTorqueNm / drivenCount) : 0.0;
+
+    // 3. Pacejka Tire Slip (Dry/Wet/Dirt/Snow/Black-Ice) + Strict Brake/ABS/Retarder/Parking + Wheel Dust/Snow Triggers
+    bool frameAbs = false;
+    float maxDust = 0.0f;
+    float maxSnowSpray = 0.0f;
+    playerBrakes_.absActive = false;
+
+    for (size_t i = 0; i < playerSuspension_.specs.size(); ++i) {
+        const auto& sp = playerSuspension_.specs[i];
+        auto& ws = playerSuspension_.states[i];
+
+        const double brakeTq = BrakingSystem::computeWheelOpposingTorqueNm(
+            playerBrakes_, sp, ws, brake01, forwardSpeedMps, engineRunning, dtSec, i == 0);
+        if (playerBrakes_.absActive) frameAbs = true;
+
+        if (ws.inContact) {
+            const double wPsi = ws.steerAngleRad;
+            const Vec3d wFwd = playerBody_.orientation.rotate({std::cos(wPsi), 0.0, -std::sin(wPsi)});
+            const Vec3d wRgt = playerBody_.orientation.rotate({std::sin(wPsi), 0.0,  std::cos(wPsi)});
+
+            const Vec3d rHub{ws.worldHubX - playerBody_.pos.x, ws.worldHubY - playerBody_.pos.y, ws.worldHubZ - playerBody_.pos.z};
+            const Vec3d hubVel{
+                playerBody_.vel.x + (playerBody_.angVel.y * rHub.z - playerBody_.angVel.z * rHub.y),
+                playerBody_.vel.y + (playerBody_.angVel.z * rHub.x - playerBody_.angVel.x * rHub.z),
+                playerBody_.vel.z + (playerBody_.angVel.x * rHub.y - playerBody_.angVel.y * rHub.x)
+            };
+            const double vLong = hubVel.x * wFwd.x + hubVel.z * wFwd.z;
+            const double vLat  = hubVel.x * wRgt.x + hubVel.z * wRgt.z;
+
+            // Update wheel angular velocity under drive + strict opposing brake torques
+            const double axleTorque = (sp.isDriven ? drivePerWheelNm : 0.0) + brakeTq;
+            const double groundSyncOmega = vLong / std::max(0.25, sp.radiusM);
+            const double wheelInertia = 14.0;
+            double nextOmega = ws.wheelOmegaRadS + (axleTorque / wheelInertia) * dtSec;
+            nextOmega = nextOmega * 0.35 + groundSyncOmega * 0.65;
+            // Strict brake hold clamp to 0 when stopped with brakes/parking brake active
+            if ((brake01 > 0.05 || playerBrakes_.parkingBrake) && std::abs(vLong) < 0.12 && std::abs(drivePerWheelNm) < 50.0) {
+                nextOmega = 0.0;
+            }
+            ws.wheelOmegaRadS = nextOmega;
+
+            const TireForceResult tf = PacejkaTireModel::evaluateWheel(
+                sp, ws, vLong, vLat, weatherEngine_.state().blackIceMask,
+                playerBrakes_.parkingBrake || brake01 > 0.25);
+
+            maxDust = std::max(maxDust, tf.dustIntensity);
+            maxSnowSpray = std::max(maxSnowSpray, tf.snowSprayIntensity);
+
+            // Apply longitudinal propulsion + braking + Pacejka lateral cornering force capped by contact grip
+            double reqLongForce = (axleTorque / std::max(0.25, sp.radiusM));
+            const double maxTractionN = std::max(1.0, ws.normalForceN * static_cast<double>(ws.frictionMu) * 1.15);
+            reqLongForce = std::clamp(reqLongForce, -maxTractionN, maxTractionN);
+
+            const Vec3d tireWorldForce{
+                wFwd.x * reqLongForce + wRgt.x * tf.latForceN,
+                0.0,
+                wFwd.z * reqLongForce + wRgt.z * tf.latForceN
+            };
+            playerBody_.applyForceAtWorldPoint(tireWorldForce, {ws.worldHubX, ws.groundHitY + 0.15, ws.worldHubZ});
+        } else {
+            ws.wheelOmegaRadS *= (1.0 - std::min(1.0, dtSec * 3.0));
+        }
+    }
+    playerBrakes_.absActive = frameAbs;
+    simWheelDust_ = maxDust;
+    simWheelSnowSpray_ = maxSnowSpray;
+
+    // 4. Bridge & Alpine Crosswind Sway Physics (zeroed inside tunnels)
+    GroundHit envHit = groundHit_;
+    envHit.onBridge = anyOnBridge || groundHit_.onBridge;
+    envHit.inTunnel = anyInTunnel || groundHit_.inTunnel;
+    envHit.onRunwayOrQuay = anyOnRunway || groundHit_.onRunwayOrQuay;
+    const bool inUrbanCanyon = (std::abs(playerBody_.pos.x) < 760.0 && std::abs(playerBody_.pos.z) < 760.0 && !envHit.onBridge);
+    playerCrosswind_ = CrosswindSystem::evaluateAndApply(
+        playerBody_, 26.0, CrosswindSystem::kDefaultCoPHeightM,
+        weatherEngine_.state().windX, weatherEngine_.state().windZ,
+        weatherEngine_.state().rainIntensity, envHit, inUrbanCanyon,
+        engineLoop_.totalSimTimeSec, crosswindsEnabled_);
+
+    // 5. Buoyancy / Deep River & Ocean Abyss (-250m) Sinking Physics + [Call Tow Recovery]
+    BuoyancySystem::update(playerBody_, playerHydroProf_, playerHydro_, world_,
+                           engineLoop_.totalSimTimeSec,
+                           floatingOrigin_.cameraWorldPos.x, floatingOrigin_.cameraWorldPos.z, dtSec);
+
+    // 6. Symplectic Euler rigid body integration + anti-pitch/roll stabilizer
+    if (!playerBody_.sleeping) {
+        playerBody_.vel.x += (playerBody_.forceAccum.x * playerBody_.invMass) * dtSec;
+        playerBody_.vel.y += (playerBody_.forceAccum.y * playerBody_.invMass - RigidBodyWorld::kGravityMps2) * dtSec;
+        playerBody_.vel.z += (playerBody_.forceAccum.z * playerBody_.invMass) * dtSec;
+
+        // Aerodynamic drag + parking hill hold
+        playerBody_.vel.x *= std::max(0.0, 1.0 - dtSec * 0.045);
+        playerBody_.vel.z *= std::max(0.0, 1.0 - dtSec * 0.045);
+
+        // Brake-never-reverses and hill-hold zero snap when brakes/park held near standstill
+        const double spdHoriz = std::hypot(playerBody_.vel.x, playerBody_.vel.z);
+        if ((playerBrakes_.parkingBrake || brake01 > 0.15) && spdHoriz < 0.22 && throttle01 < 0.05) {
+            playerBody_.vel.x = 0.0;
+            playerBody_.vel.z = 0.0;
+        }
+
+        double invI[9];
+        playerBody_.computeWorldInvInertia(invI);
+        playerBody_.angVel.x += (invI[0] * playerBody_.torqueAccum.x + invI[1] * playerBody_.torqueAccum.y + invI[2] * playerBody_.torqueAccum.z) * dtSec;
+        playerBody_.angVel.y += (invI[3] * playerBody_.torqueAccum.x + invI[4] * playerBody_.torqueAccum.y + invI[5] * playerBody_.torqueAccum.z) * dtSec;
+        playerBody_.angVel.z += (invI[6] * playerBody_.torqueAccum.x + invI[7] * playerBody_.torqueAccum.y + invI[8] * playerBody_.torqueAccum.z) * dtSec;
+
+        // Keep chassis pitch/roll stable while preserving genuine suspension & crosswind lean
+        const Vec3d upBody = playerBody_.orientation.rotate({0.0, 1.0, 0.0});
+        const double corrX = upBody.z * (-3.8);
+        const double corrZ = -upBody.x * (-3.8);
+        playerBody_.angVel.x = playerBody_.angVel.x * (1.0 - std::min(1.0, dtSec * 5.2)) + corrX * dtSec;
+        playerBody_.angVel.z = playerBody_.angVel.z * (1.0 - std::min(1.0, dtSec * 5.2)) + corrZ * dtSec;
+        playerBody_.angVel.y *= std::max(0.0, 1.0 - dtSec * 3.8);
+
+        playerBody_.pos.x = std::clamp(playerBody_.pos.x + playerBody_.vel.x * dtSec, -9900.0, 9900.0);
+        playerBody_.pos.y += playerBody_.vel.y * dtSec;
+        playerBody_.pos.z = std::clamp(playerBody_.pos.z + playerBody_.vel.z * dtSec, -9900.0, 9900.0);
+
+        const double wx = playerBody_.angVel.x, wy = playerBody_.angVel.y, wz = playerBody_.angVel.z;
+        const Quatd q = playerBody_.orientation;
+        Quatd nextQ{
+            q.x + 0.5 * (q.w * wx + q.y * wz - q.z * wy) * dtSec,
+            q.y + 0.5 * (q.w * wy - q.x * wz + q.z * wx) * dtSec,
+            q.z + 0.5 * (q.w * wz + q.x * wy - q.y * wx) * dtSec,
+            q.w + 0.5 * (-q.x * wx - q.y * wy - q.z * wz) * dtSec
+        };
+        playerBody_.orientation = nextQ.normalized();
+    }
+    playerBody_.forceAccum = {};
+    playerBody_.torqueAccum = {};
+
+    // 7. Urban Building / Foliage Trunk / Interactive Barrier collisions + Mechanical Wear
+    double pushX = 0.0, pushZ = 0.0;
+    const double preCollSpeed = std::hypot(playerBody_.vel.x, playerBody_.vel.z);
+    bool hitSolid = false;
+    if (urbanBuilder_.checkBuildingCollision(playerBody_.pos.x, playerBody_.pos.y - 1.45, playerBody_.pos.z, 2.2, pushX, pushZ)) {
+        playerBody_.pos.x += pushX; playerBody_.pos.z += pushZ;
+        playerBody_.vel.x *= 0.25; playerBody_.vel.z *= 0.25;
+        hitSolid = true;
+    }
+    if (foliageSystem_.checkTrunkCollision(playerBody_.pos.x, playerBody_.pos.y - 1.45, playerBody_.pos.z, 1.4, pushX, pushZ)) {
+        playerBody_.pos.x += pushX; playerBody_.pos.z += pushZ;
+        playerBody_.vel.x *= 0.45; playerBody_.vel.z *= 0.45;
+        hitSolid = true;
+    }
+    if (interactiveProps_.checkBarrierCollision(playerBody_.pos.x, playerBody_.pos.y - 1.45, playerBody_.pos.z, 1.8, pushX, pushZ)) {
+        playerBody_.pos.x += pushX; playerBody_.pos.z += pushZ;
+        playerBody_.vel.x *= 0.15; playerBody_.vel.z *= 0.15;
+        hitSolid = true;
+    }
+    if (hitSolid && preCollSpeed > 4.0) {
+        const double jImpulse = playerBody_.mass * preCollSpeed * 0.75;
+        MotoAndDamageSystem::registerImpact(playerDamage_, jImpulse, playerBody_.mass);
+    }
+
+    // Hard ground safety net beneath chassis
+    double minTireGroundY = 0.0;
+    int groundedWheels = 0;
+    for (const auto& ws : playerSuspension_.states) {
+        if (ws.inContact) {
+            minTireGroundY += ws.tireBottomY;
+            groundedWheels++;
+        }
+    }
+    if (groundedWheels > 0) {
+        const double avgTireBottom = minTireGroundY / groundedWheels;
+        targetY_ = avgTireBottom;
+    } else {
+        targetY_ = playerBody_.pos.y - playerBody_.halfExtents.y;
+    }
+
+    targetX_ = playerBody_.pos.x;
+    targetZ_ = playerBody_.pos.z;
+    const Vec3d finalFwd = playerBody_.orientation.rotate({1.0, 0.0, 0.0});
+    playerYawRad_ = std::atan2(-finalFwd.z, finalFwd.x);
+    speedMps_ = std::hypot(playerBody_.vel.x, playerBody_.vel.z);
+    (void)primarySurf;
 }
 
 } // namespace gwts

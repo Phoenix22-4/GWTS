@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <GLES3/gl3.h>
 
@@ -59,11 +60,13 @@ public:
 
     void registerTexture(const std::string& key, size_t bytes);
     void unregisterTexture(const std::string& key);
+    void resetBudget();
     size_t currentVramUsage() const { return currentVramBytes_; }
     bool isWithinBudget() const { return currentVramBytes_ <= kMaxVramBudgetBytes; }
 
 private:
     size_t currentVramBytes_ = 0;
+    std::unordered_map<std::string, size_t> trackedBytes_;
 };
 
 } // namespace gwts

@@ -264,6 +264,7 @@ void main() {
 
     const bool instanced = (featureMask & ShaderFeatures::INSTANCING) != 0;
     const bool isShadow = (featureMask & ShaderFeatures::SHADOW_DEPTH) != 0;
+    const bool isFoliage = (featureMask & ShaderFeatures::FOLIAGE_WIND) != 0;
     if (isShadow) {
         std::string s = "#version 300 es\nprecision highp float;\n"
                         "layout(location = 0) in vec3 aPos;\n";
@@ -273,6 +274,10 @@ void main() {
                  "layout(location = 4) in vec4 aModelCol2;\n"
                  "layout(location = 5) in vec4 aModelCol3;\n";
         } else {
+            if (isFoliage) {
+                s += "layout(location = 2) in vec4 aColorAndParam;\n"
+                     "uniform vec4 uWindParams;\n";
+            }
             s += "uniform mat4 uModel;\n";
         }
         s += "uniform mat4 uCascadeVP;\nvoid main() {\n";
@@ -281,12 +286,31 @@ void main() {
         } else {
             s += "    mat4 model = uModel;\n";
         }
-        s += "    gl_Position = uCascadeVP * (model * vec4(aPos, 1.0));\n}\n";
+        s += "    vec3 localPos = aPos;\n";
+        if (isFoliage && !instanced) {
+            s += "    float windFlex = aColorAndParam.w;\n"
+                 "    if (windFlex > 0.001) {\n"
+                 "        float wt = uWindParams.w;\n"
+                 "        float wSpd = max(uWindParams.z, 0.35);\n"
+                 "        vec2 wDir = normalize(uWindParams.xy + vec2(1e-4, 0.0));\n"
+                 "        vec2 pXZ = localPos.xz;\n"
+                 "        float p1 = pXZ.x * 0.14 + pXZ.y * 0.11 + wt * (1.8 + wSpd * 0.9);\n"
+                 "        float p2 = pXZ.x * 0.45 - pXZ.y * 0.37 + wt * (4.1 + wSpd * 1.4);\n"
+                 "        float sway = (sin(p1) * 0.70 + sin(p2) * 0.30) * wSpd * windFlex;\n"
+                 "        float crossSway = cos(p1 * 1.3 + p2 * 0.5) * 0.25 * wSpd * windFlex;\n"
+                 "        localPos.x += wDir.x * sway - wDir.y * crossSway;\n"
+                 "        localPos.z += wDir.y * sway + wDir.x * crossSway;\n"
+                 "        localPos.y -= abs(sway) * 0.08;\n"
+                 "    }\n";
+        }
+        s += "    gl_Position = uCascadeVP * (model * vec4(localPos, 1.0));\n}\n";
         return s;
     }
 
     const bool isWaterfall = (featureMask & ShaderFeatures::WATERFALL_FX) != 0;
-    const bool rich = isWaterfall || (featureMask & (ShaderFeatures::TERRAIN_TRIPLANAR | ShaderFeatures::SINGLE_LAYER_WATER | ShaderFeatures::ROAD_OR_RAIL)) != 0;
+    const bool isDecal = (featureMask & ShaderFeatures::DECAL_OVERLAY) != 0;
+    const bool rich = isWaterfall || isFoliage || isDecal ||
+                      (featureMask & (ShaderFeatures::TERRAIN_TRIPLANAR | ShaderFeatures::SINGLE_LAYER_WATER | ShaderFeatures::ROAD_OR_RAIL)) != 0;
     const bool isWater = (featureMask & ShaderFeatures::SINGLE_LAYER_WATER) != 0;
 
     std::string s = "#version 300 es\nprecision highp float;\n"
@@ -303,6 +327,9 @@ void main() {
         s += "layout(location = 2) in vec4 aColorAndParam;\nuniform mat4 uModel;\n";
     } else {
         s += "uniform mat4 uModel;\nuniform vec4 uColor;\n";
+    }
+    if (isFoliage) {
+        s += "uniform vec4 uWindParams;\n";
     }
     s += "layout(std140) uniform PerFrameUBO {\n"
          "    mat4 uViewProj;\n    vec4 uSunDirAndTime;\n    vec4 uFogColorAndDensity;\n    vec4 uCamOffsetAndPass;\n"
@@ -326,6 +353,23 @@ void main() {
              "    float w1 = sin(wXZ.x * 0.14 + t * 1.9) * cos(wXZ.y * 0.11 + t * 1.3);\n"
              "    float w2 = sin((wXZ.x + wXZ.y) * 0.27 - t * 2.4) * 0.45;\n"
              "    localPos.y += (w1 + w2) * waveAmp;\n";
+    } else if (isFoliage && !instanced) {
+        s += "    float windFlex = aColorAndParam.w;\n"
+             "    if (windFlex > 0.001) {\n"
+             "        float wt = uWindParams.w;\n"
+             "        float wSpd = max(uWindParams.z, 0.35);\n"
+             "        vec2 wDir = normalize(uWindParams.xy + vec2(1e-4, 0.0));\n"
+             "        vec4 wp0 = model * vec4(localPos, 1.0);\n"
+             "        vec2 wXZ = wp0.xz + uCamOffsetAndPass.xz;\n"
+             "        float p1 = wXZ.x * 0.14 + wXZ.y * 0.11 + wt * (1.8 + wSpd * 0.9);\n"
+             "        float p2 = wXZ.x * 0.45 - wXZ.y * 0.37 + wt * (4.1 + wSpd * 1.4);\n"
+             "        float gust = 0.65 + 0.35 * sin(wXZ.x * 0.025 + wXZ.y * 0.02 + wt * 0.75);\n"
+             "        float sway = (sin(p1) * 0.70 + sin(p2) * 0.30) * wSpd * gust * windFlex;\n"
+             "        float crossSway = cos(p1 * 1.3 + p2 * 0.5) * 0.25 * wSpd * windFlex;\n"
+             "        localPos.x += wDir.x * sway - wDir.y * crossSway;\n"
+             "        localPos.z += wDir.y * sway + wDir.x * crossSway;\n"
+             "        localPos.y -= abs(sway) * 0.08;\n"
+             "    }\n";
     }
     s += "    vec4 relPos = model * vec4(localPos, 1.0);\n"
          "    vWorldRelPos = relPos.xyz;\n"
@@ -592,6 +636,8 @@ void main() {
     const bool isTerrain = (featureMask & ShaderFeatures::TERRAIN_TRIPLANAR) != 0;
     const bool isWater   = (featureMask & ShaderFeatures::SINGLE_LAYER_WATER) != 0;
     const bool isRoad    = (featureMask & ShaderFeatures::ROAD_OR_RAIL) != 0;
+    const bool isFoliage = (featureMask & ShaderFeatures::FOLIAGE_WIND) != 0;
+    const bool isDecal   = (featureMask & ShaderFeatures::DECAL_OVERLAY) != 0;
     const bool farHaze   = (featureMask & ShaderFeatures::FAR_HORIZON_HAZE) != 0;
     const bool instanced = (featureMask & ShaderFeatures::INSTANCING) != 0;
 
@@ -741,6 +787,28 @@ float fbmTerrain(vec2 p) {
     clearCoat = max(clearCoat, iceMask * 0.92);
     float ao = clamp(0.60 + 0.40 * abs(N.y), 0.50, 1.0);
 )";
+    } else if (isFoliage) {
+        s += R"(    if (!gl_FrontFacing) N = -N;
+    float leafVar = valueNoise(worldAbs.xz * 0.85);
+    float isCanopy = step(0.01, vColor.w);
+    vec3 baseAlbedo = vColor.rgb * mix(0.92, 0.84 + 0.34 * leafVar, isCanopy);
+    float snowDust = smoothstep(0.28, 0.78, N.y) * clamp(uWiperParams.w * 1.1, 0.0, 0.85) * isCanopy;
+    baseAlbedo = mix(baseAlbedo, vec3(0.91, 0.95, 0.99), snowDust * 0.65);
+    float metallic = 0.02;
+    float rough = mix(0.84, 0.45, snowDust);
+    float clearCoat = uWeatherFx.x * 0.22;
+    float ao = mix(0.55, 0.78 + 0.22 * max(N.y, 0.0), isCanopy);
+)";
+    } else if (isDecal) {
+        s += R"(    float lumaD = dot(vColor.rgb, vec3(0.299, 0.587, 0.114));
+    float isPaint = step(0.32, lumaD);
+    vec3 baseAlbedo = vColor.rgb;
+    float metallic = 0.04;
+    float rough = mix(0.88, 0.40, isPaint);
+    rough = mix(rough, 0.14, uWeatherFx.x * 0.65);
+    float clearCoat = mix(0.10, 0.22, isPaint) + uWeatherFx.x * 0.55;
+    float ao = 0.85;
+)";
     } else {
         s += R"(    vec3 baseAlbedo = vColor.rgb;
     float metallic = 0.14;
@@ -783,8 +851,11 @@ float fbmTerrain(vec2 p) {
     // Night lit building windows emissive boost
     float nightFactor = clamp(uSkyMoodAndCloud.x, 0.0, 1.0);
 )";
-    if (!isTerrain && !isRoad) {
+    if (!isTerrain && !isRoad && !isFoliage && !isDecal) {
         s += "    lit += vec3(1.00, 0.84, 0.52) * (windowMask * nightFactor * 0.85);\n";
+    } else if (isFoliage) {
+        s += "    float leafSss = pow(max(dot(-V, sunDir), 0.0), 3.0) * step(0.01, vColor.w) * 0.35;\n"
+             "    lit += baseAlbedo * uSunColorAndShadow.rgb * (leafSss * sunAtten);\n";
     }
     s += R"(    // Task 03.07: Dynamic Height Fog + Mie Sun In-Scattering
     float fogScale = )";
@@ -794,9 +865,12 @@ float fbmTerrain(vec2 p) {
     float mieScatter = pow(max(dot(-V, sunDir), 0.0), 8.0) * uUnderwaterAndFog.y * clamp(sunDir.y * 3.0 + 0.1, 0.0, 1.0);
     vec3 fogRgb = uFogColorAndDensity.rgb + uSunColorAndShadow.rgb * (mieScatter * 0.22);
     vec3 finalRgb = mix(lit, fogRgb, fogAmount);
-    fragColor = vec4(finalRgb, 1.0);
-}
 )";
+    if (isDecal) {
+        s += "    fragColor = vec4(finalRgb, clamp(vColor.w, 0.05, 1.0));\n}\n";
+    } else {
+        s += "    fragColor = vec4(finalRgb, 1.0);\n}\n";
+    }
     return s;
 }
 
@@ -867,6 +941,9 @@ void NativeShaderCache::precacheAll() {
         ShaderFeatures::NATIVE_SLATE_UI,
         ShaderFeatures::SHADOW_DEPTH,
         ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::INSTANCING,
+        ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::FOLIAGE_WIND,
+        ShaderFeatures::FOLIAGE_WIND,
+        ShaderFeatures::DECAL_OVERLAY,
         ShaderFeatures::WEATHER_PARTICLES,
         ShaderFeatures::WATERFALL_FX,
         ShaderFeatures::MIRROR_BLIT

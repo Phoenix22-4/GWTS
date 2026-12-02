@@ -193,6 +193,14 @@ SlateHudLayout SlateHudLayout::compute(float viewportW, float viewportH, float d
     l.turnRightBtn = {l.zoomBtn.x - ctrlGap - ctrlS, ctrlY, ctrlS, ctrlS};
     l.turnLeftBtn  = {l.turnRightBtn.x - ctrlGap - ctrlS, ctrlY, ctrlS, ctrlS};
 
+    const float auxCtrlY = ctrlY - ctrlGap - dp(48.0f);
+    l.parkingBrakeBtn = {l.zoomBtn.x, auxCtrlY, dp(52.0f), dp(48.0f)};
+    l.retarderBtn     = {l.turnRightBtn.x, auxCtrlY, dp(52.0f), dp(48.0f)};
+
+    const float towW = std::min(dp(236.0f), usableW * 0.65f);
+    const float towH = dp(48.0f);
+    l.towRecoveryBtn = {mL + (usableW - towW) * 0.5f, l.compassTape.y + l.compassTape.h + dp(14.0f), towW, towH};
+
     // Profiler card below top-left badge
     const float profTop = wideTopBar ? (mT + badgeH + dp(10.0f)) : (btnRowY + btnH + dp(10.0f));
     const float profW = std::min(dp(304.0f), usableW);

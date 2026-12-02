@@ -97,10 +97,15 @@ void VehicleRegistry::generateParametricVehicleRig(TransportClass cls, GltfModel
     outModel.rootNodes.push_back(0);
     outModel.nodeNameToIndex[rootNode.name] = 0;
 
-    // Body node (ch_body)
+    // Body / Hull / Pelvis root sub-node
+    std::string bodyTag = "ch_body";
+    if (cls == TransportClass::FERRY_SHIP) bodyTag = "ch_hull";
+    else if (cls == TransportClass::HUMAN_PEDESTRIAN) bodyTag = "pelvis";
+
     GltfNode bodyNode{};
-    bodyNode.name = "ch_body";
+    bodyNode.name = bodyTag;
     bodyNode.translation[1] = spec.wheelRadiusM;
+    bodyNode.parentIndex = 0;
     bodyNode.computeLocalMatrix();
     const int bodyIdx = static_cast<int>(outModel.nodes.size());
     outModel.nodes.push_back(bodyNode);
@@ -126,7 +131,8 @@ void VehicleRegistry::generateParametricVehicleRig(TransportClass cls, GltfModel
         GltfVertex v{};
         v.pos[0] = pts[i][0]; v.pos[1] = pts[i][1]; v.pos[2] = pts[i][2];
         v.norm[1] = (i >= 4) ? 0.9f : -0.9f;
-        v.uv[0] = (i % 2); v.uv[1] = (i / 4);
+        v.uv[0] = static_cast<float>(i % 2);
+        v.uv[1] = static_cast<float>(i / 4);
         bodyPrim.vertices.push_back(v);
     }
     const uint32_t boxInds[36] = {
@@ -141,7 +147,7 @@ void VehicleRegistry::generateParametricVehicleRig(TransportClass cls, GltfModel
     outModel.meshes.push_back(bodyMesh);
     outModel.nodes[bodyIdx].meshIndex = 0;
 
-    // Add required tags (wheels, doors, wipers, steer wheel, hitch) as child nodes with verified pivots
+    // Add required tags (wheels, doors, wipers, steer wheel, hitch, bogies, ship deck, human limbs)
     const float wbHalf = spec.wheelBaseM * 0.5f;
     const float twHalf = spec.trackWidthM * 0.5f;
     const float wr = spec.wheelRadiusM;
@@ -149,10 +155,11 @@ void VehicleRegistry::generateParametricVehicleRig(TransportClass cls, GltfModel
     auto addTaggedChild = [&](const std::string& tag, float tx, float ty, float tz) {
         GltfNode child{};
         child.name = tag;
+        child.parentIndex = bodyIdx;
         child.translation[0] = tx; child.translation[1] = ty; child.translation[2] = tz;
         child.computeLocalMatrix();
         const int childIdx = static_cast<int>(outModel.nodes.size());
-        outModel.nodes.push_back(childIdx);
+        outModel.nodes.push_back(child);
         outModel.nodes[bodyIdx].children.push_back(childIdx);
         outModel.nodeNameToIndex[tag] = childIdx;
     };
@@ -164,14 +171,33 @@ void VehicleRegistry::generateParametricVehicleRig(TransportClass cls, GltfModel
         else if (tag == "wheel_fr") addTaggedChild(tag, twHalf, 0.0f, wbHalf);
         else if (tag == "wheel_rl") addTaggedChild(tag, -twHalf, 0.0f, -wbHalf);
         else if (tag == "wheel_rr") addTaggedChild(tag, twHalf, 0.0f, -wbHalf);
+        else if (tag == "wheel_front") addTaggedChild(tag, 0.0f, 0.0f, wbHalf);
+        else if (tag == "wheel_rear") addTaggedChild(tag, 0.0f, 0.0f, -wbHalf);
+        else if (tag == "steer_fork") addTaggedChild(tag, 0.0f, wr + 0.55f, wbHalf * 0.85f);
+        else if (tag == "bogie_front") addTaggedChild(tag, 0.0f, 0.0f, wbHalf);
+        else if (tag == "bogie_rear") addTaggedChild(tag, 0.0f, 0.0f, -wbHalf);
+        else if (tag == "pantograph") addTaggedChild(tag, 0.0f, hh + 0.1f, -wbHalf * 0.5f);
         else if (tag == "door_fl") addTaggedChild(tag, -hw, wr + 0.4f, wbHalf * 0.5f);
         else if (tag == "door_fr") addTaggedChild(tag, hw, wr + 0.4f, wbHalf * 0.5f);
+        else if (tag == "door_pass_front") addTaggedChild(tag, hw, wr + 0.35f, wbHalf * 0.8f);
+        else if (tag == "door_pass_mid") addTaggedChild(tag, hw, wr + 0.35f, 0.0f);
         else if (tag == "door_rear") addTaggedChild(tag, 0.0f, wr + 0.5f, -hl);
         else if (tag == "wiper_l") addTaggedChild(tag, -0.45f, wr + 1.25f, wbHalf * 0.8f);
         else if (tag == "wiper_r") addTaggedChild(tag, 0.25f, wr + 1.25f, wbHalf * 0.8f);
         else if (tag == "steer_wheel") addTaggedChild(tag, -0.55f, wr + 1.1f, wbHalf * 0.6f);
         else if (tag == "cab_interior") addTaggedChild(tag, 0.0f, wr + 0.8f, wbHalf * 0.4f);
         else if (tag == "hitch_pin" || tag == "king_pin") addTaggedChild(tag, 0.0f, wr + 0.65f, spec.hitchPinOffsetZ);
+        else if (tag == "bridge_deck") addTaggedChild(tag, 0.0f, hh * 0.72f, -hl * 0.25f);
+        else if (tag == "ramp_bow") addTaggedChild(tag, 0.0f, 2.4f, hl);
+        else if (tag == "ramp_stern") addTaggedChild(tag, 0.0f, 2.4f, -hl);
+        else if (tag == "radar_mast") addTaggedChild(tag, 0.0f, hh, -hl * 0.2f);
+        else if (tag == "spine") addTaggedChild(tag, 0.0f, 0.25f, 0.0f);
+        else if (tag == "neck") addTaggedChild(tag, 0.0f, 0.55f, 0.0f);
+        else if (tag == "head") addTaggedChild(tag, 0.0f, 0.72f, 0.0f);
+        else if (tag == "leg_l") addTaggedChild(tag, -0.11f, 0.0f, 0.0f);
+        else if (tag == "leg_r") addTaggedChild(tag, 0.11f, 0.0f, 0.0f);
+        else if (tag == "arm_l") addTaggedChild(tag, -0.24f, 0.48f, 0.0f);
+        else if (tag == "arm_r") addTaggedChild(tag, 0.24f, 0.48f, 0.0f);
         else addTaggedChild(tag, 0.0f, wr, 0.0f);
     }
 

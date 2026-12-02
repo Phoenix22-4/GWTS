@@ -1,17 +1,40 @@
 #pragma once
 
+#include "gwts_asset_budget.hpp"
 #include "gwts_atmosphere.hpp"
+#include "gwts_braking.hpp"
+#include "gwts_buoyancy.hpp"
 #include "gwts_cloud_layer.hpp"
+#include "gwts_crosswind.hpp"
+#include "gwts_decals.hpp"
+#include "gwts_flight_dynamics.hpp"
+#include "gwts_foliage.hpp"
+#include "gwts_gltf_loader.hpp"
+#include "gwts_interactive_props.hpp"
+#include "gwts_ktx2_loader.hpp"
 #include "gwts_light_cluster.hpp"
 #include "gwts_math.hpp"
+#include "gwts_meshlet_asset.hpp"
 #include "gwts_mirror_renderer.hpp"
+#include "gwts_moto_damage.hpp"
+#include "gwts_narrowphase.hpp"
 #include "gwts_pbr_post.hpp"
+#include "gwts_physics_rb.hpp"
+#include "gwts_power_grid.hpp"
+#include "gwts_powertrain.hpp"
 #include "gwts_shadow_csm.hpp"
 #include "gwts_sky_atmosphere.hpp"
 #include "gwts_skybounce_gi.hpp"
 #include "gwts_slate_hud.hpp"
 #include "gwts_spatial.hpp"
+#include "gwts_street_furniture.hpp"
+#include "gwts_suspension.hpp"
 #include "gwts_time_of_day.hpp"
+#include "gwts_tire_model.hpp"
+#include "gwts_trailer_coupling.hpp"
+#include "gwts_train_dynamics.hpp"
+#include "gwts_urban_builder.hpp"
+#include "gwts_vehicle_registry.hpp"
 #include "gwts_virtual_geo.hpp"
 #include "gwts_waterfall_fx.hpp"
 #include "gwts_weather.hpp"
@@ -41,6 +64,8 @@ constexpr int32_t SHADOW_DEPTH       = 1 << 9;
 constexpr int32_t WEATHER_PARTICLES  = 1 << 10;
 constexpr int32_t WATERFALL_FX       = 1 << 11;
 constexpr int32_t MIRROR_BLIT        = 1 << 12;
+constexpr int32_t FOLIAGE_WIND       = 1 << 13;
+constexpr int32_t DECAL_OVERLAY      = 1 << 14;
 } // namespace ShaderFeatures
 
 namespace InputActionType {
@@ -214,6 +239,14 @@ struct NativeTelemetrySnapshot {
     char surfaceName[32] = "ASPHALT_DRY";
     char regionName[48] = "Metro Central";
     char qualityTierLabel[48] = "Native C++20 Mali-G57 60FPS";
+    float airPressureBar = 9.2f;
+    bool absActive = false;
+    int32_t retarderStage = 0;
+    bool parkingBrake = false;
+    float engineRpm = 600.0f;
+    int32_t currentGear = 1;
+    bool needsTowRecovery = false;
+    float engineHealth = 1.0f;
 };
 
 class GwtsNativeEngine {
@@ -242,8 +275,11 @@ private:
         double cellOriginX = 0.0;
         double cellOriginZ = 0.0;
         NativeGpuMesh terrainMesh, waterMesh, roadMesh, railMesh, structMesh, airportMesh, seaportMesh;
+        NativeGpuMesh buildingMesh, foliageMesh, powerGridMesh, furnitureMesh, interactiveMesh, decalMesh;
         bool hasTerrain = false, hasWater = false, hasRoad = false, hasRail = false;
         bool hasStruct = false, hasAirport = false, hasSeaport = false;
+        bool hasBuilding = false, hasFoliage = false, hasPowerGrid = false;
+        bool hasFurniture = false, hasInteractive = false, hasDecal = false;
         int64_t lastUsedFrame = 0;
 
         void release();
@@ -274,6 +310,41 @@ private:
     WetnessAndWiperSystem wetnessFx_;
     SideMirrorRenderer sideMirrorRenderer_;
     WaterfallAndUnderwaterFx waterfallFx_;
+
+    // Phase 04: European Urban City, Foliage Wind, Power Grid, Street Furniture, Props & Road Decals
+    UrbanBuilder urbanBuilder_;
+    FoliageSystem foliageSystem_;
+    PowerGridSystem powerGrid_;
+    StreetFurnitureSystem streetFurniture_;
+    InteractivePropsSystem interactiveProps_;
+    DecalSystem decalSystem_;
+
+    // Phase 05: Chaos-grade 6-DOF Rigid Body, Suspension, Pacejka Tire, Powertrain, Braking, Buoyancy & Crosswind
+    RigidBody playerBody_{};
+    VehicleSuspensionSystem playerSuspension_;
+    PowertrainProfile playerPowertrainProf_{};
+    PowertrainState playerPowertrain_{};
+    BrakeSystemState playerBrakes_{};
+    HydroProfile playerHydroProf_{};
+    HydroState playerHydro_{};
+    VehicleDamageState playerDamage_{};
+    CrosswindSample playerCrosswind_{};
+    bool crosswindsEnabled_ = true;
+    float simWheelDust_ = 0.0f;
+    float simWheelSnowSpray_ = 0.0f;
+    double lastGoodRoadX_ = 0.0;
+    double lastGoodRoadZ_ = 140.0;
+    bool playerPhysicsInitialized_ = false;
+
+    float dynamicPropsRefreshTimer_ = 0.0f;
+    size_t lastSkidCount_ = 0;
+    double prevSkidX_ = 0.0;
+    double prevSkidZ_ = 140.0;
+    bool prevSkidValid_ = false;
+    double prevSpeedMps_ = 0.0;
+    float simWindDirX_ = 0.85f;
+    float simWindDirZ_ = 0.52f;
+    float simWindSpeed_ = 1.6f;
 
     std::array<InstanceBatcher, 4> nearBatchers_{
         InstanceBatcher(1024), InstanceBatcher(1024), InstanceBatcher(1024), InstanceBatcher(1024)
@@ -336,6 +407,8 @@ private:
     GLint locSkyRight_ = -1, locSkyUp_ = -1, locSkyFwd_ = -1;
     GLint locFarModel_ = -1, locTerrainModel_ = -1, locRoadModel_ = -1, locWaterModel_ = -1;
     GLint locShadowModel_ = -1, locShadowInstVP_ = -1, locShadowMeshVP_ = -1;
+    GLint locFoliageModel_ = -1, locWindParams_ = -1, locDecalModel_ = -1;
+    GLint locShadowFoliageModel_ = -1, locShadowFoliageVP_ = -1, locShadowFoliageWind_ = -1;
     GLint locMirrorTex_ = -1, locMirrorRect_ = -1;
     GLint locSlateViewport_ = -1;
     GLint locSlateFontTex_ = -1;
@@ -369,6 +442,7 @@ private:
     void refreshHudLayout();
     void updateActiveCellsAndUpload(double camX, double camZ, int64_t frameStamp, int maxUploads);
     void buildAndUploadCell(CellGpuBundle& bundle, int cx, int cz, int64_t key, int64_t frameStamp);
+    void refreshCenterCellDynamicMeshes(double camX, double camZ, bool refreshInteractives, bool refreshDecals);
     void bindSceneLightingTextures();
     void updateLightingAndEnvironment(double dtSec, double camX, double camY, double camZ,
                                       const EphemerisState& ephem, const HeightFogProfile& fogProf,
@@ -380,6 +454,10 @@ private:
     void renderWingMirrorOverlays();
     void renderFarPass(int32_t* outStats);
     void renderNearPass(int64_t frameStamp, float offX, float offY, float offZ, int32_t* outStats);
+    void initPlayerPhysicsAt(double x, double groundY, double z, double yawRad);
+    void recoverSubmergedPlayerVehicle();
+    void stepPlayerPhysics(double dtSec);
+    void buildPlayerRigModelMatrix(float offX, float offY, float offZ, float out16[16]) const;
     void evaluateGroundedProps(float projY);
     void handleTouchDown(int32_t pointerId, float x, float y);
     void handleTouchMove(int32_t pointerId, float x, float y);

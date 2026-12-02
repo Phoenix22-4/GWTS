@@ -207,8 +207,44 @@ void testDemTunnelsRoadsAndBridges() {
         }
     }
 
-    std::printf("[PASS] European DEM (513x513), Tunnel Massif & Portals, Catmull-Rom Roads (maxGrade=%.2f%%), Bridges, Rail, Grounded Props (%zu)\n",
-                world.roadNetwork.maxGradePercent, props.size());
+    // 6. Verify real-world city planning, grade-separation & junction alignment (zero climbing overlap!)
+    assert(!world.roadNetwork.junctions.empty());
+    RoadSample surfAtOrigin;
+    assert(world.roadNetwork.sampleRoadAt(0.0, 0.0, surfAtOrigin, true));
+    assert(surfAtOrigin.onRoadSurface && !surfAtOrigin.isBridge);
+    RoadSample overpassAtOrigin;
+    assert(world.roadNetwork.sampleRoadAt(0.0, 0.0, overpassAtOrigin, false));
+    assert(overpassAtOrigin.isBridge && overpassAtOrigin.roadDeckY - surfAtOrigin.roadDeckY > 6.5);
+
+    for (const auto& junc : world.roadNetwork.junctions) {
+        assert(junc.approachAnglesRad.size() >= 3);
+        const double ang = junc.approachAnglesRad[0];
+        const double px = junc.x + std::cos(ang) * (junc.radiusM * 0.72);
+        const double pz = junc.z + std::sin(ang) * (junc.radiusM * 0.72);
+        RoadSample jr;
+        if (world.roadNetwork.sampleRoadAt(px, pz, jr, true)) {
+            assert(std::abs(jr.roadDeckY - junc.y) < (junc.isRoundabout ? 1.2 : 0.6));
+        }
+    }
+
+    // 7. Verify authoritative RoadIntersectionSolver invariants:
+    // zero surface overlaps, enforced minimum spacing, resolved T-junctions & highway off-ramp gores!
+    const auto& rss = world.roadNetwork.solverStats;
+    std::printf("[INFO] RoadIntersectionSolver: %d junctions (%d T-junc, %d 4-way, %d rbt, %d ramp gores), trimmed=%d, removedDup=%d, minSpacing=%.1fm, spacingViol=%d, overlaps=%d\n",
+                rss.junctionCount, rss.tJunctionCount, rss.fourWayCount, rss.roundaboutCount,
+                rss.rampGoreCount, rss.trimmedSegmentsCount, rss.removedOverlapSegmentsCount,
+                rss.enforcedMinSpacingM, rss.spacingViolationCount, rss.remainingSurfaceOverlapCount);
+    std::fflush(stdout);
+    assert(rss.junctionCount >= 60);
+    assert(rss.tJunctionCount >= 4);
+    assert(rss.rampGoreCount >= 4);
+    assert(rss.trimmedSegmentsCount > 50);
+    assert(rss.spacingViolationCount == 0);
+    assert(rss.enforcedMinSpacingM >= 95.0);
+    assert(rss.remainingSurfaceOverlapCount == 0);
+
+    std::printf("[PASS] European DEM (513x513), Tunnel Massif & Portals, Catmull-Rom Roads (maxGrade=%.2f%%), Bridges, Rail, Junctions (%zu), Grounded Props (%zu)\n",
+                world.roadNetwork.maxGradePercent, world.roadNetwork.junctions.size(), props.size());
 }
 
 void testSlateHudLayouts() {

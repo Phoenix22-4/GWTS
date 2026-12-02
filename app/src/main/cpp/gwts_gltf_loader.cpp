@@ -200,7 +200,7 @@ void GltfModel::computeModelBounds(float outMin[3], float outMax[3]) const {
 
 void GltfModel::traverseWorldMatrix(int nodeIdx, const float parentWorld[16]) {
     auto& n = nodes[nodeIdx];
-    Mat4f::multiply(parentWorld, n.localMatrix, n.worldMatrix);
+    Mat4f::multiply(n.worldMatrix, parentWorld, n.localMatrix);
     for (int childIdx : n.children) {
         traverseWorldMatrix(childIdx, n.worldMatrix);
     }
@@ -208,7 +208,7 @@ void GltfModel::traverseWorldMatrix(int nodeIdx, const float parentWorld[16]) {
 
 void GltfModel::updateWorldTransforms() {
     float identity[16];
-    Mat4f::identity(identity);
+    Mat4f::setIdentity(identity);
     for (int root : rootNodes) {
         traverseWorldMatrix(root, identity);
     }

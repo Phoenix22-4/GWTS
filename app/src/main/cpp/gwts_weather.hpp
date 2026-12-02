@@ -18,6 +18,7 @@ struct WeatherState {
     float windZ = 1.8f;
     float blackIceMask = 0.0f;
     float wheelDustIntensity = 0.0f;
+    float snowSprayIntensity = 0.0f;
 };
 
 struct WeatherParticleVertex {
@@ -49,6 +50,8 @@ public:
 
     // Computes physical black-ice glaze mask [0..1] on freezing Alpine passes & shaded bridges
     static float computeBlackIceMask(double wy, float ambientTempC, float wetness, bool onBridge, bool inTunnel);
+
+    void setTireSurfaceParticles(float dustIntensity, float snowSprayIntensity);
 
     const WeatherState& state() const { return state_; }
     int activeParticleCount() const { return static_cast<int>(particles_.size()); }

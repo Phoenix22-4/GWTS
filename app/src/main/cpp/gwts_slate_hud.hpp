@@ -72,6 +72,9 @@ struct SlateHudLayout {
     HudRect turnLeftBtn;
     HudRect turnRightBtn;
     HudRect zoomBtn;
+    HudRect parkingBrakeBtn;
+    HudRect retarderBtn;
+    HudRect towRecoveryBtn;
 
     static SlateHudLayout compute(float viewportW, float viewportH, float density,
                                   float insetL, float insetT, float insetR, float insetB);

@@ -1,4 +1,5 @@
 #include "gwts_world.hpp"
+#include "gwts_road_solver.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -619,7 +620,7 @@ TunnelAndBridgeManager::TunnelAndBridgeManager() {
         bridges.push_back(b);
     };
     addBridge("metro_river_viaduct", 0.0, 48.0, 1980.0, 0.0, 48.0, 2260.0, 13.5, 70.0, true);
-    addBridge("m1_metro_overpass", 0.0, 20.8, -140.0, 0.0, 20.8, 140.0, 11.0, 70.0, false);
+    addBridge("e50_metro_overpass", -100.0, 21.8, 0.0, 300.0, 21.8, 0.0, 11.0, 80.0, false);
     addBridge("coastal_estuary_causeway", -5960.0, 26.0, 1380.0, -5960.0, 26.0, 1620.0, 10.5, 80.0, false);
     addBridge("e50_east_river_bridge", 1200.0, 70.0, 2240.0, 1200.0, 70.0, 2520.0, 13.5, 70.0, true);
     addBridge("orbital_west_estuary_bridge", -5600.0, 28.0, 1360.0, -5600.0, 28.0, 1680.0, 13.5, 100.0, false);
@@ -845,6 +846,9 @@ const RoadTierSpec& roadTierSpec(RoadTier t) {
 
 void RoadNetwork::build(const ContinentalTerrainWorld& world) {
     segments.clear();
+    junctions.clear();
+    rampGores.clear();
+    solverStats = {};
     hubNodes.clear();
     buckets_.assign(kGridCells * kGridCells, {});
     totalCenterlineKm = 0.0;
@@ -858,10 +862,55 @@ void RoadNetwork::build(const ContinentalTerrainWorld& world) {
     hubNodes["AlpineGateway"] = {4000.0, 3000.0};
     hubNodes["AlpineHighPass"] = {6200.0, 6200.0};
 
+    auto sampleGroundY = [&](double px, double pz) -> double {
+        const double raw = world.sampleBasePlusHydrology(px, pz);
+        return (px < -5850.0) ? std::max(raw, 2.4) : std::max(raw, 3.2);
+    };
+    auto addSegmentsToBuckets = [&](size_t startIdx) {
+        for (size_t i = startIdx; i < segments.size(); ++i) {
+            const auto& s = segments[i];
+            const auto& spec = roadTierSpec(s.tier);
+            const double margin = spec.halfWidthM + spec.shoulderM + kEmbankmentSkirtM + 4.0;
+            const int minCx = std::clamp(static_cast<int>(((std::min(s.x0, s.x1) - margin) - kGridMin) / kBucketCellM), 0, kGridCells - 1);
+            const int maxCx = std::clamp(static_cast<int>(((std::max(s.x0, s.x1) + margin) - kGridMin) / kBucketCellM), 0, kGridCells - 1);
+            const int minCz = std::clamp(static_cast<int>(((std::min(s.z0, s.z1) - margin) - kGridMin) / kBucketCellM), 0, kGridCells - 1);
+            const int maxCz = std::clamp(static_cast<int>(((std::max(s.z0, s.z1) + margin) - kGridMin) / kBucketCellM), 0, kGridCells - 1);
+            for (int cz = minCz; cz <= maxCz; ++cz) {
+                for (int cx = minCx; cx <= maxCx; ++cx) {
+                    buckets_[cz * kGridCells + cx].push_back(static_cast<int32_t>(i));
+                }
+            }
+        }
+    };
+
+    // 1. Primary Motorways & Arterials (E50 aligned E-W along Z=0 inside Metro, grade-separated over M1 & Rail)
+    const double yWestRing  = sampleGroundY(-1350.0, 0.0);
+    const double yEastRing  = sampleGroundY( 1350.0, 0.0);
+    const double yRampWest  = sampleGroundY(-300.0,  0.0);
+    const double yRampEast  = sampleGroundY( 430.0,  0.0);
+
     addSplineRoute("E50_TransEurope_West", RoadTier::MOTORWAY, {
         {-5960.0,-100.0},{-4800.0,-900.0},{-3500.0,-2200.0},{-2400.0,-3000.0},
-        {-1100.0,-1400.0},{0.0,0.0},{900.0,950.0},{1200.0,1750.0},{1200.0,2240.0}
-    }, world, false, 0.0, true, 70.0, 22.0);
+        {-1600.0,-1500.0},{-1350.0,0.0}
+    }, world, false, 0.0, true, yWestRing, 24.0);
+    addSplineRoute("E50_Metro_WestGround", RoadTier::MOTORWAY, {
+        {-1350.0,0.0},{-840.0,0.0},{-630.0,0.0},{-300.0,0.0}
+    }, world, true, yWestRing, true, yRampWest, 22.0);
+    addExplicitElevRoute("E50_Metro_WestRamp", RoadTier::MOTORWAY, {
+        {-300.0, yRampWest, 0.0}, {-100.0, 21.8, 0.0}
+    }, false, false, 20.0);
+    addExplicitElevRoute("E50_Metro_Overpass", RoadTier::MOTORWAY, {
+        {-100.0, 21.8, 0.0}, {300.0, 21.8, 0.0}
+    }, true, false, 20.0);
+    addExplicitElevRoute("E50_Metro_EastRamp", RoadTier::MOTORWAY, {
+        {300.0, 21.8, 0.0}, {430.0, yRampEast, 0.0}
+    }, false, false, 20.0);
+    addSplineRoute("E50_Metro_EastGround", RoadTier::MOTORWAY, {
+        {430.0,0.0},{630.0,0.0},{840.0,0.0},{1350.0,0.0}
+    }, world, true, yRampEast, true, yEastRing, 22.0);
+    addSplineRoute("E50_Logistics_Approach", RoadTier::MOTORWAY, {
+        {1350.0,0.0},{1200.0,1200.0},{1200.0,1750.0},{1200.0,2240.0}
+    }, world, true, yEastRing, true, 70.0, 22.0);
     addExplicitElevRoute("E50_EastRiverBridge", RoadTier::MOTORWAY, {{1200.0,70.0,2240.0},{1200.0,70.0,2520.0}}, true, false, 20.0);
     addSplineRoute("E50_TransEurope", RoadTier::MOTORWAY, {
         {1200.0,2520.0},{1600.0,3050.0},{2400.0,3950.0},{3300.0,4900.0},{4050.0,5850.0},{4420.0,6200.0},{4600.0,6200.0}
@@ -871,7 +920,9 @@ void RoadNetwork::build(const ContinentalTerrainWorld& world) {
         {5800.0,6200.0},{6150.0,6220.0},{6700.0,6400.0},{7700.0,7200.0},{8400.0,8200.0}
     }, world, true, 468.0, false, 0.0, 22.0);
 
-    addSplineRoute("M1_North", RoadTier::MOTORWAY, {{0.0,-8200.0},{0.0,-4500.0},{0.0,-1200.0},{0.0,0.0},{0.0,1980.0}}, world, false, 0.0, true, 48.0, 22.0);
+    addSplineRoute("M1_North", RoadTier::MOTORWAY, {
+        {0.0,-8200.0},{0.0,-4500.0},{0.0,-1350.0},{0.0,-420.0},{0.0,0.0},{0.0,420.0},{0.0,1350.0},{0.0,1980.0}
+    }, world, false, 0.0, true, 48.0, 22.0);
     addExplicitElevRoute("M1_RiverViaduct", RoadTier::MOTORWAY, {{0.0,48.0,1980.0},{0.0,48.0,2260.0}}, true, false, 20.0);
     addSplineRoute("M1_South", RoadTier::MOTORWAY, {{0.0,2260.0},{0.0,4500.0},{0.0,8200.0}}, world, true, 48.0, false, 0.0, 22.0);
 
@@ -890,24 +941,163 @@ void RoadNetwork::build(const ContinentalTerrainWorld& world) {
     }, world, true, 112.0, true, 28.0, 28.0);
     addExplicitElevRoute("Orbital_WestBridge", RoadTier::MOTORWAY, {{-5600.0,28.0,1680.0},{-5600.0,28.0,1360.0}}, true, false, 20.0);
 
-    std::vector<std::pair<double, double>> innerRing;
-    innerRing.reserve(25);
-    for (int i = 0; i <= 24; ++i) {
-        const double ang = i * (2.0 * kPi / 24.0);
-        innerRing.emplace_back(std::cos(ang) * 1150.0, std::sin(ang) * 1150.0);
-    }
-    addSplineRoute("Metro_Ring", RoadTier::ARTERIAL, innerRing, world, false, 0.0, false, 0.0, 22.0);
+    // Index primary motorways so we can query exact highway elevation at every Metro ring/street junction
+    addSegmentsToBuckets(0);
+    auto sampleSpineY = [&](double px, double pz) -> double {
+        RoadSample rs;
+        if (sampleRoadAt(px, pz, rs, true)) return rs.roadDeckY;
+        return sampleGroundY(px, pz);
+    };
 
-    for (int k = -4; k <= 4; ++k) {
-        const double offset = k * 210.0;
-        if (std::abs(offset) > 10.0) {
-            addSplineRoute("Metro_EW", RoadTier::CITY_STREET, {{-900.0, offset}, {900.0, offset}}, world, false, 0.0, false, 0.0, 25.0);
-            addSplineRoute("Metro_NS", RoadTier::CITY_STREET, {{offset, -900.0}, {offset, 900.0}}, world, false, 0.0, false, 0.0, 25.0);
+    const double ringWestY  = sampleSpineY(-1350.0, 0.0);
+    const double ringEastY  = sampleSpineY( 1350.0, 0.0);
+    const double ringNorthY = sampleSpineY(0.0, -1350.0);
+    const double ringSouthY = sampleSpineY(0.0,  1350.0);
+
+    // Metro Orbital Ring (4 quadrants pinned seamlessly to the 4 cardinal motorway roundabouts!)
+    const size_t ringStartIdx = segments.size();
+    auto buildRingQuarter = [&](double a0, double a1, double yStart, double yEnd) {
+        std::vector<std::pair<double, double>> qPts;
+        qPts.reserve(9);
+        for (int i = 0; i <= 8; ++i) {
+            const double ang = a0 + (a1 - a0) * (static_cast<double>(i) / 8.0);
+            qPts.emplace_back(std::cos(ang) * 1350.0, std::sin(ang) * 1350.0);
+        }
+        addSplineRoute("Metro_Ring", RoadTier::ARTERIAL, qPts, world, true, yStart, true, yEnd, 22.0);
+    };
+    buildRingQuarter(0.0,        kPi * 0.5, ringEastY,  ringSouthY);
+    buildRingQuarter(kPi * 0.5,  kPi,       ringSouthY, ringWestY);
+    buildRingQuarter(kPi,        kPi * 1.5, ringWestY,  ringNorthY);
+    buildRingQuarter(kPi * 1.5,  kPi * 2.0, ringNorthY, ringEastY);
+    addSegmentsToBuckets(ringStartIdx);
+
+    // 2. Authoritative Road Junction Registry (Flat intersection aprons matching connected roads)
+    // Metro 210m Urban Grid: ix, iz in {-4..4}
+    std::array<std::array<int32_t, 9>, 9> gridJuncIdx{};
+    for (auto& row : gridJuncIdx) row.fill(-1);
+
+    for (int iz = -4; iz <= 4; ++iz) {
+        for (int ix = -4; ix <= 4; ++ix) {
+            const double gx = ix * 210.0;
+            const double gz = iz * 210.0;
+            // (0,0) is grade-separated M1 under E50 viaduct; (±210,0) & (±420,0) lie in E50 interchange ramp corridor
+            if (iz == 0 && std::abs(ix) <= 2) continue;
+
+            RoadJunction j{};
+            j.id = static_cast<int32_t>(junctions.size());
+            j.x = gx;
+            j.z = gz;
+            if (ix == 0) {
+                j.name = "M1_Metro_Junc";
+                j.y = sampleSpineY(gx, gz);
+                j.radiusM = 17.5;
+                j.primaryTier = RoadTier::MOTORWAY;
+                j.kind = RoadJunctionKind::FOUR_WAY;
+                j.isSignalized = true;
+                j.approachAnglesRad = {0.0, kPi * 0.5, kPi, kPi * 1.5};
+            } else if (iz == 0) {
+                j.name = "E50_Metro_Junc";
+                j.y = sampleSpineY(gx, gz);
+                j.radiusM = 17.5;
+                j.primaryTier = RoadTier::MOTORWAY;
+                j.kind = RoadJunctionKind::FOUR_WAY;
+                j.isSignalized = true;
+                j.approachAnglesRad = {0.0, kPi * 0.5, kPi, kPi * 1.5};
+            } else {
+                j.name = "Metro_Street_Junc";
+                j.y = sampleGroundY(gx, gz);
+                j.radiusM = 13.5;
+                j.primaryTier = RoadTier::CITY_STREET;
+                const bool isTJunc = (std::abs(ix) == 2 && std::abs(iz) == 1);
+                j.kind = isTJunc ? RoadJunctionKind::T_JUNCTION : RoadJunctionKind::FOUR_WAY;
+                j.isSignalized = (std::abs(ix) <= 3 && std::abs(iz) <= 3);
+                if (ix == -2 || ix == 2) {
+                    if (iz == -1) j.approachAnglesRad = {0.0, kPi, kPi * 1.5};
+                    else if (iz == 1) j.approachAnglesRad = {0.0, kPi * 0.5, kPi};
+                    else j.approachAnglesRad = {0.0, kPi * 0.5, kPi, kPi * 1.5};
+                } else {
+                    j.approachAnglesRad = {0.0, kPi * 0.5, kPi, kPi * 1.5};
+                }
+            }
+            gridJuncIdx[iz + 4][ix + 4] = static_cast<int32_t>(junctions.size());
+            junctions.push_back(j);
         }
     }
 
-    addSplineRoute("Airport_Connector", RoadTier::ARTERIAL, {{-2400.0,-3000.0},{-2400.0,-3300.0}}, world, false, 0.0, true, HubAirport::kElevationY, 22.0);
-    addSplineRoute("South_Foothill_Link", RoadTier::ARTERIAL, {{1200.0,1200.0},{2600.0,2000.0},{4000.0,3000.0}}, world, false, 0.0, false, 0.0, 28.0);
+    auto registerHubJunction = [&](const std::string& name, double x, double z, double y, double rad,
+                                   RoadTier tier, RoadJunctionKind kind, bool sig, bool rbt, std::vector<double> angles) {
+        RoadJunction j{};
+        j.id = static_cast<int32_t>(junctions.size());
+        j.name = name;
+        j.x = x; j.y = y; j.z = z;
+        j.radiusM = rad;
+        j.primaryTier = tier;
+        j.kind = kind;
+        j.isSignalized = sig;
+        j.isRoundabout = rbt;
+        j.approachAnglesRad = std::move(angles);
+        junctions.push_back(j);
+    };
+    registerHubJunction("Metro_Ring_East_Rbt",  1350.0,     0.0, ringEastY,  24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
+    registerHubJunction("Metro_Ring_West_Rbt", -1350.0,     0.0, ringWestY,  24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
+    registerHubJunction("Metro_Ring_South_Rbt",    0.0,  1350.0, ringSouthY, 24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
+    registerHubJunction("Metro_Ring_North_Rbt",    0.0, -1350.0, ringNorthY, 24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
+    registerHubJunction("Seaport_Hub_Rbt",     -5960.0,  -100.0, sampleSpineY(-5960.0, -100.0), 24.0, RoadTier::ARTERIAL, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi * 1.5});
+    registerHubJunction("Airport_Exit_Junc",   -2400.0, -3000.0, sampleSpineY(-2400.0, -3000.0), 20.0, RoadTier::ARTERIAL, RoadJunctionKind::T_JUNCTION, true, false, {0.0, kPi, kPi * 1.5});
+    registerHubJunction("Logistics_Park_Junc",  1200.0,  1200.0, sampleSpineY( 1200.0,  1200.0), 22.0, RoadTier::ARTERIAL, RoadJunctionKind::T_JUNCTION, true, false, {0.0, kPi * 0.5, kPi * 1.5});
+    registerHubJunction("Farmland_M1_Rbt",         0.0,  3600.0, sampleSpineY(0.0, 3600.0), 24.0, RoadTier::ARTERIAL, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
+    registerHubJunction("Farmland_Village_Junc", -2600.0, 2900.0, sampleGroundY(-2600.0, 2900.0), 16.0, RoadTier::ARTERIAL, RoadJunctionKind::FOUR_WAY, false, false, {0.0, kPi * 0.5, kPi, kPi * 1.5});
+    registerHubJunction("Orbital_EastBridge_Junc", 2350.0, 3020.0, 112.0, 20.0, RoadTier::MOTORWAY, RoadJunctionKind::T_JUNCTION, false, false, {0.0, kPi * 0.5, kPi});
+
+    // 3. Emit Metro Street Grid Block-by-Block (solver trims cleanly to junction buffers!)
+    auto emitStreetLink = [&](const std::string& rname, RoadTier tier,
+                              double ax, double ay, double az,
+                              double bx, double by, double bz) {
+        addExplicitElevRoute(rname, tier, {{ax, ay, az}, {bx, by, bz}}, false, false, 24.0);
+    };
+
+    for (int iz = -4; iz <= 4; ++iz) {
+        if (iz == 0) continue; // E50 carries Z=0 corridor
+        for (int ix = -4; ix < 4; ++ix) {
+            const int idxA = gridJuncIdx[iz + 4][ix + 4];
+            const int idxB = gridJuncIdx[iz + 4][ix + 5];
+            if (idxA >= 0 && idxB >= 0) {
+                const auto& ja = junctions[idxA];
+                const auto& jb = junctions[idxB];
+                emitStreetLink("Metro_EW", RoadTier::CITY_STREET,
+                               ja.x, ja.y, ja.z, jb.x, jb.y, jb.z);
+            }
+        }
+    }
+    for (int ix = -4; ix <= 4; ++ix) {
+        if (ix == 0) continue; // M1 carries X=0 corridor
+        for (int iz = -4; iz < 4; ++iz) {
+            // Leave x = ±210 & x = ±420 open across E50 ramp/overpass corridor (forming clean T-junctions at z = ±210)
+            if (std::abs(ix) <= 2 && (iz == -1 || iz == 0)) continue;
+            const int idxA = gridJuncIdx[iz + 4][ix + 4];
+            const int idxB = gridJuncIdx[iz + 5][ix + 4];
+            if (idxA >= 0 && idxB >= 0) {
+                const auto& ja = junctions[idxA];
+                const auto& jb = junctions[idxB];
+                emitStreetLink("Metro_NS", RoadTier::CITY_STREET,
+                               ja.x, ja.y, ja.z, jb.x, jb.y, jb.z);
+            }
+        }
+    }
+
+    // 4. Grade-Separated Motorway Interchange Ramps with >= 100m Gore Separation from Metro Cross-Streets
+    const double yM1North = junctions[gridJuncIdx[3][4]].y;
+    const double yM1South = junctions[gridJuncIdx[5][4]].y;
+    const double yE50West = sampleSpineY(-515.0, 0.0);
+    const double yE50East = sampleSpineY( 530.0, 0.0);
+    addSplineRoute("Interchange_NW", RoadTier::ARTERIAL, {{0.0, -210.0}, {-220.0, -165.0}, {-400.0, -75.0}, {-515.0, 0.0}}, world, true, yM1North, true, yE50West, 20.0);
+    addSplineRoute("Interchange_SW", RoadTier::ARTERIAL, {{0.0,  210.0}, {-220.0,  165.0}, {-400.0,  75.0}, {-515.0, 0.0}}, world, true, yM1South, true, yE50West, 20.0);
+    addSplineRoute("Interchange_NE", RoadTier::ARTERIAL, {{0.0, -210.0}, { 250.0, -165.0}, { 440.0, -75.0}, { 530.0, 0.0}}, world, true, yM1North, true, yE50East, 20.0);
+    addSplineRoute("Interchange_SE", RoadTier::ARTERIAL, {{0.0,  210.0}, { 250.0,  165.0}, { 440.0,  75.0}, { 530.0, 0.0}}, world, true, yM1South, true, yE50East, 20.0);
+
+    // 5. Regional Hub Connectors, Farmland Arterials, Rural Dirt Lanes & Alpine Switchbacks
+    addSplineRoute("Airport_Connector", RoadTier::ARTERIAL, {{-2400.0,-3000.0},{-2400.0,-3300.0}}, world, true, sampleSpineY(-2400.0,-3000.0), true, HubAirport::kElevationY, 22.0);
+    addSplineRoute("South_Foothill_Link", RoadTier::ARTERIAL, {{1200.0,1200.0},{2600.0,2000.0},{4000.0,3000.0}}, world, true, sampleSpineY(1200.0,1200.0), false, 0.0, 28.0);
     addSplineRoute("North_Farmland_Loop", RoadTier::ARTERIAL, {{-5600.0,3200.0},{-2600.0,2900.0},{0.0,3600.0},{1600.0,3700.0},{2350.0,3020.0}}, world, false, 0.0, true, 112.0, 28.0);
 
     const std::vector<std::vector<std::pair<double, double>>> dirtLanes = {
@@ -927,20 +1117,25 @@ void RoadNetwork::build(const ContinentalTerrainWorld& world) {
         {6250.0,5100.0},{5950.0,5700.0},{6250.0,6200.0},{7200.0,6700.0},{7000.0,7400.0}
     }, world, false, 0.0, false, 0.0, 22.0);
 
-    for (size_t i = 0; i < segments.size(); ++i) {
-        const auto& s = segments[i];
+    // 6. Authoritative C++ Road Intersection Solver:
+    // Calculates geometric buffers, enforces minimum junction spacing, resolves T-junctions & highway off-ramp gores,
+    // trims crossing segments cleanly back to junction aprons, and verifies zero surface overlaps.
+    RoadIntersectionSolver::solve(segments, junctions, rampGores, solverStats);
+
+    // Re-index all solved road segments & recompute exact route totals
+    buckets_.assign(kGridCells * kGridCells, {});
+    totalCenterlineKm = 0.0;
+    totalLaneKm = 0.0;
+    maxGradePercent = 0.0;
+    for (const auto& s : segments) {
         const auto& spec = roadTierSpec(s.tier);
-        const double margin = spec.halfWidthM + spec.shoulderM + kEmbankmentSkirtM + 4.0;
-        const int minCx = std::clamp(static_cast<int>(((std::min(s.x0, s.x1) - margin) - kGridMin) / kBucketCellM), 0, kGridCells - 1);
-        const int maxCx = std::clamp(static_cast<int>(((std::max(s.x0, s.x1) + margin) - kGridMin) / kBucketCellM), 0, kGridCells - 1);
-        const int minCz = std::clamp(static_cast<int>(((std::min(s.z0, s.z1) - margin) - kGridMin) / kBucketCellM), 0, kGridCells - 1);
-        const int maxCz = std::clamp(static_cast<int>(((std::max(s.z0, s.z1) + margin) - kGridMin) / kBucketCellM), 0, kGridCells - 1);
-        for (int cz = minCz; cz <= maxCz; ++cz) {
-            for (int cx = minCx; cx <= maxCx; ++cx) {
-                buckets_[cz * kGridCells + cx].push_back(static_cast<int32_t>(i));
-            }
+        totalCenterlineKm += s.lengthM / 1000.0;
+        totalLaneKm += (s.lengthM / 1000.0) * (spec.lanesPerDir * 2);
+        if (s.lengthM >= 1.0) {
+            maxGradePercent = std::max(maxGradePercent, (std::abs(s.y1 - s.y0) / s.lengthM) * 100.0);
         }
     }
+    addSegmentsToBuckets(0);
 }
 
 void RoadNetwork::addSplineRoute(const std::string& name, RoadTier tier,
@@ -1050,32 +1245,87 @@ void RoadNetwork::emitPolySegments(const std::string& name, RoadTier tier,
     }
 }
 
-bool RoadNetwork::sampleRoadAt(double x, double z, RoadSample& out) const {
+const RoadJunction* RoadNetwork::findNearestJunction(double x, double z, double maxDistM) const {
+    const RoadJunction* best = nullptr;
+    double bestD2 = maxDistM * maxDistM;
+    for (const auto& j : junctions) {
+        const double dx = x - j.x;
+        const double dz = z - j.z;
+        const double d2 = dx * dx + dz * dz;
+        if (d2 <= bestD2) {
+            bestD2 = d2;
+            best = &j;
+        }
+    }
+    return best;
+}
+
+bool RoadNetwork::sampleJunctionAt(double x, double z, double& outY, double& outRadius) const {
+    const RoadJunction* best = findNearestJunction(x, z, 28.0);
+    if (!best) return false;
+    const double dx = x - best->x;
+    const double dz = z - best->z;
+    if (dx * dx + dz * dz <= best->radiusM * best->radiusM) {
+        outY = best->y;
+        outRadius = best->radiusM;
+        return true;
+    }
+    return false;
+}
+
+bool RoadNetwork::sampleRoadAt(double x, double z, RoadSample& out, bool surfaceRoadsOnly) const {
     out.onRoadSurface = false;
     out.inCarveZone = false;
     out.distanceM = 1e18;
 
+    const RoadJunction* junc = findNearestJunction(x, z, 28.0);
+    double juncDist = 1e18;
+    if (junc) {
+        juncDist = std::sqrt((x - junc->x) * (x - junc->x) + (z - junc->z) * (z - junc->z));
+    }
+
     const int cx = static_cast<int>((x - kGridMin) / kBucketCellM);
     const int cz = static_cast<int>((z - kGridMin) / kBucketCellM);
-    if (cx < 0 || cx >= kGridCells || cz < 0 || cz >= kGridCells) return false;
-    const auto& ids = buckets_[cz * kGridCells + cx];
-    if (ids.empty()) return false;
-
     const RoadPolySegment* bestSeg = nullptr;
     double bestT = 0.0, bestDist = 1e18;
-    for (int32_t segId : ids) {
-        const auto& s = segments[segId];
-        const auto& spec = roadTierSpec(s.tier);
-        const double abx = s.x1 - s.x0, abz = s.z1 - s.z0;
-        const double lenSq = abx * abx + abz * abz;
-        const double t = std::clamp(((x - s.x0) * abx + (z - s.z0) * abz) / lenSq, 0.0, 1.0);
-        const double px = s.x0 + abx * t, pz = s.z0 + abz * t;
-        const double dist = std::sqrt((x - px) * (x - px) + (z - pz) * (z - pz));
-        const double env = spec.halfWidthM + spec.shoulderM + kEmbankmentSkirtM;
-        if (dist <= env && dist < bestDist) {
-            bestDist = dist; bestT = t; bestSeg = &s;
+    if (cx >= 0 && cx < kGridCells && cz >= 0 && cz < kGridCells) {
+        const auto& ids = buckets_[cz * kGridCells + cx];
+        for (int32_t segId : ids) {
+            const auto& s = segments[segId];
+            if (surfaceRoadsOnly && (s.isBridge || s.isTunnel)) continue;
+            const auto& spec = roadTierSpec(s.tier);
+            const double abx = s.x1 - s.x0, abz = s.z1 - s.z0;
+            const double lenSq = abx * abx + abz * abz;
+            const double t = lenSq > 1e-6 ? std::clamp(((x - s.x0) * abx + (z - s.z0) * abz) / lenSq, 0.0, 1.0) : 0.0;
+            const double px = s.x0 + abx * t, pz = s.z0 + abz * t;
+            const double dist = std::sqrt((x - px) * (x - px) + (z - pz) * (z - pz));
+            const double env = spec.halfWidthM + spec.shoulderM + kEmbankmentSkirtM;
+            if (dist <= env && dist < bestDist) {
+                bestDist = dist; bestT = t; bestSeg = &s;
+            }
         }
     }
+
+    if (junc && juncDist <= junc->radiusM + kEmbankmentSkirtM &&
+        junc->kind != RoadJunctionKind::OFF_RAMP_DIVERGE &&
+        junc->kind != RoadJunctionKind::ON_RAMP_MERGE) {
+        const auto& jSpec = roadTierSpec(junc->primaryTier);
+        const bool inPlaza = (juncDist <= junc->radiusM + 1.5);
+        // Only override elevation smoothly if no overhead bridge took precedence
+        if (!bestSeg || !bestSeg->isBridge || surfaceRoadsOnly) {
+            out.roadDeckY = junc->y;
+            out.distanceM = std::min(bestDist, juncDist);
+            out.halfWidthM = junc->radiusM;
+            out.surfaceType = jSpec.surface;
+            out.isBridge = false;
+            out.isTunnel = false;
+            out.onRoadSurface = inPlaza;
+            out.inCarveZone = true;
+            out.embankmentBlend = inPlaza ? 1.0 : (1.0 - WorldNoise::smoothstep(0.0, 1.0, std::clamp((juncDist - (junc->radiusM + 1.5)) / kEmbankmentSkirtM, 0.0, 1.0)));
+            return true;
+        }
+    }
+
     if (!bestSeg) return false;
     const auto& spec = roadTierSpec(bestSeg->tier);
     const double surfaceW = spec.halfWidthM + spec.shoulderM;
@@ -1092,9 +1342,9 @@ bool RoadNetwork::sampleRoadAt(double x, double z, RoadSample& out) const {
 }
 
 double RoadNetwork::applyRoadbedCarving(double x, double z, double terrainY, RoadSample& scratch) const {
-    if (!sampleRoadAt(x, z, scratch)) return terrainY;
+    if (!sampleRoadAt(x, z, scratch, true)) return terrainY;
     if (!scratch.inCarveZone) return terrainY;
-    const double maxAllowedY = scratch.roadDeckY - 0.04;
+    const double maxAllowedY = scratch.roadDeckY - 0.05;
     if (scratch.onRoadSurface) return std::min(terrainY, maxAllowedY);
     return WorldNoise::lerp(terrainY, std::min(terrainY, maxAllowedY), scratch.embankmentBlend);
 }
@@ -1102,9 +1352,125 @@ double RoadNetwork::applyRoadbedCarving(double x, double z, double terrainY, Roa
 bool RoadNetwork::buildCellRoadMesh(double cellOriginX, double cellOriginZ, double cellSizeM, RichMeshData& outMesh) const {
     std::vector<float> verts;
     std::vector<int32_t> inds;
-    verts.reserve(4096);
-    inds.reserve(4096);
+    verts.reserve(6144);
+    inds.reserve(6144);
     std::unordered_set<int32_t> emitted;
+
+    // 1. Emit flat intersection plazas & roundabout islands cleanly at pinned junction elevations
+    for (const auto& j : junctions) {
+        if (j.kind == RoadJunctionKind::OFF_RAMP_DIVERGE || j.kind == RoadJunctionKind::ON_RAMP_MERGE) continue;
+        if (!isInsideCell(j.x, j.z, cellOriginX, cellOriginZ, cellSizeM)) continue;
+        const float cx = static_cast<float>(j.x - cellOriginX);
+        const float cz = static_cast<float>(j.z - cellOriginZ);
+        const float cy = static_cast<float>(j.y + 0.025);
+        const float rad = static_cast<float>(j.radiusM + 1.2);
+        const float shRad = rad + 1.8f;
+        const int32_t centerIdx = static_cast<int32_t>(verts.size() / 10);
+        constexpr int kSides = 16;
+
+        // Paved junction apron disc
+        const float cVert[10] = {cx, cy, cz, 0.0f, 1.0f, 0.0f, 0.125f, 0.13f, 0.145f, 1.0f};
+        verts.insert(verts.end(), cVert, cVert + 10);
+        for (int s = 0; s <= kSides; ++s) {
+            const float ang = (static_cast<float>(s) / kSides) * 6.2831853f;
+            const float px = cx + std::cos(ang) * rad;
+            const float pz = cz + std::sin(ang) * rad;
+            const float v[10] = {px, cy, pz, 0.0f, 1.0f, 0.0f, 0.125f, 0.13f, 0.145f, 1.0f};
+            verts.insert(verts.end(), v, v + 10);
+            if (s > 0) {
+                inds.push_back(centerIdx);
+                inds.push_back(centerIdx + s + 1);
+                inds.push_back(centerIdx + s);
+            }
+        }
+        // Subtle outer shoulder ring under plaza
+        for (int s = 0; s < kSides; ++s) {
+            const float a0 = (static_cast<float>(s) / kSides) * 6.2831853f;
+            const float a1 = (static_cast<float>(s + 1) / kSides) * 6.2831853f;
+            appendQuadFixedNormal(
+                verts, inds,
+                cx + std::cos(a0) * rad, cy - 0.03f, cz + std::sin(a0) * rad,
+                cx + std::cos(a0) * shRad, cy - 0.04f, cz + std::sin(a0) * shRad,
+                cx + std::cos(a1) * shRad, cy - 0.04f, cz + std::sin(a1) * shRad,
+                cx + std::cos(a1) * rad, cy - 0.03f, cz + std::sin(a1) * rad,
+                0.0f, 1.0f, 0.0f, 0.44f, 0.44f, 0.42f
+            );
+        }
+        if (j.isRoundabout) {
+            const float islR = static_cast<float>(j.radiusM * 0.42);
+            const float topY = cy + 0.24f;
+            const int32_t ic = static_cast<int32_t>(verts.size() / 10);
+            const float iv[10] = {cx, topY, cz, 0.0f, 1.0f, 0.0f, 0.20f, 0.42f, 0.18f, 1.0f};
+            verts.insert(verts.end(), iv, iv + 10);
+            for (int s = 0; s <= kSides; ++s) {
+                const float ang = (static_cast<float>(s) / kSides) * 6.2831853f;
+                const float px = cx + std::cos(ang) * islR;
+                const float pz = cz + std::sin(ang) * islR;
+                const float v[10] = {px, topY, pz, 0.0f, 1.0f, 0.0f, 0.22f, 0.45f, 0.20f, 1.0f};
+                verts.insert(verts.end(), v, v + 10);
+                if (s > 0) {
+                    inds.push_back(ic);
+                    inds.push_back(ic + s + 1);
+                    inds.push_back(ic + s);
+                }
+            }
+            for (int s = 0; s < kSides; ++s) {
+                const float a0 = (static_cast<float>(s) / kSides) * 6.2831853f;
+                const float a1 = (static_cast<float>(s + 1) / kSides) * 6.2831853f;
+                appendQuadComputedNormal(
+                    verts, inds,
+                    cx + std::cos(a0) * islR, cy, cz + std::sin(a0) * islR,
+                    cx + std::cos(a1) * islR, cy, cz + std::sin(a1) * islR,
+                    cx + std::cos(a1) * islR, topY, cz + std::sin(a1) * islR,
+                    cx + std::cos(a0) * islR, topY, cz + std::sin(a0) * islR,
+                    0.58f, 0.58f, 0.56f
+                );
+            }
+        }
+    }
+
+    // 1b. Emit realistic highway off-ramp / on-ramp auxiliary taper & gore chevron wedges (non-overlapping!)
+    for (const auto& g : rampGores) {
+        if (!isInsideCell(g.apexX, g.apexZ, cellOriginX, cellOriginZ, cellSizeM)) continue;
+        const float ax = static_cast<float>(g.apexX - cellOriginX);
+        const float ay = static_cast<float>(g.apexY + 0.022);
+        const float az = static_cast<float>(g.apexZ - cellOriginZ);
+        const float dx = static_cast<float>(g.mainDirX);
+        const float dz = static_cast<float>(g.mainDirZ);
+        const float rx = static_cast<float>(g.mainRightX);
+        const float rz = static_cast<float>(g.mainRightZ);
+        const float edgeIn = g.mainHalfWidthM;
+        const float edgeOut = g.mainHalfWidthM + g.rampHalfWidthM * 1.35f;
+        const float tLen = g.taperLengthM;
+
+        // Auxiliary paved deceleration/acceleration taper outside mainline shoulder
+        appendQuadFixedNormal(
+            verts, inds,
+            ax + rx * edgeIn, ay, az + rz * edgeIn,
+            ax + rx * (edgeIn + 1.2f), ay, az + rz * (edgeIn + 1.2f),
+            ax + dx * tLen + rx * edgeOut, ay, az + dz * tLen + rz * edgeOut,
+            ax + dx * tLen + rx * edgeIn, ay, az + dz * tLen + rz * edgeIn,
+            0.0f, 1.0f, 0.0f, 0.12f, 0.125f, 0.14f
+        );
+
+        // White hatched gore chevron stripes separating ramp from mainline shoulder
+        for (int c = 0; c < 4; ++c) {
+            const float f0 = 0.25f + c * 0.17f;
+            const float f1 = f0 + 0.08f;
+            const float cIn0 = edgeIn + 0.4f + f0 * 0.8f;
+            const float cOut0 = edgeIn + f0 * (edgeOut - edgeIn) * 0.72f;
+            const float cIn1 = edgeIn + 0.4f + f1 * 0.8f;
+            const float cOut1 = edgeIn + f1 * (edgeOut - edgeIn) * 0.72f;
+            appendQuadFixedNormal(
+                verts, inds,
+                ax + dx * (tLen * f0) + rx * cIn0, ay + 0.012f, az + dz * (tLen * f0) + rz * cIn0,
+                ax + dx * (tLen * f0) + rx * cOut0, ay + 0.012f, az + dz * (tLen * f0) + rz * cOut0,
+                ax + dx * (tLen * f1) + rx * cOut1, ay + 0.012f, az + dz * (tLen * f1) + rz * cOut1,
+                ax + dx * (tLen * f1) + rx * cIn1, ay + 0.012f, az + dz * (tLen * f1) + rz * cIn1,
+                0.0f, 1.0f, 0.0f, 0.90f, 0.90f, 0.86f
+            );
+        }
+    }
 
     const int minCx = std::clamp(static_cast<int>((cellOriginX - kGridMin) / kBucketCellM), 0, kGridCells - 1);
     const int maxCx = std::clamp(static_cast<int>(((cellOriginX + cellSizeM) - kGridMin) / kBucketCellM), 0, kGridCells - 1);
@@ -1119,42 +1485,49 @@ bool RoadNetwork::buildCellRoadMesh(double cellOriginX, double cellOriginZ, doub
                 if (!isSegmentOwnedByCell(s.x0, s.z0, s.x1, s.z1, cellOriginX, cellOriginZ, cellSizeM)) continue;
                 const auto& spec = roadTierSpec(s.tier);
                 const float hw = spec.halfWidthM, sh = hw + spec.shoulderM, skirtOut = sh + 2.8f;
-                const float lx0 = static_cast<float>(s.x0 - cellOriginX), ly0 = static_cast<float>(s.y0 + 0.12), lz0 = static_cast<float>(s.z0 - cellOriginZ);
-                const float lx1 = static_cast<float>(s.x1 - cellOriginX), ly1 = static_cast<float>(s.y1 + 0.12), lz1 = static_cast<float>(s.z1 - cellOriginZ);
+                const float lx0 = static_cast<float>(s.x0 - cellOriginX), ly0 = static_cast<float>(s.y0 + 0.02), lz0 = static_cast<float>(s.z0 - cellOriginZ);
+                const float lx1 = static_cast<float>(s.x1 - cellOriginX), ly1 = static_cast<float>(s.y1 + 0.02), lz1 = static_cast<float>(s.z1 - cellOriginZ);
                 const float rx = static_cast<float>(s.rightX), rz = static_cast<float>(s.rightZ);
                 const float dx = static_cast<float>(s.dirX), dz = static_cast<float>(s.dirZ);
                 const float segLen = static_cast<float>(s.lengthM);
                 const bool isDirt = (s.tier == RoadTier::RURAL_DIRT);
                 const float ar = isDirt ? 0.34f : 0.12f, ag = isDirt ? 0.25f : 0.125f, ab = isDirt ? 0.16f : 0.14f;
 
+                // Suppress curbs, jersey medians & guardrails whenever a segment crosses inside a junction plaza!
+                const double midX = (s.x0 + s.x1) * 0.5;
+                const double midZ = (s.z0 + s.z1) * 0.5;
+                const RoadJunction* jMid = s.isBridge ? nullptr : findNearestJunction(midX, midZ, 32.0);
+                const bool inJunctionZone = (jMid != nullptr) &&
+                    (((midX - jMid->x) * (midX - jMid->x) + (midZ - jMid->z) * (midZ - jMid->z)) <= (jMid->radiusM + 10.0) * (jMid->radiusM + 10.0));
+
                 if (!s.isBridge && !s.isTunnel) {
                     appendQuadComputedNormal(verts, inds, lx0 - rx * skirtOut, ly0 - 0.50f, lz0 - rz * skirtOut, lx0 - rx * sh, ly0 - 0.03f, lz0 - rz * sh, lx1 - rx * sh, ly1 - 0.03f, lz1 - rz * sh, lx1 - rx * skirtOut, ly1 - 0.50f, lz1 - rz * skirtOut, 0.30f, 0.28f, 0.22f);
                     appendQuadComputedNormal(verts, inds, lx0 + rx * sh, ly0 - 0.03f, lz0 + rz * sh, lx0 + rx * skirtOut, ly0 - 0.50f, lz0 + rz * skirtOut, lx1 + rx * skirtOut, ly1 - 0.50f, lz1 + rz * skirtOut, lx1 + rx * sh, ly1 - 0.03f, lz1 + rz * sh, 0.30f, 0.28f, 0.22f);
                 }
-                appendQuadComputedNormal(verts, inds, lx0 - rx * sh, ly0 - 0.03f, lz0 - rz * sh, lx0 + rx * sh, ly0 - 0.03f, lz0 + rz * sh, lx1 + rx * sh, ly1 - 0.03f, lz1 + rz * sh, lx1 - rx * sh, ly1 - 0.03f, lz1 - rz * sh, 0.36f, 0.35f, 0.32f);
+                appendQuadComputedNormal(verts, inds, lx0 - rx * sh, ly0 - 0.025f, lz0 - rz * sh, lx0 + rx * sh, ly0 - 0.025f, lz0 + rz * sh, lx1 + rx * sh, ly1 - 0.025f, lz1 + rz * sh, lx1 - rx * sh, ly1 - 0.025f, lz1 - rz * sh, 0.36f, 0.35f, 0.32f);
                 appendQuadComputedNormal(verts, inds, lx0 - rx * hw, ly0, lz0 - rz * hw, lx0 + rx * hw, ly0, lz0 + rz * hw, lx1 + rx * hw, ly1, lz1 + rz * hw, lx1 - rx * hw, ly1, lz1 - rz * hw, ar, ag, ab);
 
-                if (!isDirt) {
+                if (!isDirt && !inJunctionZone) {
                     const float edgeInset = hw - 0.35f, lw = 0.14f;
                     for (int side = -1; side <= 1; side += 2) {
                         const float off = side * edgeInset;
-                        appendQuadComputedNormal(verts, inds, lx0 + rx * (off - lw), ly0 + 0.015f, lz0 + rz * (off - lw), lx0 + rx * (off + lw), ly0 + 0.015f, lz0 + rz * (off + lw), lx1 + rx * (off + lw), ly1 + 0.015f, lz1 + rz * (off + lw), lx1 + rx * (off - lw), ly1 + 0.015f, lz1 + rz * (off - lw), 0.88f, 0.88f, 0.86f);
+                        appendQuadComputedNormal(verts, inds, lx0 + rx * (off - lw), ly0 + 0.012f, lz0 + rz * (off - lw), lx0 + rx * (off + lw), ly0 + 0.012f, lz0 + rz * (off + lw), lx1 + rx * (off + lw), ly1 + 0.012f, lz1 + rz * (off + lw), lx1 + rx * (off - lw), ly1 + 0.012f, lz1 + rz * (off - lw), 0.88f, 0.88f, 0.86f);
                     }
                     if (s.tier == RoadTier::MOTORWAY) {
                         const float medW = 0.45f;
                         appendQuadComputedNormal(verts, inds, lx0 - rx * medW, ly0 + 0.55f, lz0 - rz * medW, lx0 + rx * medW, ly0 + 0.55f, lz0 + rz * medW, lx1 + rx * medW, ly1 + 0.55f, lz1 + rz * medW, lx1 - rx * medW, ly1 + 0.55f, lz1 - rz * medW, 0.64f, 0.65f, 0.66f);
                         appendQuadComputedNormal(verts, inds, lx0 - rx * medW, ly0 + 0.55f, lz0 - rz * medW, lx0 - rx * medW, ly0, lz0 - rz * medW, lx1 - rx * medW, ly1, lz1 - rz * medW, lx1 - rx * medW, ly1 + 0.55f, lz1 - rz * medW, 0.52f, 0.53f, 0.54f);
                         appendQuadComputedNormal(verts, inds, lx0 + rx * medW, ly0, lz0 + rz * medW, lx0 + rx * medW, ly0 + 0.55f, lz0 + rz * medW, lx1 + rx * medW, ly1 + 0.55f, lz1 + rz * medW, lx1 + rx * medW, ly1, lz1 + rz * medW, 0.52f, 0.53f, 0.54f);
-                        emitDashedLine(verts, inds, lx0, ly0 + 0.016f, lz0, ly1 + 0.016f, dx, dz, rx, rz, segLen, -hw * 0.5f, 0.12f, 0.90f, 0.90f, 0.86f);
-                        emitDashedLine(verts, inds, lx0, ly0 + 0.016f, lz0, ly1 + 0.016f, dx, dz, rx, rz, segLen,  hw * 0.5f, 0.12f, 0.90f, 0.90f, 0.86f);
+                        emitDashedLine(verts, inds, lx0, ly0 + 0.014f, lz0, ly1 + 0.014f, dx, dz, rx, rz, segLen, -hw * 0.5f, 0.12f, 0.90f, 0.90f, 0.86f);
+                        emitDashedLine(verts, inds, lx0, ly0 + 0.014f, lz0, ly1 + 0.014f, dx, dz, rx, rz, segLen,  hw * 0.5f, 0.12f, 0.90f, 0.90f, 0.86f);
                     } else {
-                        emitDashedLine(verts, inds, lx0, ly0 + 0.016f, lz0, ly1 + 0.016f, dx, dz, rx, rz, segLen, 0.0f, 0.13f, 0.92f, 0.88f, 0.78f);
+                        emitDashedLine(verts, inds, lx0, ly0 + 0.014f, lz0, ly1 + 0.014f, dx, dz, rx, rz, segLen, 0.0f, 0.13f, 0.92f, 0.88f, 0.78f);
                     }
                     if (s.tier == RoadTier::CITY_STREET) {
                         for (int side = -1; side <= 1; side += 2) {
                             const float cL = (side < 0) ? -(hw + 0.38f) : hw;
                             const float cR = (side < 0) ? -hw : (hw + 0.38f);
-                            appendQuadComputedNormal(verts, inds, lx0 + rx * cL, ly0 + 0.18f, lz0 + rz * cL, lx0 + rx * cR, ly0 + 0.18f, lz0 + rz * cR, lx1 + rx * cR, ly1 + 0.18f, lz1 + rz * cR, lx1 + rx * cL, ly1 + 0.18f, lz1 + rz * cL, 0.58f, 0.57f, 0.55f);
+                            appendQuadComputedNormal(verts, inds, lx0 + rx * cL, ly0 + 0.16f, lz0 + rz * cL, lx0 + rx * cR, ly0 + 0.16f, lz0 + rz * cR, lx1 + rx * cR, ly1 + 0.16f, lz1 + rz * cR, lx1 + rx * cL, ly1 + 0.16f, lz1 + rz * cL, 0.58f, 0.57f, 0.55f);
                         }
                     } else if (s.tier == RoadTier::MOTORWAY || s.tier == RoadTier::ALPINE_PASS) {
                         for (int side = -1; side <= 1; side += 2) {
@@ -1748,7 +2121,7 @@ bool ContinentalTerrainWorld::sampleGroundSurface(double x, double z, double ref
     }
     if ((layerMask & GroundLayerMask::ROAD) != 0) {
         RoadSample rs;
-        if (roadNetwork.sampleRoadAt(x, z, rs) && !rs.isBridge && !rs.isTunnel && rs.onRoadSurface) {
+        if (roadNetwork.sampleRoadAt(x, z, rs, true) && rs.onRoadSurface) {
             outHit.hit = true; outHit.hitY = rs.roadDeckY; outHit.surfaceType = rs.surfaceType;
             outHit.frictionMu = surfaceTypeFriction(rs.surfaceType);
             return true;

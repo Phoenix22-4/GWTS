@@ -8,16 +8,16 @@ void StreetFurnitureSystem::populateFurniture(const ContinentalTerrainWorld& wor
     items.clear();
     items.reserve(512);
 
-    // Place traffic light signals at all signalized junctions in Metro City
+    // 1. Place traffic light signals at all signalized junctions outside the asphalt corners
     for (const auto& junc : world.roadNetwork.junctions) {
         if (!junc.isSignalized) continue;
 
-        // Place 4 signal masts at the 4 corner curb returns
+        const double mastOff = junc.radiusM * 0.78;
         const double offsets[4][2] = {
-            {-junc.radiusM * 0.72, -junc.radiusM * 0.72},
-            { junc.radiusM * 0.72, -junc.radiusM * 0.72},
-            { junc.radiusM * 0.72,  junc.radiusM * 0.72},
-            {-junc.radiusM * 0.72,  junc.radiusM * 0.72}
+            {-mastOff, -mastOff},
+            { mastOff, -mastOff},
+            { mastOff,  mastOff},
+            {-mastOff,  mastOff}
         };
 
         for (int i = 0; i < 4; ++i) {
@@ -34,10 +34,11 @@ void StreetFurnitureSystem::populateFurniture(const ContinentalTerrainWorld& wor
         }
     }
 
-    // Place Highway Overhead Gantries at major motorway exits
+    // 2. Place Highway Overhead Gantries snapped to actual motorway splines
     const double gantryLocs[4][2] = {
-        {1200.0, 1600.0}, {1200.0, 2180.0}, {-2400.0, -2900.0}, {0.0, 1850.0}
+        {1200.0, 1600.0}, {1200.0, 2180.0}, {-1350.0, 0.0}, {0.0, 1850.0}
     };
+    RoadSample rs;
     for (int g = 0; g < 4; ++g) {
         StreetFurnitureItem item{};
         item.id = static_cast<int32_t>(items.size());
@@ -45,28 +46,39 @@ void StreetFurnitureSystem::populateFurniture(const ContinentalTerrainWorld& wor
         item.signType = SignType::SPEED_LIMIT_130;
         item.x = gantryLocs[g][0];
         item.z = gantryLocs[g][1];
-        item.y = world.sampleTerrainHeight(item.x, item.z);
-        item.rotationRad = 0.0f;
+        if (world.roadNetwork.sampleRoadAt(item.x, item.z, rs, true)) {
+            item.y = rs.roadDeckY;
+        } else {
+            item.y = world.sampleTerrainHeight(item.x, item.z);
+        }
+        item.rotationRad = (g == 2) ? 1.570796f : 0.0f;
         items.push_back(item);
     }
 
-    // Place European Kilometer Posts every 500m along E50 Motorway
-    for (double x = -5600.0; x <= 4200.0; x += 500.0) {
-        RoadSample rs;
-        if (world.roadNetwork.sampleRoadAt(x, -100.0, rs)) {
+    // 3. Place European Kilometer Posts every 500m along actual E50 motorway segments
+    double e50DistAccum = 0.0;
+    double nextKmPostDist = 250.0;
+    for (const auto& seg : world.roadNetwork.segments) {
+        if (seg.routeName.rfind("E50_", 0) != 0) continue;
+        e50DistAccum += seg.lengthM;
+        if (seg.isBridge || seg.isTunnel) continue;
+        if (e50DistAccum >= nextKmPostDist) {
+            nextKmPostDist = e50DistAccum + 500.0;
+            const auto& spec = roadTierSpec(seg.tier);
+            const double off = spec.halfWidthM + 1.4;
             StreetFurnitureItem item{};
             item.id = static_cast<int32_t>(items.size());
             item.type = FurnitureType::KILOMETER_POST;
             item.signType = SignType::SPEED_LIMIT_130;
-            item.x = x;
-            item.z = -100.0 + rs.halfWidthM + 1.2;
-            item.y = rs.roadDeckY;
-            item.rotationRad = 1.570796f;
+            item.x = seg.x0 + seg.rightX * off;
+            item.z = seg.z0 + seg.rightZ * off;
+            item.y = seg.y0;
+            item.rotationRad = static_cast<float>(std::atan2(seg.dirX, seg.dirZ));
             items.push_back(item);
         }
     }
 
-    // Place Alpine sharp turn chevron warning boards
+    // 4. Place Alpine sharp turn chevron warning boards
     const double chevronLocs[6][2] = {
         {5000.0, 3400.0}, {5750.0, 3950.0}, {5550.0, 4650.0},
         {6250.0, 5100.0}, {5950.0, 5700.0}, {6250.0, 6200.0}
@@ -76,9 +88,15 @@ void StreetFurnitureSystem::populateFurniture(const ContinentalTerrainWorld& wor
         item.id = static_cast<int32_t>(items.size());
         item.type = FurnitureType::STREET_SIGN;
         item.signType = (c % 2 == 0) ? SignType::CHEVRON_LEFT : SignType::CHEVRON_RIGHT;
-        item.x = chevronLocs[c][0];
-        item.z = chevronLocs[c][1];
-        item.y = world.sampleTerrainHeight(item.x, item.z);
+        if (world.roadNetwork.sampleRoadAt(chevronLocs[c][0], chevronLocs[c][1], rs, true)) {
+            item.x = chevronLocs[c][0] + 6.5;
+            item.z = chevronLocs[c][1] + 6.5;
+            item.y = rs.roadDeckY;
+        } else {
+            item.x = chevronLocs[c][0];
+            item.z = chevronLocs[c][1];
+            item.y = world.sampleTerrainHeight(item.x, item.z);
+        }
         item.rotationRad = c * 0.8f;
         items.push_back(item);
     }
@@ -119,73 +137,86 @@ bool StreetFurnitureSystem::buildCellFurnitureMesh(double cellOriginX, double ce
     };
 
     for (const auto& item : items) {
-        if (item.x < cellOriginX || item.x > cellOriginX + cellSizeM) continue;
-        if (item.z < cellOriginZ || item.z > cellOriginZ + cellSizeM) continue;
+        if (item.x < cellOriginX - 15.0 || item.x > cellOriginX + cellSizeM + 15.0) continue;
+        if (item.z < cellOriginZ - 15.0 || item.z > cellOriginZ + cellSizeM + 15.0) continue;
 
         const float lx = static_cast<float>(item.x - cellOriginX);
         const float lz = static_cast<float>(item.z - cellOriginZ);
         const float by = static_cast<float>(item.y);
+        const float cosR = std::cos(item.rotationRad);
+        const float sinR = std::sin(item.rotationRad);
+
+        auto rotX = [&](float dx, float dz) { return lx + dx * cosR - dz * sinR; };
+        auto rotZ = [&](float dx, float dz) { return lz + dx * sinR + dz * cosR; };
 
         if (item.type == FurnitureType::TRAFFIC_LIGHT_SIGNAL) {
-            // Signal post (5.5m tall steel pole with overhead cantilever arm)
-            const float pr = 0.08f;
-            appendQuad(lx - pr, by, lz, lx + pr, by, lz,
-                       lx + pr, by + 5.5f, lz, lx - pr, by + 5.5f, lz, 0.22f, 0.24f, 0.26f);
-            appendQuad(lx, by, lz - pr, lx, by, lz + pr,
-                       lx, by + 5.5f, lz + pr, lx, by + 5.5f, lz - pr, 0.22f, 0.24f, 0.26f);
+            const float pr = 0.09f;
+            appendQuad(lx - pr, by, lz - pr, lx + pr, by, lz - pr,
+                       lx + pr, by + 5.5f, lz - pr, lx - pr, by + 5.5f, lz - pr, 0.22f, 0.24f, 0.26f);
+            appendQuad(lx + pr, by, lz + pr, lx - pr, by, lz + pr,
+                       lx - pr, by + 5.5f, lz + pr, lx + pr, by + 5.5f, lz + pr, 0.22f, 0.24f, 0.26f);
 
-            // Signal head box (Black housing 0.35m x 1.05m x 0.25m)
             const float hy = by + 3.8f;
-            appendQuad(lx - 0.18f, hy, lz + 0.12f, lx + 0.18f, hy, lz + 0.12f,
-                       lx + 0.18f, hy + 1.1f, lz + 0.12f, lx - 0.18f, hy + 1.1f, lz + 0.12f, 0.08f, 0.08f, 0.08f);
+            appendQuad(rotX(-0.20f, 0.12f), hy, rotZ(-0.20f, 0.12f),
+                       rotX( 0.20f, 0.12f), hy, rotZ( 0.20f, 0.12f),
+                       rotX( 0.20f, 0.12f), hy + 1.15f, rotZ( 0.20f, 0.12f),
+                       rotX(-0.20f, 0.12f), hy + 1.15f, rotZ(-0.20f, 0.12f), 0.08f, 0.08f, 0.08f);
 
-            // 3 Lenses: Red (top), Amber (mid), Green (bottom)
             const float lr = (item.currentSignalAspect == 0) ? 1.0f : 0.25f;
             const float la = (item.currentSignalAspect == 1) ? 1.0f : 0.25f;
             const float lg = (item.currentSignalAspect == 2) ? 1.0f : 0.25f;
 
             // Red
-            appendQuad(lx - 0.10f, hy + 0.75f, lz + 0.14f, lx + 0.10f, hy + 0.75f, lz + 0.14f,
-                       lx + 0.10f, hy + 0.95f, lz + 0.14f, lx - 0.10f, hy + 0.95f, lz + 0.14f,
-                       lr, 0.04f, 0.04f);
+            appendQuad(rotX(-0.11f, 0.15f), hy + 0.78f, rotZ(-0.11f, 0.15f),
+                       rotX( 0.11f, 0.15f), hy + 0.78f, rotZ( 0.11f, 0.15f),
+                       rotX( 0.11f, 0.15f), hy + 1.00f, rotZ( 0.11f, 0.15f),
+                       rotX(-0.11f, 0.15f), hy + 1.00f, rotZ(-0.11f, 0.15f), lr, 0.04f, 0.04f);
             // Amber
-            appendQuad(lx - 0.10f, hy + 0.45f, lz + 0.14f, lx + 0.10f, hy + 0.45f, lz + 0.14f,
-                       lx + 0.10f, hy + 0.65f, lz + 0.14f, lx - 0.10f, hy + 0.65f, lz + 0.14f,
-                       la, la * 0.75f, 0.04f);
+            appendQuad(rotX(-0.11f, 0.15f), hy + 0.46f, rotZ(-0.11f, 0.15f),
+                       rotX( 0.11f, 0.15f), hy + 0.46f, rotZ( 0.11f, 0.15f),
+                       rotX( 0.11f, 0.15f), hy + 0.68f, rotZ( 0.11f, 0.15f),
+                       rotX(-0.11f, 0.15f), hy + 0.68f, rotZ(-0.11f, 0.15f), la, la * 0.75f, 0.04f);
             // Green
-            appendQuad(lx - 0.10f, hy + 0.15f, lz + 0.14f, lx + 0.10f, hy + 0.15f, lz + 0.14f,
-                       lx + 0.10f, hy + 0.35f, lz + 0.14f, lx - 0.10f, hy + 0.35f, lz + 0.14f,
-                       0.04f, lg, 0.12f);
+            appendQuad(rotX(-0.11f, 0.15f), hy + 0.14f, rotZ(-0.11f, 0.15f),
+                       rotX( 0.11f, 0.15f), hy + 0.14f, rotZ( 0.11f, 0.15f),
+                       rotX( 0.11f, 0.15f), hy + 0.36f, rotZ( 0.11f, 0.15f),
+                       rotX(-0.11f, 0.15f), hy + 0.36f, rotZ(-0.11f, 0.15f), 0.04f, lg, 0.12f);
         } else if (item.type == FurnitureType::HIGHWAY_GANTRY) {
-            // Overhead motorway gantry spanning 24m with blue/green destination board
             const float spanW = 24.0f;
-            const float clearanceH = 6.2f;
+            const float clearanceH = 6.4f;
             const float gy = by + clearanceH;
 
-            // Left & Right steel pillars
-            appendQuad(lx - spanW * 0.5f - 0.25f, by, lz, lx - spanW * 0.5f + 0.25f, by, lz,
-                       lx - spanW * 0.5f + 0.25f, gy + 3.0f, lz, lx - spanW * 0.5f - 0.25f, gy + 3.0f, lz, 0.52f, 0.54f, 0.56f);
-            appendQuad(lx + spanW * 0.5f - 0.25f, by, lz, lx + spanW * 0.5f + 0.25f, by, lz,
-                       lx + spanW * 0.5f + 0.25f, gy + 3.0f, lz, lx + spanW * 0.5f - 0.25f, gy + 3.0f, lz, 0.52f, 0.54f, 0.56f);
+            // Left & Right steel pillars (outside motorway lanes)
+            appendQuad(rotX(-spanW * 0.5f - 0.25f, 0.0f), by, rotZ(-spanW * 0.5f - 0.25f, 0.0f),
+                       rotX(-spanW * 0.5f + 0.25f, 0.0f), by, rotZ(-spanW * 0.5f + 0.25f, 0.0f),
+                       rotX(-spanW * 0.5f + 0.25f, 0.0f), gy + 3.0f, rotZ(-spanW * 0.5f + 0.25f, 0.0f),
+                       rotX(-spanW * 0.5f - 0.25f, 0.0f), gy + 3.0f, rotZ(-spanW * 0.5f - 0.25f, 0.0f), 0.52f, 0.54f, 0.56f);
+            appendQuad(rotX( spanW * 0.5f - 0.25f, 0.0f), by, rotZ( spanW * 0.5f - 0.25f, 0.0f),
+                       rotX( spanW * 0.5f + 0.25f, 0.0f), by, rotZ( spanW * 0.5f + 0.25f, 0.0f),
+                       rotX( spanW * 0.5f + 0.25f, 0.0f), gy + 3.0f, rotZ( spanW * 0.5f + 0.25f, 0.0f),
+                       rotX( spanW * 0.5f - 0.25f, 0.0f), gy + 3.0f, rotZ( spanW * 0.5f - 0.25f, 0.0f), 0.52f, 0.54f, 0.56f);
 
-            // Overhead Sign Board (Blue European Motorway Sign)
-            appendQuad(lx - spanW * 0.42f, gy + 0.4f, lz + 0.12f,
-                       lx + spanW * 0.42f, gy + 0.4f, lz + 0.12f,
-                       lx + spanW * 0.42f, gy + 2.8f, lz + 0.12f,
-                       lx - spanW * 0.42f, gy + 2.8f, lz + 0.12f,
-                       0.08f, 0.32f, 0.72f);
+            // Overhead Sign Board (Blue European Motorway Sign, double-sided)
+            appendQuad(rotX(-spanW * 0.42f, 0.14f), gy + 0.4f, rotZ(-spanW * 0.42f, 0.14f),
+                       rotX( spanW * 0.42f, 0.14f), gy + 0.4f, rotZ( spanW * 0.42f, 0.14f),
+                       rotX( spanW * 0.42f, 0.14f), gy + 2.8f, rotZ( spanW * 0.42f, 0.14f),
+                       rotX(-spanW * 0.42f, 0.14f), gy + 2.8f, rotZ(-spanW * 0.42f, 0.14f), 0.08f, 0.32f, 0.72f);
+            appendQuad(rotX( spanW * 0.42f, -0.14f), gy + 0.4f, rotZ( spanW * 0.42f, -0.14f),
+                       rotX(-spanW * 0.42f, -0.14f), gy + 0.4f, rotZ(-spanW * 0.42f, -0.14f),
+                       rotX(-spanW * 0.42f, -0.14f), gy + 2.8f, rotZ(-spanW * 0.42f, -0.14f),
+                       rotX( spanW * 0.42f, -0.14f), gy + 2.8f, rotZ( spanW * 0.42f, -0.14f), 0.08f, 0.32f, 0.72f);
         } else if (item.type == FurnitureType::KILOMETER_POST) {
-            // Small white stone post with black cap (0.35m x 0.85m)
             appendQuad(lx - 0.18f, by, lz - 0.18f, lx + 0.18f, by, lz - 0.18f,
                        lx + 0.18f, by + 0.85f, lz - 0.18f, lx - 0.18f, by + 0.85f, lz - 0.18f, 0.90f, 0.90f, 0.90f);
+            appendQuad(lx + 0.18f, by, lz + 0.18f, lx - 0.18f, by, lz + 0.18f,
+                       lx - 0.18f, by + 0.85f, lz + 0.18f, lx + 0.18f, by + 0.85f, lz + 0.18f, 0.90f, 0.90f, 0.90f);
         } else if (item.type == FurnitureType::STREET_SIGN) {
-            // Steel pole with warning sign
             appendQuad(lx - 0.05f, by, lz, lx + 0.05f, by, lz,
                        lx + 0.05f, by + 2.4f, lz, lx - 0.05f, by + 2.4f, lz, 0.65f, 0.65f, 0.68f);
-            // Sign face (Yellow & Red Chevron)
-            appendQuad(lx - 0.45f, by + 1.8f, lz + 0.06f, lx + 0.45f, by + 1.8f, lz + 0.06f,
-                       lx + 0.45f, by + 2.4f, lz + 0.06f, lx - 0.45f, by + 2.4f, lz + 0.06f,
-                       0.88f, 0.75f, 0.12f);
+            appendQuad(rotX(-0.45f, 0.06f), by + 1.8f, rotZ(-0.45f, 0.06f),
+                       rotX( 0.45f, 0.06f), by + 1.8f, rotZ( 0.45f, 0.06f),
+                       rotX( 0.45f, 0.06f), by + 2.4f, rotZ( 0.45f, 0.06f),
+                       rotX(-0.45f, 0.06f), by + 2.4f, rotZ(-0.45f, 0.06f), 0.88f, 0.75f, 0.12f);
         }
     }
 

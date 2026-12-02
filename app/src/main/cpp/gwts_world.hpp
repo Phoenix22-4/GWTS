@@ -251,6 +251,44 @@ struct RoadSample {
     bool isTunnel = false;
 };
 
+enum class RoadJunctionKind : int32_t {
+    FOUR_WAY = 0,
+    T_JUNCTION = 1,
+    ROUNDABOUT = 2,
+    OFF_RAMP_DIVERGE = 3,
+    ON_RAMP_MERGE = 4
+};
+
+struct RampGoreWedge {
+    double apexX = 0.0;
+    double apexY = 0.0;
+    double apexZ = 0.0;
+    double mainDirX = 1.0;
+    double mainDirZ = 0.0;
+    double mainRightX = 0.0;
+    double mainRightZ = 1.0;
+    float mainHalfWidthM = 11.5f;
+    float rampHalfWidthM = 6.2f;
+    float taperLengthM = 58.0f;
+    bool isOffRampDiverge = true;
+};
+
+struct RoadSolverStats {
+    int32_t junctionCount = 0;
+    int32_t tJunctionCount = 0;
+    int32_t fourWayCount = 0;
+    int32_t roundaboutCount = 0;
+    int32_t offRampCount = 0;
+    int32_t rampGoreCount = 0;
+    int32_t gradeSeparatedCrossings = 0;
+    int32_t mergedJunctionCount = 0;
+    int32_t trimmedSegmentsCount = 0;
+    int32_t removedOverlapSegmentsCount = 0;
+    double enforcedMinSpacingM = 0.0;
+    int32_t spacingViolationCount = 0;
+    int32_t remainingSurfaceOverlapCount = 0;
+};
+
 struct RoadJunction {
     int32_t id = 0;
     std::string name;
@@ -259,6 +297,7 @@ struct RoadJunction {
     double z = 0.0;
     double radiusM = 14.0;
     RoadTier primaryTier = RoadTier::CITY_STREET;
+    RoadJunctionKind kind = RoadJunctionKind::FOUR_WAY;
     bool isSignalized = false;
     bool isRoundabout = false;
     std::vector<double> approachAnglesRad;
@@ -268,13 +307,15 @@ class RoadNetwork {
 public:
     std::vector<RoadPolySegment> segments;
     std::vector<RoadJunction> junctions;
+    std::vector<RampGoreWedge> rampGores;
+    RoadSolverStats solverStats{};
     std::unordered_map<std::string, std::pair<double, double>> hubNodes;
     double totalCenterlineKm = 0.0;
     double totalLaneKm = 0.0;
     double maxGradePercent = 0.0;
 
     void build(const ContinentalTerrainWorld& world);
-    bool sampleRoadAt(double x, double z, RoadSample& out) const;
+    bool sampleRoadAt(double x, double z, RoadSample& out, bool surfaceRoadsOnly = false) const;
     bool sampleJunctionAt(double x, double z, double& outY, double& outRadius) const;
     const RoadJunction* findNearestJunction(double x, double z, double maxDistM = 25.0) const;
     double applyRoadbedCarving(double x, double z, double terrainY, RoadSample& scratch) const;

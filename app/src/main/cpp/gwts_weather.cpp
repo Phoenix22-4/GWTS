@@ -89,6 +89,11 @@ float WeatherEngine::computeBlackIceMask(double wy, float ambientTempC, float we
     return std::clamp(tempFactor * wetFactor, 0.0f, 1.0f);
 }
 
+void WeatherEngine::setTireSurfaceParticles(float dustIntensity, float snowSprayIntensity) {
+    state_.wheelDustIntensity = std::max(state_.wheelDustIntensity, std::clamp(dustIntensity, 0.0f, 1.0f));
+    state_.snowSprayIntensity = std::max(state_.snowSprayIntensity, std::clamp(snowSprayIntensity, 0.0f, 1.0f));
+}
+
 void WeatherEngine::update(double dtSec, double playerX, double playerY, double playerZ,
                            double speedMps, const GroundHit& groundHit,
                            double camX, double camY, double camZ) {
@@ -145,7 +150,12 @@ void WeatherEngine::update(double dtSec, double playerX, double playerY, double 
                             groundHit.surfaceType == SurfaceType::GRAVEL ||
                             groundHit.surfaceType == SurfaceType::SOIL);
     state_.wheelDustIntensity = (onUnpaved && !groundHit.inTunnel && state_.wetness < 0.35f)
-        ? std::clamp(static_cast<float>((speedMps - 2.0) / 18.0), 0.0f, 1.0f)
+        ? std::clamp(static_cast<float>((speedMps - 2.5) / 18.0), 0.0f, 1.0f)
+        : 0.0f;
+    const bool onSnowSurface = (groundHit.surfaceType == SurfaceType::SNOW) ||
+                               (!groundHit.inTunnel && playerY >= kSnowlineY && state_.snowIntensity > 0.25f);
+    state_.snowSprayIntensity = (onSnowSurface && speedMps > 2.5)
+        ? std::clamp(static_cast<float>((speedMps - 2.5) / 20.0), 0.0f, 1.0f)
         : 0.0f;
 
     particles_.clear();
@@ -180,9 +190,11 @@ void WeatherEngine::update(double dtSec, double playerX, double playerY, double 
         }
     }
 
-    // 2. Rural dirt-dust wheel plumes behind moving rig
-    if (state_.wheelDustIntensity > 0.04f) {
-        const int dustN = static_cast<int>(state_.wheelDustIntensity * 75.0f);
+    // 2. Rural dirt-dust or Alpine snow-spray wheel plumes behind moving rig
+    const float trailIntensity = std::max(state_.wheelDustIntensity, state_.snowSprayIntensity);
+    const bool snowPlume = (state_.snowSprayIntensity >= state_.wheelDustIntensity);
+    if (trailIntensity > 0.04f) {
+        const int dustN = static_cast<int>(trailIntensity * 75.0f);
         for (int i = 0; i < dustN && particles_.size() < kMaxParticles - 120; ++i) {
             const float phase = static_cast<float>(std::fmod(simTime_ * 2.4 + i * 0.13, 1.0));
             const float side = (i % 2 == 0) ? -1.15f : 1.15f;
@@ -193,8 +205,12 @@ void WeatherEngine::update(double dtSec, double playerX, double playerY, double 
             p.z = static_cast<float>(playerZ - camZ) + (rand01() - 0.5f) * 1.4f;
             p.sizeX = 0.85f + phase * 1.85f;
             p.sizeY = p.sizeX;
-            p.r = 0.62f; p.g = 0.50f; p.b = 0.36f;
-            p.a = (1.0f - phase) * 0.48f * state_.wheelDustIntensity;
+            if (snowPlume) {
+                p.r = 0.92f; p.g = 0.96f; p.b = 1.00f;
+            } else {
+                p.r = 0.62f; p.g = 0.50f; p.b = 0.36f;
+            }
+            p.a = (1.0f - phase) * 0.48f * trailIntensity;
             p.kind = 2.0f;
             particles_.push_back(p);
         }
