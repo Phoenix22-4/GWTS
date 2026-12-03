@@ -184,10 +184,17 @@ void testDemTunnelsRoadsAndBridges() {
     assert(roadTriTotal >= static_cast<int>(world.roadNetwork.segments.size()) * 2);
     assert(railTriTotal >= static_cast<int>(world.railNetwork.segments.size()) * 4);
 
-    // Verify tunnel & bridge portal mesh builds at (4500, 6000) cell
+    // Verify tunnel & bridge portal mesh builds at (4500, 6000) cell with valid unit normals
     RichMeshData tunnelCellMesh;
     const bool hasTunnelStruct = world.tunnelBridgeManager.buildStructuralMeshes(4500.0, 6000.0, 500.0, world, tunnelCellMesh);
     assert(hasTunnelStruct && (tunnelCellMesh.indexCount / 3) >= 40);
+    for (int v = 0; v < tunnelCellMesh.vertexCount; ++v) {
+        const float nx = tunnelCellMesh.vertices10[v * 10 + 3];
+        const float ny = tunnelCellMesh.vertices10[v * 10 + 4];
+        const float nz = tunnelCellMesh.vertices10[v * 10 + 5];
+        const float nLen = std::sqrt(nx * nx + ny * ny + nz * nz);
+        assert(std::isfinite(nLen) && nLen > 0.98f && nLen < 1.02f);
+    }
 
     // 5. Verify grounded props stay off roads, rail, water, runway, and quay ramp lane
     std::vector<MeshletCluster> props;
@@ -282,8 +289,9 @@ void testSlateHudLayouts() {
         assert(!rectsOverlap(l.turnRightBtn, l.zoomBtn));
         assert(l.turnLeftBtn.x > l.stickRestX + l.stickOuterRadius);
 
-        // Large ergonomic thumbstick (>= 140dp diameter)
+        // Large ergonomic thumbstick (>= 140dp diameter) & enlarged driving controls (>= 54dp wide)
         assert(l.stickOuterRadius * 2.0f >= 140.0f * l.scale);
+        assert(l.turnLeftBtn.w >= 54.0f * l.scale && l.turnRightBtn.w >= 54.0f * l.scale && l.zoomBtn.w >= 54.0f * l.scale);
     }
     std::printf("[PASS] Native Slate HUD Responsive Layouts & 48dp+ Touch Targets\n");
 }

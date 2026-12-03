@@ -174,28 +174,110 @@ def sample_europe_dem(x: float, z: float) -> float:
     return clamp(h, MIN_ELEV, MAX_ELEV)
 
 
+def carve_fluvial_valleys_and_erode(grid: list, w: int, h: int) -> None:
+    """Apply GeoScape-inspired catchment terrace incision and thermal talus relaxation."""
+    river_spine = [
+        (6200.0, 7200.0, 2120.0, 320.0),
+        (5100.0, 5600.0, 1310.0, 360.0),
+        (4120.0, 4120.0, 390.0, 420.0),
+        (3200.0, 3400.0, 140.0, 480.0),
+        (1200.0, 2380.0, 46.0, 520.0),
+        (0.0, 2120.0, 24.0, 540.0),
+        (-2900.0, 1780.0, 8.0, 580.0),
+    ]
+    for iz in range(h):
+        wz = MIN_Z + (MAX_Z - MIN_Z) * (iz / (h - 1))
+        if wz < 1200.0:
+            continue
+        for ix in range(w):
+            wx = MIN_X + (MAX_X - MIN_X) * (ix / (w - 1))
+            best_d2 = 1e18
+            best_wy = 0.0
+            best_rad = 1.0
+            for i in range(len(river_spine) - 1):
+                ax, az, ay, ar = river_spine[i]
+                bx, bz, by, br = river_spine[i + 1]
+                abx, abz = bx - ax, bz - az
+                len2 = abx * abx + abz * abz
+                t = clamp(((wx - ax) * abx + (wz - az) * abz) / len2, 0.0, 1.0)
+                px, pz = ax + abx * t, az + abz * t
+                d2 = (wx - px) * (wx - px) + (wz - pz) * (wz - pz)
+                if d2 < best_d2:
+                    best_d2 = d2
+                    best_wy = lerp(ay, by, t)
+                    best_rad = lerp(ar, br, t)
+            d = math.sqrt(best_d2)
+            if d < best_rad:
+                w_incise = (1.0 - smoothstep(45.0, best_rad, d)) * 0.42
+                v = grid[iz * w + ix]
+                if v > best_wy + 18.0:
+                    grid[iz * w + ix] = lerp(v, max(best_wy + 8.0, v * 0.86 + best_wy * 0.14), w_incise)
+
+    # Cellular thermal talus erosion (~33 deg scree slope relaxation on rocky slopes)
+    def in_tunnel_portal_zone(px: float, pz: float) -> bool:
+        return (3750.0 <= px <= 6750.0) and (5850.0 <= pz <= 6550.0)
+
+    cell_step = (MAX_X - MIN_X) / (w - 1)
+    talus_thresh = cell_step * 0.65
+    for _ in range(8):
+        delta = [0.0] * (w * h)
+        for iz in range(1, h - 1):
+            wz = MIN_Z + (MAX_Z - MIN_Z) * (iz / (h - 1))
+            for ix in range(1, w - 1):
+                idx = iz * w + ix
+                cur = grid[idx]
+                if cur < 160.0:
+                    continue
+                wx = MIN_X + (MAX_X - MIN_X) * (ix / (w - 1))
+                if in_tunnel_portal_zone(wx, wz):
+                    continue
+                offsets = ((idx - 1, -1, 0), (idx + 1, 1, 0), (idx - w, 0, -1), (idx + w, 0, 1))
+                max_diff = 0.0
+                target_idx = -1
+                for ni, ox, oz in offsets:
+                    nwx = MIN_X + (MAX_X - MIN_X) * ((ix + ox) / (w - 1))
+                    nwz = MIN_Z + (MAX_Z - MIN_Z) * ((iz + oz) / (h - 1))
+                    if in_tunnel_portal_zone(nwx, nwz):
+                        continue
+                    diff = cur - grid[ni]
+                    if diff > max_diff:
+                        max_diff = diff
+                        target_idx = ni
+                if max_diff > talus_thresh and target_idx >= 0:
+                    transfer = 0.24 * (max_diff - talus_thresh)
+                    delta[idx] -= transfer
+                    delta[target_idx] += transfer
+        for i in range(w * h):
+            grid[i] = clamp(grid[i] + delta[i], MIN_ELEV, MAX_ELEV)
+
+
 def generate_dem(out_path: str) -> None:
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    raw_grid = [0.0] * (WIDTH * HEIGHT)
+    idx = 0
+    for iz in range(HEIGHT):
+        wz = MIN_Z + (MAX_Z - MIN_Z) * (iz / (HEIGHT - 1))
+        for ix in range(WIDTH):
+            wx = MIN_X + (MAX_X - MIN_X) * (ix / (WIDTH - 1))
+            raw_grid[idx] = sample_europe_dem(wx, wz)
+            idx += 1
+
+    carve_fluvial_valleys_and_erode(raw_grid, WIDTH, HEIGHT)
+
     deltas = bytearray(WIDTH * HEIGHT * 2)
     prev_q = 0
     min_h = 1e9
     max_h = -1e9
     elev_range = MAX_ELEV - MIN_ELEV
 
-    idx = 0
-    for iz in range(HEIGHT):
-        wz = MIN_Z + (MAX_Z - MIN_Z) * (iz / (HEIGHT - 1))
-        for ix in range(WIDTH):
-            wx = MIN_X + (MAX_X - MIN_X) * (ix / (WIDTH - 1))
-            h = sample_europe_dem(wx, wz)
-            min_h = min(min_h, h)
-            max_h = max(max_h, h)
-            q = int(round(((h - MIN_ELEV) / elev_range) * 65535.0))
-            q = max(0, min(65535, q))
-            d = (q - prev_q) & 0xFFFF
-            struct.pack_into("<H", deltas, idx * 2, d)
-            prev_q = q
-            idx += 1
+    for i, h in enumerate(raw_grid):
+        min_h = min(min_h, h)
+        max_h = max(max_h, h)
+        q = int(round(((h - MIN_ELEV) / elev_range) * 65535.0))
+        q = max(0, min(65535, q))
+        d = (q - prev_q) & 0xFFFF
+        struct.pack_into("<H", deltas, i * 2, d)
+        prev_q = q
 
     compressed = zlib.compress(bytes(deltas), level=9)
     header = struct.pack(

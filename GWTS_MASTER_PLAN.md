@@ -199,9 +199,9 @@
 
 - [x] **Task 02.01 — Compressed 16-Bit European DEM Heightmap (`europe_dem_20km.gwtdem`) & 2,800 m Snow-Capped Alps**
   - **Objective:** Replace synthetic-only blobs with a compressed 16-bit European regional DEM raster (`europe_dem_20km.gwtdem`, `513 × 513` Copernicus GLO-30-scale ~39 m posting across 20×20 km) streamed from `AAssetManager` via `<zlib.h>`, enhanced with C++ micro-fractal cliff/valley detail and quantized `int16` GPU cell meshes.
-  - **UE5.8 / Open-Source Reference:** Unreal `ALandscape` 16-bit heightmap asset + quantized delta/zlib tile compression (`TerrainDEM`).
+  - **UE5.8 / Open-Source Reference:** Unreal `ALandscape` 16-bit heightmap asset + quantized delta/zlib tile compression (`TerrainDEM`) + `GeoScape` (`geoscape.unrealtools.com`) catchment valley incision & thermal talus slope erosion.
   - **Module Targets:** `tools/generate_europe_dem.py`, `app/src/main/assets/europe_dem_20km.gwtdem`, `app/src/main/cpp/gwts_world.hpp`, `app/src/main/cpp/gwts_world.cpp` (`EuropeDemAsset`, `ContinentalTerrainWorld`).
-  - **Data & Math:** Binary `"GWTD"` header (`uint16_t width=513, height=513`, `float minX/maxX/minZ/maxZ`, `float minElev=-250, maxElev=2800`) + delta-encoded `uint16_t` payload compressed via `zlib`; C++ Catmull-Rom bicubic interpolation + fine ridged micro-detail + `int16` quantized per-cell packages (`quantScaleY = (maxY - minY)/65534`).
+  - **Data & Math:** Binary `"GWTD"` header (`uint16_t width=513, height=513`, `float minX/maxX/minZ/maxZ`, `float minElev=-250, maxElev=2800`) with fluvial river-corridor terrace incision & 8-pass cellular thermal talus erosion (~33° scree fans) + delta-encoded `uint16_t` payload compressed via `zlib`; C++ Catmull-Rom bicubic interpolation + fine ridged micro-detail + `int16` quantized per-cell packages (`quantScaleY = (maxY - minY)/65534`).
   - **Runtime Invariant:** Height function `sampleTerrainHeight(x, z)` in C++ is 100% identical between GPU terrain mesh generation and ground physics collision.
   - **Performance Budget:** `.gwtdem` inflate + decode `< 12 ms` once at startup; terrain cell generation `< 0.5 ms` amortized.
   - **Asset/Data Spec:** Compressed `app/src/main/assets/europe_dem_20km.gwtdem` spanning Atlantic coast (`-10.. -6 km`), Central Plain (`-5.. +2 km`), Alpine Foothills (`+2..+5 km`), and High Alps summits (`+6.8..+8.4 km`, `2,800 m`).
@@ -223,9 +223,9 @@
 
 - [x] **Task 02.03 — Continuous > 180 km Catmull-Rom Spline Highway, Interchange & City Road Graph**
   - **Objective:** Generate a smooth, real-world 20×20 km C++ road network connecting Metro, Seaport, Airport, Farmland, Alpine Gateway, and Alpine High Pass using Catmull-Rom splines, contour-aligned mountain passes, and pinned bridge/tunnel elevations.
-  - **UE5.8 Reference:** `ULandscapeSplinesComponent` Catmull-Rom Spline + Bidirectional Vertical Curve Solver.
-  - **Module Targets:** `app/src/main/cpp/gwts_world.hpp`, `app/src/main/cpp/gwts_world.cpp` (`RoadNetwork`).
-  - **Data & Math:** Centripetal/uniform Catmull-Rom `xy` spline interpolation (`18–24 m` smooth curve steps), pinned start **and** end elevations (`forcedStartY`, `forcedEndY`), bidirectional grade-clamping passes (`maxGrade <= 7.5%` motorways, `<= 8.0%` Alpine switchbacks), and segment-midpoint owning cell emission (`isInsideCell(midX, midZ, ...)` so zero corner segments ever drop).
+  - **UE5.8 / Tooling Reference:** `ULandscapeSplinesComponent` Catmull-Rom Spline + Bidirectional Vertical Curve Solver + `Ultimate Road Tool` (connected intersection hubs, independent vertical granite curbs + 2.4 m paved sidewalks) + `fullike/RoadBuilder` (curvature-driven C0 superelevation banking, Euler roll transition smoothing, Bezier corner-return curb fillets).
+  - **Module Targets:** `app/src/main/cpp/gwts_world.hpp`, `app/src/main/cpp/gwts_world.cpp` (`RoadNetwork`), `app/src/main/cpp/gwts_road_solver.cpp`, `app/src/main/cpp/gwts_shader_cache.cpp`.
+  - **Data & Math:** Centripetal/uniform Catmull-Rom `xy` spline interpolation (`18–24 m` smooth curve steps), pinned start **and** end elevations (`forcedStartY`, `forcedEndY`), bidirectional grade-clamping passes (`maxGrade <= 7.5%` motorways, `<= 8.5%` Alpine switchbacks), smoothed horizontal-curvature superelevation (`bankAngle0`/`bankAngle1` synced 1:1 with `sampleRoadAt` + cross-section mesh vertices), arm-matched connected intersection polygons with Bezier corner-return curb fillets, independent 0.16 m granite curb risers + 2.4 m flagstone sidewalks on city streets, and segment-midpoint owning cell emission.
   - **Runtime Invariant:** All 6 hubs connect cleanly with `G1` grade continuity (`< 1 mm` elevation step at every bridge abutment and tunnel portal—zero vertical cliffs!), and road meshes emit verified CCW `+Y` normals.
   - **Performance Budget:** Single spatial road mesh batch per `500 m` cell (`1` draw call/cell).
   - **Asset/Data Spec:** Dual-scale procedural asphalt grain + dashed/solid centerlines + median barrier + stone curbs + roadside guardrails + compacted gravel shoulders.
@@ -271,9 +271,9 @@
 
 - [x] **Task 02.07 — Multi-Layer Triplanar Cliff & Furrow PBR Terrain Shading**
   - **Objective:** Replace flat terrain colors with procedural multi-layer soil, grass, stratified granite cliff triplanar mapping, farmland furrows, sand beaches, and snowline.
-  - **UE5.8 Reference:** UE Landscape Layer Blend + Triplanar World-Aligned Cliff Shader.
-  - **Module Targets:** `app/src/main/cpp/gwts_rhi_gles3.cpp` (`TERRAIN_TRIPLANAR`).
-  - **Data & Math:** 3-octave macro/micro `fbmTerrain`, triplanar `triXY` + `triZY` cliff strata (`slopeRock`), `snowMask` modulated by elevation & slope normal, coastal sand, deep abyss darkening, and farmland furrow modulation.
+  - **UE5.8 / Tooling Reference:** UE Landscape Layer Blend + Triplanar World-Aligned Cliff Shader + `GeoScape` hydrological riparian & road-verge biome masking.
+  - **Module Targets:** `app/src/main/cpp/gwts_world.cpp`, `app/src/main/cpp/gwts_shader_cache.cpp` (`TERRAIN_TRIPLANAR`).
+  - **Data & Math:** 3-octave macro/micro `fbmTerrain`, triplanar `triXY` + `triZY` cliff strata (`slopeRock`), `forestBand` mid-altitude humus, OSM road-verge embankment gravel & hydrology riparian cobble/moisture (`vColor.a`), `snowMask` modulated by elevation & slope normal, coastal sand, deep abyss darkening, and farmland furrow modulation.
   - **Runtime Invariant:** Steep mountain cliffs display crisp triplanar rock strata with zero UV stretching.
   - **Performance Budget:** Single-pass GLES 3.00 fragment shader (`< 2.0 ms` on Mali-G57 MC2).
   - **Asset/Data Spec:** Integrated procedural triplanar PBR shader inside `NativeShaderCache`.
@@ -545,9 +545,9 @@
 
 - [x] **Task 04.04 — Photorealistic European Building & Industrial Logistics Kits**
   - **Objective:** Populate Berlin, Paris, Amsterdam, Zurich, Calais, and Milan-inspired hubs with authentic architecture, warehouses, fuel stations, and depots.
-  - **UE5.8 Reference:** Modular Architectural Prefabs + PCG Urban Grammar.
+  - **UE5.8 / Tooling Reference:** Modular Architectural Prefabs + PCG Urban Grammar + `nvdomidi/ProceduralGenerator` (block-cycle zoning, subdivided parcels & tangent-aligned street parcels).
   - **Module Targets:** `app/src/main/cpp/gwts_urban_builder.hpp`, `app/src/main/cpp/gwts_urban_builder.cpp`.
-  - **Data & Math:** Parcel footprint subdivision along city street splines placing ground-floor storefronts, brick/stucco apartments, glass offices, truck loading docks, weighbridges, and fuel canopies.
+  - **Data & Math:** Deterministic 4-typology urban block subdivision (Courtyard Perimeters, Glass Office Plazas, Rowhouse Sub-Lots, Corner Mix) + `RoadNetwork` tangent-aligned corridor parcels along `Metro_Ring`, villages, and Seaport with OBB overlap rejection and ground-corner slope foundation sinking (`-0.6 m`).
   - **Runtime Invariant:** Every building foundation sinks `-0.6 m` below lowest parcel corner (zero floating walls on sloped streets) and carries solid AABB/compound colliders.
   - **Performance Budget:** Modular kitbashing reuses `18` core `.glb`/`.gwtmeshlet` modules with per-instance color/curtain/signage variation (`< 35` draw calls/city block).
   - **Asset/Data Spec:** Fab/Megascans/open PBR brick, plaster, concrete, corrugated warehouse steel, glass curtain wall, and backlit signage.
@@ -557,9 +557,9 @@
 
 - [x] **Task 04.05 — Live Wind-Animated Forests, Snow-Dusted Alpine Pines & Highland Scrub with Dithered LODs**
   - **Objective:** Render realistic European oak, birch, pine, snow-dusted Alpine conifers, and highland scrub with natural wind sway and zero-overdraw dithered GWTS-VirtualGeo v2 LOD transitions.
-  - **UE5.8 Reference:** UE5.8 Procedural Vegetation Editor + Pivot-Painter Wind Shader.
+  - **UE5.8 / Tooling Reference:** UE5.8 Procedural Vegetation Editor + Pivot-Painter Wind Shader + `nvdomidi/ProceduralGenerator` urban pocket-park foliage.
   - **Module Targets:** `app/src/main/cpp/gwts_foliage.hpp`, `app/src/main/cpp/gwts_foliage.cpp`.
-  - **Data & Math:** Biome/elevation-driven species placement (`0–950 m`: Oak/Birch/Beech; `950–1,850 m`: Alpine Pine & Highland Scrub; `> 1,350 m` top-normal snow-dusting shader blend `smoothstep(0.45, 0.85, worldNormal.y)`), hierarchical GPU vertex wind, and Bayer 4×4 screen-door `discard` dithered LOD cross-fade!
+  - **Data & Math:** Biome/elevation-driven species placement (`0–950 m`: Oak/Birch/Beech; `950–1,850 m`: Alpine Pine & Highland Scrub; `> 1,350 m` top-normal snow-dusting shader blend `smoothstep(0.45, 0.85, worldNormal.y)` + Metro block interior pocket-park oak/birch trees), hierarchical GPU vertex wind, and Bayer 4×4 screen-door `discard` dithered LOD cross-fade!
   - **Runtime Invariant:** Tree trunks spawn solid cylinder colliders so vehicles crash into trunks rather than passing through; zero-overdraw dithered LOD transitions eliminate transparent sorting bugs.
   - **Performance Budget:** `3,000` visible trees (`LOD0` alpha-tested meshlets `0–70 m`, `LOD1` cross-cards `70–300 m`, `LOD2/3` octahedral impostors `> 300 m`) in `< 1.4 ms`.
   - **Asset/Data Spec:** Realistic branching `.glb`/`.gwtmeshlet` trees with masked bark & needle cards (never spheres/cones on sticks).
@@ -569,9 +569,9 @@
 
 - [x] **Task 04.06 — High-Voltage Power Grid Pylons, Catenary Sag Lines & Roadside Utility Poles**
   - **Objective:** Build real-world infrastructure corridors with steel lattice HV transmission towers, sagged overhead power lines, transformers, and wooden/concrete roadside electric poles.
-  - **UE5.8 Reference:** Spline Cable Component + Instanced Lattice Towers.
+  - **UE5.8 / Tooling Reference:** Spline Cable Component + Instanced Lattice Towers + `UnrealEngineTools` (`Ultimate Utility Networks` & `Ultimate Cable Network Volume`).
   - **Module Targets:** `app/src/main/cpp/gwts_power_grid.hpp`, `app/src/main/cpp/gwts_power_grid.cpp`.
-  - **Data & Math:** Cross-country HV corridor splines (`250–380 m` tower spacing) + roadside distribution splines (`45 m` pole spacing); hyperbolic cosine catenary sag `y(t) = a * cosh(t/a)` rendered as anti-aliased thin ribbon tubes.
+  - **Data & Math:** Cross-country HV corridor splines (`280 m` tower spacing) + road-aligned roadside distribution splines (`>= 52 m` pole spacing) rotated cleanly via `rotationRad`; true hyperbolic cosine catenary sag `(cosh(1) - cosh(2t - 1))/(cosh(1) - 1)` rendered as crossed vertical/horizontal ribbon conductors with midpoint cell ownership (zero duplicated/dropped spans across 500 m cells).
   - **Runtime Invariant:** Every pylon/pole base snaps via `SampleGroundSurface()`, carries solid rigid collider, and clears highway/rail decks by `>= 9.5 m`.
   - **Performance Budget:** Instanced lattice towers + merged catenary line VBO `< 10` draw calls per cell.
   - **Asset/Data Spec:** Galvanized steel lattice `.glb`, ceramic glass insulator strings, wooden/concrete poles with crossarms, and substation transformers.
@@ -581,9 +581,9 @@
 
 - [x] **Task 04.07 — Authentic European Street Furniture, Traffic Signals, Gantries & Signage**
   - **Objective:** Place working traffic lights, highway overhead gantries, kilometer posts, bus shelters, streetlights, and speed signs at real-world junctions.
-  - **UE5.8 Reference:** Data-Driven Junction Decoration PCG Rules.
+  - **UE5.8 / Tooling Reference:** Data-Driven Junction Decoration PCG Rules + `nvdomidi/ProceduralGenerator` road-tangent streetlighting & transit stops.
   - **Module Targets:** `app/src/main/cpp/gwts_street_furniture.hpp`, `app/src/main/cpp/gwts_street_furniture.cpp`.
-  - **Data & Math:** Automatic placement from `RoadNetwork` node metadata (stop lines -> signal poles, highway exits -> overhead green/blue gantry signs, Alpine curves -> snow poles & chevron boards).
+  - **Data & Math:** Automatic placement from `RoadNetwork` node & segment metadata (stop lines -> signal poles, `CITY_STREET` & `Metro_Ring` curbs -> gooseneck `STREET_LAMP` luminaires & covered `BUS_SHELTER` stops, highway exits -> overhead gantry signs, arterials -> European speed limit signs, Alpine curves -> `SLIPPERY_ICE` & chevron boards).
   - **Runtime Invariant:** Traffic signal emissive masks (`Red / Amber / Green`) sync directly with Phase 08 intersection phase timers; signposts snap to sidewalk/curb.
   - **Performance Budget:** Shared texture atlas for `64` European road signs + `1` instanced pole batch (`< 12` draw calls per city cell).
   - **Asset/Data Spec:** Crisp high-contrast vector-rendered European signs (Speed 50/80/100/130, Yield, Stop, Rail Crossing, Slippery/Ice Warning, City Names) in KTX2.
@@ -615,11 +615,11 @@
   - **Mobile Constraint:** Dynamic LED readouts update via lightweight UV offset / digit atlas rather than offscreen canvas rendering.
   - **Verification:** Automated test verifies barrier collider blocks at `0°` and permits clean truck clearance at `88°`.
 
-- [x] **Task 04.10 — Real-World Decal & Surface Wear System (Skid Marks, Oil, Crosswalks, Potholes)**
-  - **Objective:** Break up repetitive urban/highway geometry with grounded road wear, tire marks, manhole covers, and dock markings.
-  - **UE5.8 Reference:** Mesh Road Decals with Polygon Offset.
+- [x] **Task 04.10 — Real-World Decal & Surface Wear System (Skid Marks, Oil, Crosswalks, Arrows, Cracks)**
+  - **Objective:** Break up repetitive urban/highway geometry with road-surface-projected lane arrows, stop bars, crosswalks, oil stains, asphalt cracks, manhole covers, and live ABS tire marks.
+  - **UE5.8 / Tooling Reference:** Mesh Road Decals with Polygon Offset + `Ultimate Road Tool` road-triangle height projection.
   - **Module Targets:** `app/src/main/cpp/gwts_decals.hpp`, `app/src/main/cpp/gwts_decals.cpp`.
-  - **Data & Math:** Ground-projected quad strips (`+0.008 m` normal offset + `glPolygonOffset(-1, -1)`) plus dynamic circular ring buffer for live ABS skid marks during hard braking.
+  - **Data & Math:** 4-corner road-surface-projected quads (`RoadNetwork::sampleRoadAt` + `+16 mm` clearance, computed surface normals) for stop bars, directional lane arrows, zebra crosswalks, oil stains, and asphalt cracks, plus a 512-segment dynamic ABS skid ring buffer.
   - **Runtime Invariant:** Zero Z-fighting against asphalt at any camera distance from `0.5 m` to `500 m`.
   - **Performance Budget:** Max `512` live skid segments + batched static road decals in `2` draw calls.
   - **Asset/Data Spec:** Packed KTX2 decal atlas (tire skid streaks, crosswalk stripes, arrows, oil stains, manhole covers, cracked asphalt patches).
@@ -629,9 +629,9 @@
 
 - [x] **Task 04.11 — Asset Budget Validator, Streaming Cache Monitor & Packaging Pipeline**
   - **Objective:** Enforce strict mobile memory & draw-call limits across the entire 20×20 km asset catalog automatically.
-  - **UE5.8 Reference:** Unreal SizeMap & Asset Audit Commandlet.
+  - **UE5.8 / Tooling Reference:** Unreal SizeMap & Asset Audit Commandlet + `UnrealEngineTools` (`Ultimate HLOD Studio` scene audit & `Save Compatibility Lab` JSON manifest verification).
   - **Module Targets:** `tools/validate_assets.py`, `app/src/main/cpp/gwts_asset_budget.hpp`, `app/src/main/cpp/gwts_asset_budget.cpp`.
-  - **Data & Math:** Sums `.gwtmeshlet` cluster bytes, KTX2 VRAM bytes, and physics hull counts per `500 m` cell; fails build if any 3×3 neighborhood exceeds `280 MB` VRAM or `400` draw calls.
+  - **Data & Math:** Sums `.gwtmeshlet` cluster bytes, KTX2 VRAM bytes, and physics hull counts per `500 m` cell; validates all 3×3 neighborhoods against `280 MB` VRAM and `400` draw calls, reporting real `OK` / `BUDGET_EXCEEDED` status and peak neighborhood telemetry.
   - **Runtime Invariant:** Guarantees no single city center or seaport blows Redmi Note 14 4G RAM limits during gameplay.
   - **Performance Budget:** Startup manifest check `< 15 ms`.
   - **Asset/Data Spec:** JSON `asset_audit_report.json` listing per-asset triangle counts, KTX2 dimensions, and Fab license/source attribution metadata.
@@ -925,17 +925,17 @@
   - **Mobile Constraint:** High-altitude flight triggers Far-Camera `LOD2/LOD3` streaming smoothly across 20×20 km without hitching.
   - **Verification:** Airport walk-up -> board airstair -> taxi -> takeoff -> 20 km overflight -> ILS landing -> park at terminal test passes cleanly.
 
-- [ ] **Task 06.11 — ETS2-Style InputMapper (Steering Sensitivity, Non-Linearity, Deadzone, Auto-Center & Pedal Swap)**
-  - **Objective:** Bind all ETS2-grade control curves and input modes directly into the engine `InputMapper` and dynamically swap context HUDs per transport mode.
+- [ ] **Task 06.11 — ETS2-Style InputMapper (Accelerator, Brake/Reverse & Selectable Tilt/Button/Joystick Steering)**
+  - **Objective:** Bind all ETS2-grade driving pedals (`Accelerator`, `Brake / Reverse`, gear selector `D/N/R`) and user-selectable steering/direction modes (`Tilt`, `Left/Right Buttons`, `Virtual Joystick`, `Touch Wheel`, `Gamepad`) directly into C++ `InputMapper` & Settings, dynamically swapping HUD decks per transport mode.
   - **UE5.8 Reference:** **Enhanced Input** Subsystem (`IMappingContext` per Pawn + Analog Curve Modifiers).
-  - **Module Targets:** `app/src/main/cpp/gwts_input_context.hpp`, `app/src/main/cpp/gwts_input_context.cpp`.
-  - **Data & Math:** Applies live `ControlSettings` directly in the input curve pipeline: `steeringSensitivity [0.2..2.5]`, `steeringNonLinearity [1.0..3.0]` (`sign(x) * |x|^nonLin`), `deadzone [0.0..0.25]`, `autoCenterSpeed [0.5..3.0]`, `walkCamLookSensitivity [0.2..2.5]`, `invertYAxis`, `pedalSwapLeftRight`, `steeringInputMode (WHEEL / BUTTONS / TILT / GAMEPAD)`, plus context decks (`OnFoot`, `Truck`, `CarVan`, `Bus`, `Motorcycle`, `Train`, `Ship`, `Airplane`).
-  - **Runtime Invariant:** Adjusting Steering Non-Linearity or Deadzone in Settings Tab 3 immediately reshapes wheel response curve on the next frame with zero overlapping HUD buttons!
+  - **Module Targets:** `app/src/main/cpp/gwts_input_context.hpp`, `app/src/main/cpp/gwts_input_context.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
+  - **Data & Math:** Applies live `ControlSettings` directly in C++ input curve pipeline: `steeringSensitivity [0.2..2.5]`, `steeringNonLinearity [1.0..3.0]` (`sign(x) * |x|^nonLin`), `deadzone [0.0..0.25]`, `autoCenterSpeed [0.5..3.0]`, `walkCamLookSensitivity [0.2..2.5]`, `invertYAxis`, `pedalSwapLeftRight`, `steeringInputMode (TILT / BUTTONS / JOYSTICK / WHEEL / GAMEPAD)`, dedicated `>= 56 dp` Accelerator & Brake/Reverse pedals, plus context decks (`OnFoot`, `Truck`, `CarVan`, `Bus`, `Motorcycle`, `Train`, `Ship`, `Airplane`).
+  - **Runtime Invariant:** Switching between `TILT`, `BUTTONS`, and `JOYSTICK` in the Settings drawer updates active steering controls immediately with zero overlapping HUD buttons and dedicated Accelerator/Brake pedal response!
   - **Performance Budget:** `< 0.02 ms` per frame; zero per-frame object allocations.
-  - **Asset/Data Spec:** Supports Android hardware Gamepads/Bluetooth steering wheels (`InputDevice.SOURCE_GAMEPAD / JOYSTICK`) + gyroscope tilt + touch wheel/buttons.
-  - **Edge Cases:** Multi-touch pointer tracking guarantees steering drag on left never steals pedal press on right (or swapped side).
+  - **Asset/Data Spec:** Supports Android hardware sensors (accelerometer/rotation-vector tilt), multi-touch virtual joystick / steering wheel / directional buttons, and Bluetooth Gamepads (`InputDevice.SOURCE_GAMEPAD / JOYSTICK`).
+  - **Edge Cases:** Multi-touch pointer tracking guarantees steering drag on left never steals Accelerator/Brake pedal press on right (or swapped side).
   - **Mobile Constraint:** Respects Android Edge-to-Edge display cutouts/notches cleanly in landscape mode.
-  - **Verification:** Unit tests verify exact non-linearity curve, deadzone clamping, auto-center return, Y-inversion, pedal swap, and zero HUD overlap across all 9 contexts.
+  - **Verification:** Unit tests verify `TILT`/`BUTTONS`/`JOYSTICK` mode switching, exact non-linearity curve, deadzone clamping, auto-center return, Accelerator + Brake/Reverse isolation, and zero HUD overlap across all 9 contexts.
 
 **Phase 06 Exit Gate:**
 - [ ] All Tasks `06.01`–`06.11` implemented, tested, and ticked `[x]`.

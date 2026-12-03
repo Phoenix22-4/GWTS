@@ -100,14 +100,15 @@ double closestPointParam2D(double px, double pz, double ax, double az, double bx
 RoadPolySegment makeSegment(int32_t id, const std::string& routeName, RoadTier tier,
                             double x0, double y0, double z0,
                             double x1, double y1, double z1,
-                            float bankAngle, bool isBridge, bool isTunnel) {
+                            float bank0, float bank1, bool isBridge, bool isTunnel) {
     const double dx = x1 - x0;
     const double dz = z1 - z0;
     const double len = std::sqrt(dx * dx + dz * dz);
     const double invLen = (len > 1e-6) ? (1.0 / len) : 0.0;
     const double dirX = dx * invLen;
     const double dirZ = dz * invLen;
-    return {id, routeName, tier, x0, y0, z0, x1, y1, z1, len, dirX, dirZ, -dirZ, dirX, bankAngle, isBridge, isTunnel};
+    return {id, routeName, tier, x0, y0, z0, x1, y1, z1, len, dirX, dirZ, -dirZ, dirX,
+            0.5f * (bank0 + bank1), isBridge, isTunnel, bank0, bank1};
 }
 
 double computeJunctionTrimRadius(const RoadJunction& j) {
@@ -660,8 +661,9 @@ void RoadIntersectionSolver::solve(std::vector<RoadPolySegment>& segments,
                         const double yInterp = p.y0 + (p.y1 - p.y0) * tCut;
                         const double maxDy = segLen * ((p.tier == RoadTier::ALPINE_PASS) ? 0.082 : 0.076);
                         const double ny = (std::abs(junc.y - p.y0) <= maxDy) ? junc.y : std::clamp(yInterp, p.y0 - maxDy, p.y0 + maxDy);
+                        const float bCut = p.bankAngle0 + (p.bankAngle1 - p.bankAngle0) * static_cast<float>(tCut);
                         nextPieces.push_back(makeSegment(0, p.routeName, p.tier, p.x0, p.y0, p.z0, nx, ny, nz,
-                                                         p.bankAngleRad, p.isBridge, p.isTunnel));
+                                                         p.bankAngle0, bCut * 0.5f, p.isBridge, p.isTunnel));
                         outStats.trimmedSegmentsCount++;
                     }
                 }
@@ -674,8 +676,9 @@ void RoadIntersectionSolver::solve(std::vector<RoadPolySegment>& segments,
                         const double yInterp = p.y0 + (p.y1 - p.y0) * tCut;
                         const double maxDy = segLen * ((p.tier == RoadTier::ALPINE_PASS) ? 0.082 : 0.076);
                         const double ny = (std::abs(junc.y - p.y1) <= maxDy) ? junc.y : std::clamp(yInterp, p.y1 - maxDy, p.y1 + maxDy);
+                        const float bCut = p.bankAngle0 + (p.bankAngle1 - p.bankAngle0) * static_cast<float>(tCut);
                         nextPieces.push_back(makeSegment(0, p.routeName, p.tier, nx, ny, nz, p.x1, p.y1, p.z1,
-                                                         p.bankAngleRad, p.isBridge, p.isTunnel));
+                                                         bCut * 0.5f, p.bankAngle1, p.isBridge, p.isTunnel));
                         outStats.trimmedSegmentsCount++;
                     }
                 }

@@ -15,8 +15,15 @@ void FoliageSystem::populateWorldFoliage(const ContinentalTerrainWorld& world) {
             const double jx = x + std::sin(x * 0.031 + z * 0.017) * 38.0;
             const double jz = z + std::cos(z * 0.029 - x * 0.019) * 38.0;
 
-            // Keep Metro Central urban core open for buildings/parks (sparse street trees elsewhere)
-            if (std::abs(jx) < 1200.0 && std::abs(jz) < 1200.0) continue;
+            // Keep Metro Central road grid clear; allow courtyard pocket parks inside block centers ([+-24m])
+            if (std::abs(jx) < 1200.0 && std::abs(jz) < 1200.0) {
+                const int bx = static_cast<int>(std::floor(jx / 210.0));
+                const int bz = static_cast<int>(std::floor(jz / 210.0));
+                if ((bx == -1 || bx == 0) && (bz == -1 || bz == 0)) continue;
+                const double localCx = jx - (bx * 210.0 + 105.0);
+                const double localCz = jz - (bz * 210.0 + 105.0);
+                if (std::abs(localCx) > 22.0 || std::abs(localCz) > 22.0) continue;
+            }
 
             // Must sit on solid dry land with healthy slope
             GroundHit gh;
@@ -148,6 +155,43 @@ void FoliageSystem::populateWorldFoliage(const ContinentalTerrainWorld& world) {
                     grass.windFlexibility = 1.60f;
                     instances.push_back(grass);
                 }
+            }
+        }
+    }
+
+    // 2. Metro Central courtyard & pocket park deciduous greenery inside city blocks
+    for (int bz = -4; bz <= 3; ++bz) {
+        for (int bx = -4; bx <= 3; ++bx) {
+            if ((bx == -1 || bx == 0) && (bz == -1 || bz == 0)) continue;
+            const double cx = bx * 210.0 + 105.0;
+            const double cz = bz * 210.0 + 105.0;
+            if (cx * cx + cz * cz > 1060.0 * 1060.0) continue;
+
+            const double courtyardPts[2][2] = {{cx - 12.0, cz - 10.0}, {cx + 12.0, cz + 10.0}};
+            for (int k = 0; k < 2; ++k) {
+                const double tx = courtyardPts[k][0], tz = courtyardPts[k][1];
+                if (!world.isClearForPropPlacement(tx, tz, 3.0, 3.0)) continue;
+                GroundHit gh;
+                if (!world.sampleGroundSurface(tx, tz, ContinentalTerrainWorld::kNoRefY, GroundLayerMask::ALL_WITH_WATER, gh)) continue;
+                if (gh.waterDepthM > 0.01f || gh.onBridge || gh.inTunnel || gh.hitY < 2.5) continue;
+
+                FoliageInstance parkTree{};
+                parkTree.species = ((bx + bz + k) % 2 == 0) ? FoliageSpecies::EUROPEAN_OAK : FoliageSpecies::SILVER_BIRCH;
+                parkTree.posX = static_cast<float>(tx);
+                parkTree.posY = static_cast<float>(gh.hitY - 0.10);
+                parkTree.posZ = static_cast<float>(tz);
+                parkTree.scale = 0.85f;
+                parkTree.rotationRad = static_cast<float>((bx * 1.1 + bz * 0.7 + k) * 0.9);
+                parkTree.trunkRadius = 0.36f;
+                parkTree.trunkHeight = 4.2f;
+                parkTree.crownRadius = 4.4f;
+                parkTree.crownHeight = 9.5f;
+                parkTree.foliageColor[0] = (parkTree.species == FoliageSpecies::SILVER_BIRCH) ? 0.32f : 0.22f;
+                parkTree.foliageColor[1] = (parkTree.species == FoliageSpecies::SILVER_BIRCH) ? 0.52f : 0.42f;
+                parkTree.foliageColor[2] = 0.16f;
+                parkTree.snowDustAmount = 0.0f;
+                parkTree.windFlexibility = 0.90f;
+                instances.push_back(parkTree);
             }
         }
     }

@@ -455,7 +455,7 @@ void GwtsNativeEngine::onSurfaceCreated(const std::string& gpuRendererName, int6
     }
 
     worldPartition_.teleportAndBarrier(targetX_, targetZ_, frameCounter_);
-    shaderCache_.precacheAll();
+    shaderCache_.precacheCoreFrame1();
 
     locPostSceneTex_ = glGetUniformLocation(shaderCache_.getOrCompile(ShaderFeatures::POST_ACES_BLIT), "uSceneTex");
     const GLuint skyProg = shaderCache_.getOrCompile(ShaderFeatures::SKY_DOME);
@@ -463,29 +463,13 @@ void GwtsNativeEngine::onSurfaceCreated(const std::string& gpuRendererName, int6
     locSkyUp_    = glGetUniformLocation(skyProg, "uSkyUp");
     locSkyFwd_   = glGetUniformLocation(skyProg, "uSkyFwd");
 
-    locFarModel_     = glGetUniformLocation(shaderCache_.getOrCompile(ShaderFeatures::TERRAIN_TRIPLANAR | ShaderFeatures::FAR_HORIZON_HAZE), "uModel");
     locTerrainModel_ = glGetUniformLocation(shaderCache_.getOrCompile(ShaderFeatures::TERRAIN_TRIPLANAR), "uModel");
     locRoadModel_    = glGetUniformLocation(shaderCache_.getOrCompile(ShaderFeatures::ROAD_OR_RAIL), "uModel");
-    locWaterModel_   = glGetUniformLocation(shaderCache_.getOrCompile(ShaderFeatures::SINGLE_LAYER_WATER), "uModel");
-
-    const GLuint shProg = shaderCache_.getOrCompile(ShaderFeatures::SHADOW_DEPTH);
-    locShadowModel_  = glGetUniformLocation(shProg, "uModel");
-    locShadowMeshVP_ = glGetUniformLocation(shProg, "uCascadeVP");
-    locShadowInstVP_ = glGetUniformLocation(shaderCache_.getOrCompile(ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::INSTANCING), "uCascadeVP");
-
-    const GLuint folProg = shaderCache_.getOrCompile(ShaderFeatures::FOLIAGE_WIND);
-    locFoliageModel_ = glGetUniformLocation(folProg, "uModel");
-    locWindParams_   = glGetUniformLocation(folProg, "uWindParams");
-    locDecalModel_   = glGetUniformLocation(shaderCache_.getOrCompile(ShaderFeatures::DECAL_OVERLAY), "uModel");
-
-    const GLuint shFolProg = shaderCache_.getOrCompile(ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::FOLIAGE_WIND);
-    locShadowFoliageModel_ = glGetUniformLocation(shFolProg, "uModel");
-    locShadowFoliageVP_    = glGetUniformLocation(shFolProg, "uCascadeVP");
-    locShadowFoliageWind_  = glGetUniformLocation(shFolProg, "uWindParams");
-
-    const GLuint mirProg = shaderCache_.getOrCompile(ShaderFeatures::MIRROR_BLIT);
-    locMirrorTex_  = glGetUniformLocation(mirProg, "uMirrorTex");
-    locMirrorRect_ = glGetUniformLocation(mirProg, "uMirrorRect");
+    locFarModel_ = locWaterModel_ = -1;
+    locShadowModel_ = locShadowMeshVP_ = locShadowInstVP_ = -1;
+    locFoliageModel_ = locWindParams_ = locDecalModel_ = -1;
+    locShadowFoliageModel_ = locShadowFoliageVP_ = locShadowFoliageWind_ = -1;
+    locMirrorTex_ = locMirrorRect_ = -1;
 
     slateBatcher_.init();
     const GLuint slateProg = shaderCache_.getOrCompile(ShaderFeatures::NATIVE_SLATE_UI);
@@ -750,6 +734,13 @@ void GwtsNativeEngine::renderShadowCsmPass(int32_t* outStats) {
     const GLuint shMeshProg = shaderCache_.getOrCompile(ShaderFeatures::SHADOW_DEPTH);
     const GLuint shInstProg = shaderCache_.getOrCompile(ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::INSTANCING);
     if (!shMeshProg || !shInstProg) return;
+    if (locShadowModel_ < 0) {
+        locShadowModel_  = glGetUniformLocation(shMeshProg, "uModel");
+        locShadowMeshVP_ = glGetUniformLocation(shMeshProg, "uCascadeVP");
+    }
+    if (locShadowInstVP_ < 0) {
+        locShadowInstVP_ = glGetUniformLocation(shInstProg, "uCascadeVP");
+    }
 
     float rigModel[16];
     buildPlayerRigModelMatrix(
@@ -802,6 +793,11 @@ void GwtsNativeEngine::renderShadowCsmPass(int32_t* outStats) {
         // 2. Wind-animated foliage shadow casters (double-sided crowns)
         const GLuint shFolProg = shaderCache_.getOrCompile(ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::FOLIAGE_WIND);
         if (shFolProg) {
+            if (locShadowFoliageModel_ < 0) {
+                locShadowFoliageModel_ = glGetUniformLocation(shFolProg, "uModel");
+                locShadowFoliageVP_    = glGetUniformLocation(shFolProg, "uCascadeVP");
+                locShadowFoliageWind_  = glGetUniformLocation(shFolProg, "uWindParams");
+            }
             glDisable(GL_CULL_FACE);
             glUseProgram(shFolProg);
             glUniformMatrix4fv(locShadowFoliageVP_, 1, GL_FALSE, vp);
@@ -914,6 +910,10 @@ void GwtsNativeEngine::renderMirrorCapturePass(double camX, double camY, double 
 
     const GLuint folProg = shaderCache_.getOrCompile(ShaderFeatures::FOLIAGE_WIND);
     if (folProg) {
+        if (locFoliageModel_ < 0) {
+            locFoliageModel_ = glGetUniformLocation(folProg, "uModel");
+            locWindParams_   = glGetUniformLocation(folProg, "uWindParams");
+        }
         glDisable(GL_CULL_FACE);
         glUseProgram(folProg);
         glUniform4f(locWindParams_, simWindDirX_, simWindDirZ_, simWindSpeed_, simTime);
@@ -935,6 +935,10 @@ void GwtsNativeEngine::renderWingMirrorOverlays() {
     if (!sideMirrorRenderer_.isActive() || showNativeProfiler_ || showNativeFastTravel_ || showNativeEnvPanel_) return;
     const GLuint mirProg = shaderCache_.getOrCompile(ShaderFeatures::MIRROR_BLIT);
     if (!mirProg) return;
+    if (locMirrorTex_ < 0) {
+        locMirrorTex_  = glGetUniformLocation(mirProg, "uMirrorTex");
+        locMirrorRect_ = glGetUniformLocation(mirProg, "uMirrorRect");
+    }
 
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
@@ -963,6 +967,10 @@ void GwtsNativeEngine::renderWingMirrorOverlays() {
 
 void GwtsNativeEngine::renderFarPass(int32_t* outStats) {
     const GLuint prog = shaderCache_.getOrCompile(ShaderFeatures::TERRAIN_TRIPLANAR | ShaderFeatures::FAR_HORIZON_HAZE);
+    if (!prog) return;
+    if (locFarModel_ < 0) {
+        locFarModel_ = glGetUniformLocation(prog, "uModel");
+    }
     glUseProgram(prog);
     float modelM[16];
     Mat4f::setIdentity(modelM);
@@ -1021,6 +1029,10 @@ void GwtsNativeEngine::renderNearPass(int64_t frameStamp, float offX, float offY
     // Wind-swaying 3D trees & meadow grass
     const GLuint folProg = shaderCache_.getOrCompile(ShaderFeatures::FOLIAGE_WIND);
     if (folProg) {
+        if (locFoliageModel_ < 0) {
+            locFoliageModel_ = glGetUniformLocation(folProg, "uModel");
+            locWindParams_   = glGetUniformLocation(folProg, "uWindParams");
+        }
         glDisable(GL_CULL_FACE);
         glUseProgram(folProg);
         glUniform4f(locWindParams_, simWindDirX_, simWindDirZ_, simWindSpeed_, static_cast<float>(engineLoop_.totalSimTimeSec));
@@ -1047,6 +1059,9 @@ void GwtsNativeEngine::renderNearPass(int64_t frameStamp, float offX, float offY
     // Surface road decals (crosswalks, stop lines, arrows, oil stains, ABS tire skids)
     const GLuint decalProg = shaderCache_.getOrCompile(ShaderFeatures::DECAL_OVERLAY);
     if (decalProg) {
+        if (locDecalModel_ < 0) {
+            locDecalModel_ = glGetUniformLocation(decalProg, "uModel");
+        }
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glEnable(GL_POLYGON_OFFSET_FILL);
@@ -1065,17 +1080,23 @@ void GwtsNativeEngine::renderNearPass(int64_t frameStamp, float offX, float offY
         glDisable(GL_BLEND);
     }
 
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glUseProgram(shaderCache_.getOrCompile(ShaderFeatures::SINGLE_LAYER_WATER));
-    for (auto& b : cellBundles_) {
-        if (b.cellKey < 0 || !b.hasWater || frameStamp - b.lastUsedFrame > 16) continue;
-        setCellModel(b.cellOriginX, b.cellOriginZ);
-        glUniformMatrix4fv(locWaterModel_, 1, GL_FALSE, modelM);
-        b.waterMesh.drawSingle();
-        outStats[0] += 1; outStats[1] += b.waterMesh.triangleCount;
+    const GLuint waterProg = shaderCache_.getOrCompile(ShaderFeatures::SINGLE_LAYER_WATER);
+    if (waterProg) {
+        if (locWaterModel_ < 0) {
+            locWaterModel_ = glGetUniformLocation(waterProg, "uModel");
+        }
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glUseProgram(waterProg);
+        for (auto& b : cellBundles_) {
+            if (b.cellKey < 0 || !b.hasWater || frameStamp - b.lastUsedFrame > 16) continue;
+            setCellModel(b.cellOriginX, b.cellOriginZ);
+            glUniformMatrix4fv(locWaterModel_, 1, GL_FALSE, modelM);
+            b.waterMesh.drawSingle();
+            outStats[0] += 1; outStats[1] += b.waterMesh.triangleCount;
+        }
+        glDisable(GL_BLEND);
     }
-    glDisable(GL_BLEND);
 }
 
 void GwtsNativeEngine::evaluateGroundedProps(float projY) {
@@ -1309,12 +1330,21 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
     const int64_t renderStartNs = nowNanos();
     int32_t stats[2] = {0, 0};
 
-    // Pass A: Dual-Cascaded Shadow Map Atlas (2048x1024 GL_DEPTH_COMPONENT24)
-    bindSceneLightingTextures();
-    renderShadowCsmPass(stats);
+    // Progressive shader prewarming after Frame 1 swaps cleanly within Android's 1000ms SurfaceSyncGroup window
+    if (frameCounter_ > 1) {
+        shaderCache_.prewarmOneSecondary();
+    }
 
-    // Pass B: Real-time alternate-frame Wing Mirror capture (256x384, shadows disabled)
-    renderMirrorCapturePass(camX, camY, camZ, ephem, fogProf, stats);
+    // Pass A: Dual-Cascaded Shadow Map Atlas (deferred past Frame 1 for instant first buffer swap)
+    bindSceneLightingTextures();
+    if (frameCounter_ >= 3) {
+        renderShadowCsmPass(stats);
+    }
+
+    // Pass B: Real-time alternate-frame Wing Mirror capture (deferred past Frame 1)
+    if (frameCounter_ >= 4) {
+        renderMirrorCapturePass(camX, camY, camZ, ephem, fogProf, stats);
+    }
 
     // Pass C: Main TBDR Scene Target
     tbdrTarget_.ensureSize(static_cast<int32_t>(viewportWidth_ * renderScale_), static_cast<int32_t>(viewportHeight_ * renderScale_));
@@ -1410,8 +1440,10 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
     fullscreenQuadMesh_.drawSingle();
     stats[0]++; stats[1] += fullscreenQuadMesh_.triangleCount;
 
-    // Wing Mirror Picture-in-Picture Overlays (when enabled & driving)
-    renderWingMirrorOverlays();
+    // Wing Mirror Picture-in-Picture Overlays (when enabled & driving, after warmup)
+    if (frameCounter_ >= 4) {
+        renderWingMirrorOverlays();
+    }
 
     // Render Native C++ Slate UI / In-Engine HUD
     renderNativeSlateHud();
@@ -1913,34 +1945,37 @@ void GwtsNativeEngine::renderNativeSlateHud() {
         slateBatcher_.addCircle(touchStickKnobX_, touchStickKnobY_, dp(6.5f), 0.92f, 0.97f, 1.00f, 0.90f, 0.0f);
     }
 
-    // 6. Dedicated Bottom-Right Direction & Camera Zoom Icon Controls
+    // 6. Dedicated Bottom-Right Direction & Camera Zoom Icon Controls (with crisp text labels)
     {
         const HudRect& rL = hudLayout_.turnLeftBtn;
         drawBtnBase(rL, turnLeftHeld_, 0.22f, 0.56f, 0.92f);
-        const float lx = rL.cx(), ly = rL.cy();
-        slateBatcher_.addTri(lx - dp(10.0f), ly, lx + dp(1.0f), ly - dp(9.0f), lx + dp(1.0f), ly + dp(9.0f),
+        const float lx = rL.cx(), ly = rL.cy() - dp(4.0f);
+        slateBatcher_.addTri(lx - dp(11.0f), ly, lx + dp(1.0f), ly - dp(9.0f), lx + dp(1.0f), ly + dp(9.0f),
                              0.96f, 0.98f, 1.00f, 1.0f);
-        slateBatcher_.addRect(lx + dp(0.5f), ly - dp(3.2f), dp(9.5f), dp(6.4f), 0.96f, 0.98f, 1.00f, 1.0f);
+        slateBatcher_.addRect(lx + dp(0.5f), ly - dp(3.2f), dp(10.5f), dp(6.4f), 0.96f, 0.98f, 1.00f, 1.0f);
+        slateBatcher_.addText(rL.x, rL.y + rL.h - dp(14.5f), smallH * 0.85f, "LEFT", 0.78f, 0.90f, 1.00f, 0.95f, true, rL.w);
     }
     {
         const HudRect& rR = hudLayout_.turnRightBtn;
         drawBtnBase(rR, turnRightHeld_, 0.22f, 0.56f, 0.92f);
-        const float rx = rR.cx(), ry = rR.cy();
-        slateBatcher_.addTri(rx + dp(10.0f), ry, rx - dp(1.0f), ry - dp(9.0f), rx - dp(1.0f), ry + dp(9.0f),
+        const float rx = rR.cx(), ry = rR.cy() - dp(4.0f);
+        slateBatcher_.addTri(rx + dp(11.0f), ry, rx - dp(1.0f), ry - dp(9.0f), rx - dp(1.0f), ry + dp(9.0f),
                              0.96f, 0.98f, 1.00f, 1.0f);
-        slateBatcher_.addRect(rx - dp(10.0f), ry - dp(3.2f), dp(9.5f), dp(6.4f), 0.96f, 0.98f, 1.00f, 1.0f);
+        slateBatcher_.addRect(rx - dp(11.0f), ry - dp(3.2f), dp(10.5f), dp(6.4f), 0.96f, 0.98f, 1.00f, 1.0f);
+        slateBatcher_.addText(rR.x, rR.y + rR.h - dp(14.5f), smallH * 0.85f, "RIGHT", 0.78f, 0.90f, 1.00f, 0.95f, true, rR.w);
     }
     {
         const HudRect& rZ = hudLayout_.zoomBtn;
         drawBtnBase(rZ, orbitDistM_ < 40.0, 0.22f, 0.56f, 0.92f);
-        const float zx = rZ.cx() - dp(2.0f), zy = rZ.cy() - dp(2.0f);
-        slateBatcher_.addCircle(zx, zy, dp(8.8f), 0.96f, 0.98f, 1.00f, 1.0f, dp(6.2f));
-        slateBatcher_.addLine(zx + dp(5.5f), zy + dp(5.5f), zx + dp(12.2f), zy + dp(12.2f),
-                              dp(3.4f), 0.96f, 0.98f, 1.00f, 1.0f);
+        const float zx = rZ.cx() - dp(2.0f), zy = rZ.cy() - dp(5.0f);
+        slateBatcher_.addCircle(zx, zy, dp(8.5f), 0.96f, 0.98f, 1.00f, 1.0f, dp(6.0f));
+        slateBatcher_.addLine(zx + dp(5.2f), zy + dp(5.2f), zx + dp(11.4f), zy + dp(11.4f),
+                              dp(3.2f), 0.96f, 0.98f, 1.00f, 1.0f);
         slateBatcher_.addRect(zx - dp(3.5f), zy - dp(1.0f), dp(7.0f), dp(2.0f), 0.35f, 0.86f, 1.00f, 1.0f);
         if (orbitDistM_ < 85.0) {
             slateBatcher_.addRect(zx - dp(1.0f), zy - dp(3.5f), dp(2.0f), dp(7.0f), 0.35f, 0.86f, 1.00f, 1.0f);
         }
+        slateBatcher_.addText(rZ.x, rZ.y + rZ.h - dp(14.5f), smallH * 0.85f, "ZOOM", 0.78f, 0.90f, 1.00f, 0.95f, true, rZ.w);
     }
     // Parking Brake & 3-Stage Retarder Icon Buttons
     {
@@ -2165,13 +2200,23 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
     const double turnDir = (turnRightHeld_ ? 1.0 : 0.0) - (turnLeftHeld_ ? 1.0 : 0.0);
     if (turnDir != 0.0) {
         playerHasInteracted_ = true;
-        orbitYawRad_ += turnDir * 1.85 * dtSec;
     }
 
     const Vec3d fwdWorld = playerBody_.orientation.rotate({1.0, 0.0, 0.0});
     const Vec3d rgtWorld = playerBody_.orientation.rotate({0.0, 0.0, 1.0});
     const double forwardSpeedMps = playerBody_.vel.x * fwdWorld.x + playerBody_.vel.z * fwdWorld.z;
     const double absSpeed = std::abs(forwardSpeedMps);
+
+    // Smooth chase-camera follow behind vehicle heading when not actively dragging orbit
+    if (!touchOrbitActive_ && playerHasInteracted_) {
+        if (turnDir != 0.0 && absSpeed < 0.8) {
+            orbitYawRad_ += turnDir * 1.45 * dtSec;
+        } else if (absSpeed > 1.0) {
+            const double camErr = wrapAngleDiff(kPi - playerYawRad_, orbitYawRad_);
+            const double followRate = (turnDir != 0.0) ? 2.4 : 1.55;
+            orbitYawRad_ += camErr * std::min(1.0, followRate * dtSec);
+        }
+    }
 
     double throttle01 = 0.0;
     double brake01 = 0.0;
@@ -2194,21 +2239,31 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
             throttle01 = 0.0;
             PowertrainSystem::requestSelector(playerPowertrain_, GearSelector::DRIVE, absSpeed);
         } else if (dotFwd < -0.55 && absSpeed <= 0.35) {
-            // Only engage REVERSE from near-standstill on deliberate reverse hold
+            // Only engage REVERSE from near-standstill on deliberate reverse hold; steerRad > 0 swings rear left (-Z)
             PowertrainSystem::requestSelector(playerPowertrain_, GearSelector::REVERSE, absSpeed);
             throttle01 = std::min(1.0, mag * 0.72);
             brake01 = 0.0;
-            steerRad = std::clamp(dotRgt * 0.55, -0.52, 0.52);
+            steerRad = std::clamp(-dotRgt * 0.55, -0.52, 0.52);
         } else {
             PowertrainSystem::requestSelector(playerPowertrain_, GearSelector::DRIVE, absSpeed);
             throttle01 = std::min(1.0, mag);
             brake01 = 0.0;
             const double desiredYaw = std::atan2(-dirZ, dirX);
             const double yawErr = wrapAngleDiff(desiredYaw, playerYawRad_);
-            steerRad = std::clamp(-yawErr * 0.85, -0.52, 0.52);
+            // +yawErr turns LEFT (+yaw); Pacejka +steerRad steers front wheels LEFT (+yaw)
+            steerRad = std::clamp(yawErr * 0.85, -0.52, 0.52);
+        }
+        if (turnDir != 0.0) {
+            steerRad = std::clamp(-turnDir * 0.45, -0.52, 0.52);
         }
     } else if (turnDir != 0.0) {
-        steerRad = std::clamp(-turnDir * 0.38, -0.52, 0.52);
+        // Dedicated Turn L / Turn R steers wheels and applies gentle crawl torque if unparked so direction changes cleanly
+        steerRad = std::clamp(-turnDir * 0.45, -0.52, 0.52);
+        if (!playerBrakes_.parkingBrake) {
+            PowertrainSystem::requestSelector(playerPowertrain_, GearSelector::DRIVE, absSpeed);
+            throttle01 = (absSpeed < 6.0) ? 0.38 : 0.18;
+            brake01 = 0.0;
+        }
     }
 
     // 1. Multi-wheel sphere-cast suspension & zero-sink ground alignment

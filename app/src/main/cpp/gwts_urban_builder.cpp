@@ -4,21 +4,63 @@
 
 namespace gwts {
 
+bool UrbanBuilder::overlapsExistingBuildings(double cx, double cz, double wx, double lz,
+                                               float rotRad, double minGapM) const {
+    const double c1 = std::cos(rotRad), s1 = std::sin(rotRad);
+    const double hw1 = wx * 0.5 + minGapM;
+    const double hl1 = lz * 0.5 + minGapM;
+    const double r1 = std::hypot(hw1, hl1);
+
+    for (const auto& b : buildings) {
+        const double dx = cx - b.originX;
+        const double dz = cz - b.originZ;
+        const double r2 = std::hypot(b.widthX * 0.5 + minGapM, b.lengthZ * 0.5 + minGapM);
+        if (dx * dx + dz * dz > (r1 + r2) * (r1 + r2)) continue;
+
+        const double c2 = std::cos(b.rotationRad), s2 = std::sin(b.rotationRad);
+        const double hw2 = b.widthX * 0.5 + minGapM;
+        const double hl2 = b.lengthZ * 0.5 + minGapM;
+
+        const double axes[4][2] = {{c1, s1}, {-s1, c1}, {c2, s2}, {-s2, c2}};
+        bool separated = false;
+        for (int k = 0; k < 4; ++k) {
+            const double ax = axes[k][0], az = axes[k][1];
+            const double dist = std::abs(dx * ax + dz * az);
+            const double p1 = std::abs(c1 * ax + s1 * az) * hw1 + std::abs(-s1 * ax + c1 * az) * hl1;
+            const double p2 = std::abs(c2 * ax + s2 * az) * hw2 + std::abs(-s2 * ax + c2 * az) * hl2;
+            if (dist >= p1 + p2) {
+                separated = true;
+                break;
+            }
+        }
+        if (!separated) return true;
+    }
+    return false;
+}
+
 void UrbanBuilder::placeBuilding(BuildingType type, double cx, double cz, double wx, double lz, double hy,
                                  float rotRad, const float facade[3], bool storefront, bool loadingDock,
                                  const ContinentalTerrainWorld& world) {
     // Reject any placement intersecting a road, junction apron, bridge, tunnel, rail corridor, runway, or water
-    if (!world.isClearForPropPlacement(cx, cz, wx * 0.5, lz * 0.5)) {
+    const double c = std::cos(rotRad), s = std::sin(rotRad);
+    const double hw = wx * 0.5, hl = lz * 0.5;
+    const double checkRadX = std::abs(hw * c) + std::abs(hl * s);
+    const double checkRadZ = std::abs(hw * s) + std::abs(hl * c);
+    if (!world.isClearForPropPlacement(cx, cz, checkRadX, checkRadZ)) {
+        return;
+    }
+    if (overlapsExistingBuildings(cx, cz, wx, lz, rotRad, 2.5)) {
         return;
     }
 
-    // Sample lowest ground corner to prevent floating foundations on sloped ground
-    const double hw = wx * 0.5, hl = lz * 0.5;
+    // Sample lowest rotated ground corner to prevent floating foundations on sloped ground
     double minY = 1e9;
-    const double cX[4] = {cx - hw, cx + hw, cx + hw, cx - hw};
-    const double cZ[4] = {cz - hl, cz - hl, cz + hl, cz + hl};
+    const double lx[4] = {-hw, hw, hw, -hw};
+    const double localZ[4] = {-hl, -hl, hl, hl};
     for (int i = 0; i < 4; ++i) {
-        const double cornerY = world.sampleTerrainHeight(cX[i], cZ[i]);
+        const double wxCorner = cx + lx[i] * c - localZ[i] * s;
+        const double wzCorner = cz + lx[i] * s + localZ[i] * c;
+        const double cornerY = world.sampleTerrainHeight(wxCorner, wzCorner);
         if (cornerY < 2.2) return;
         minY = std::min(minY, cornerY);
     }
@@ -48,17 +90,23 @@ void UrbanBuilder::placeBuilding(BuildingType type, double cx, double cz, double
 
 void UrbanBuilder::buildCityParcels(const ContinentalTerrainWorld& world) {
     buildings.clear();
-    buildings.reserve(256);
+    buildings.reserve(512);
 
-    // Metro Central City blocks: streets lie at k*210m, so block interiors are centered at (bx*210 + 105, bz*210 + 105)
-    const float aptColors[4][3] = {
+    // European city facade palette (ProceduralGenerator block zoning + European diversity)
+    const float aptColors[5][3] = {
         {0.82f, 0.78f, 0.72f}, // Parisian cream limestone
         {0.74f, 0.48f, 0.38f}, // European red brick
         {0.86f, 0.84f, 0.80f}, // Berlin white stucco
-        {0.68f, 0.64f, 0.60f}  // Zurich warm sandstone
+        {0.68f, 0.64f, 0.60f}, // Zurich warm sandstone
+        {0.58f, 0.64f, 0.70f}  // Glass & steel office blue-slate
     };
 
+    // 1. Planar city-block cycles inside Metro Central grid (streets lie at k*210m)
+    //    Subdivide blocks into varied typologies: Courtyard Perimeters, Twin Office Plazas, Pocket Parks & Rowhouses
     int colorIdx = 0;
+    constexpr float kHalfPi = 1.5707963f;
+    constexpr float kPiF = 3.1415926f;
+
     for (int bz = -4; bz <= 3; ++bz) {
         for (int bx = -4; bx <= 3; ++bx) {
             // Keep M1 / E50 interchange blocks clear near core ramps
@@ -70,50 +118,145 @@ void UrbanBuilder::buildCityParcels(const ContinentalTerrainWorld& world) {
             // Skip blocks outside the Metro Ring arterial
             if (blockCenterX * blockCenterX + blockCenterZ * blockCenterZ > 1060.0 * 1060.0) continue;
 
-            // Place 4 perimeter buildings set neatly behind 8.5m sidewalks/curbs
-            placeBuilding(BuildingType::CENTRAL_APARTMENT, blockCenterX, blockCenterZ - 58.0, 72.0, 28.0, 21.0 + ((bx + bz) & 3) * 3.0, 0.0f,
-                          aptColors[colorIdx % 4], true, false, world);
-            colorIdx++;
-            placeBuilding(BuildingType::CENTRAL_APARTMENT, blockCenterX, blockCenterZ + 58.0, 72.0, 28.0, 23.0 + (colorIdx & 3) * 3.0, 0.0f,
-                          aptColors[colorIdx % 4], true, false, world);
-            colorIdx++;
-            placeBuilding(BuildingType::GLASS_OFFICE, blockCenterX + 58.0, blockCenterZ, 28.0, 62.0, 36.0 + (colorIdx % 3) * 8.0, 0.0f,
-                          aptColors[colorIdx % 4], true, false, world);
-            colorIdx++;
-            placeBuilding(BuildingType::CENTRAL_APARTMENT, blockCenterX - 58.0, blockCenterZ, 28.0, 62.0, 19.0 + (colorIdx & 3) * 3.0, 0.0f,
-                          aptColors[colorIdx % 4], true, false, world);
-            colorIdx++;
+            auto nextColor = [&]() -> const float* {
+                const int idx = colorIdx++;
+                return aptColors[idx % 4];
+            };
+
+            const int zoneHash = std::abs(bx * 7 + bz * 13) % 4;
+            if (zoneHash == 0) {
+                // Courtyard Block: 4 perimeter apartments facing outward toward their bordering streets
+                placeBuilding(BuildingType::CENTRAL_APARTMENT, blockCenterX, blockCenterZ - 58.0, 82.0, 26.0, 22.0 + ((bx + bz) & 3) * 3.0, kPiF,
+                              nextColor(), true, false, world);
+                placeBuilding(BuildingType::CENTRAL_APARTMENT, blockCenterX, blockCenterZ + 58.0, 82.0, 26.0, 24.0 + (colorIdx & 3) * 3.0, 0.0f,
+                              nextColor(), true, false, world);
+                placeBuilding(BuildingType::CENTRAL_APARTMENT, blockCenterX + 58.0, blockCenterZ, 68.0, 26.0, 20.0 + (colorIdx & 3) * 3.0, -kHalfPi,
+                              nextColor(), true, false, world);
+                placeBuilding(BuildingType::CENTRAL_APARTMENT, blockCenterX - 58.0, blockCenterZ, 68.0, 26.0, 21.0 + (colorIdx & 3) * 3.0, kHalfPi,
+                              nextColor(), true, false, world);
+            } else if (zoneHash == 1) {
+                // Commercial Office District: Tall glass towers + podium plaza
+                placeBuilding(BuildingType::GLASS_OFFICE, blockCenterX - 38.0, blockCenterZ - 42.0, 44.0, 34.0, 42.0 + (colorIdx % 3) * 9.0, kPiF,
+                              aptColors[4], true, false, world);
+                colorIdx++;
+                placeBuilding(BuildingType::GLASS_OFFICE, blockCenterX + 38.0, blockCenterZ + 42.0, 44.0, 34.0, 48.0 + (colorIdx % 3) * 9.0, 0.0f,
+                              aptColors[4], true, false, world);
+                colorIdx++;
+                placeBuilding(BuildingType::CENTRAL_APARTMENT, blockCenterX + 44.0, blockCenterZ - 44.0, 36.0, 30.0, 24.0, kPiF,
+                              nextColor(), true, false, world);
+            } else if (zoneHash == 2) {
+                // Subdivided Rowhouse Lots (6 narrow subdivided street-facing parcels + open pocket park side)
+                for (int slot = -1; slot <= 1; ++slot) {
+                    const double ox = blockCenterX + slot * 42.0;
+                    placeBuilding(BuildingType::CENTRAL_APARTMENT, ox, blockCenterZ - 58.0, 34.0, 24.0, 17.5 + ((slot + 2) * 2.5), kPiF,
+                                  nextColor(), true, false, world);
+                    placeBuilding(BuildingType::CENTRAL_APARTMENT, ox, blockCenterZ + 58.0, 34.0, 24.0, 19.0 + ((1 - slot) * 2.5), 0.0f,
+                                  nextColor(), true, false, world);
+                }
+            } else {
+                // Mixed Urban Plaza: Asymmetric L-wing + Corner Office facing intersection
+                placeBuilding(BuildingType::GLASS_OFFICE, blockCenterX - 46.0, blockCenterZ - 46.0, 42.0, 42.0, 38.0 + (colorIdx % 2) * 8.0, -0.785398f,
+                              aptColors[4], true, false, world);
+                colorIdx++;
+                placeBuilding(BuildingType::CENTRAL_APARTMENT, blockCenterX + 54.0, blockCenterZ + 22.0, 74.0, 26.0, 23.0 + (colorIdx & 3) * 2.5, -kHalfPi,
+                              nextColor(), true, false, world);
+                placeBuilding(BuildingType::CENTRAL_APARTMENT, blockCenterX - 18.0, blockCenterZ + 56.0, 56.0, 26.0, 21.0 + (colorIdx & 3) * 2.5, 0.0f,
+                              nextColor(), true, false, world);
+            }
         }
     }
 
-    // Industrial Logistics Park & Warehouses (East of E50 Logistics Approach X=1200)
+    // 2. Road-Graph Tangent-Aligned Corridor Parcels along Metro Ring, Regional Villages & Seaport/Airport
+    double distSinceRingParcel = 0.0;
+    double distSinceTownParcel = 0.0;
+    for (const auto& seg : world.roadNetwork.segments) {
+        if (seg.isBridge || seg.isTunnel) continue;
+        const double midX = 0.5 * (seg.x0 + seg.x1);
+        const double midZ = 0.5 * (seg.z0 + seg.z1);
+        const auto& spec = roadTierSpec(seg.tier);
+
+        if (seg.routeName == "Metro_Ring") {
+            distSinceRingParcel += seg.lengthM;
+            if (distSinceRingParcel >= 115.0) {
+                distSinceRingParcel = 0.0;
+                // Place outside Metro Ring radially so frontage faces the curved arterial tangent!
+                const double rNorm = std::max(1.0, std::hypot(midX, midZ));
+                const double outX = midX / rNorm;
+                const double outZ = midZ / rNorm;
+                const double lotDepth = 26.0;
+                const double lotWidth = 44.0;
+                const double offsetM = spec.halfWidthM + 14.0 + lotDepth * 0.5;
+                const double cx = midX + outX * offsetM;
+                const double cz = midZ + outZ * offsetM;
+                // Front +Z should point inward (-outX, -outZ) toward Metro_Ring
+                const float rotRad = static_cast<float>(std::atan2(outX, -outZ));
+                const bool isOffice = (colorIdx % 3 == 0);
+                placeBuilding(isOffice ? BuildingType::GLASS_OFFICE : BuildingType::CENTRAL_APARTMENT,
+                              cx, cz, lotWidth, lotDepth, isOffice ? 32.0 : 20.0, rotRad,
+                              aptColors[isOffice ? 4 : (colorIdx % 4)], true, false, world);
+                colorIdx++;
+            }
+        } else if (seg.routeName == "North_Farmland_Loop" || seg.routeName == "Coastal_South") {
+            const double distVillage = std::hypot(midX - (-2600.0), midZ - 2900.0);
+            const double distSeaportTown = std::hypot(midX - (-5960.0), midZ - (-1400.0));
+            if (distVillage < 360.0 || distSeaportTown < 420.0) {
+                distSinceTownParcel += seg.lengthM;
+                if (distSinceTownParcel >= 85.0) {
+                    distSinceTownParcel = 0.0;
+                    const double side = (colorIdx % 2 == 0) ? 1.0 : -1.0;
+                    const double lotDepth = 18.0;
+                    const double lotWidth = 28.0;
+                    const double off = spec.halfWidthM + 10.0 + lotDepth * 0.5;
+                    const double cx = midX + seg.rightX * side * off;
+                    const double cz = midZ + seg.rightZ * side * off;
+                    const double toRoadX = -seg.rightX * side;
+                    const double toRoadZ = -seg.rightZ * side;
+                    const float rotRad = static_cast<float>(std::atan2(-toRoadX, toRoadZ));
+                    placeBuilding(BuildingType::CENTRAL_APARTMENT,
+                                  cx, cz, lotWidth, lotDepth, 13.5 + (colorIdx % 2) * 3.5, rotRad,
+                                  aptColors[colorIdx % 4], true, false, world);
+                    colorIdx++;
+                }
+            }
+        }
+    }
+
+    // 3. Industrial Logistics Park & Warehouses (East of E50 Logistics Approach X=1200, south of South_Foothill_Link)
     const float steelGrey[3] = {0.42f, 0.45f, 0.48f};
     const float steelBlue[3] = {0.32f, 0.40f, 0.52f};
-    placeBuilding(BuildingType::LOGISTICS_WAREHOUSE, 1360.0, 1260.0, 110.0, 72.0, 12.5, 0.0f, steelGrey, false, true, world);
-    placeBuilding(BuildingType::LOGISTICS_WAREHOUSE, 1360.0, 1440.0, 130.0, 82.0, 13.0, 0.0f, steelBlue, false, true, world);
-    placeBuilding(BuildingType::FREIGHT_DEPOT, 1360.0, 1620.0, 95.0, 65.0, 11.0, 0.0f, steelGrey, false, true, world);
+    placeBuilding(BuildingType::LOGISTICS_WAREHOUSE, 1340.0, 1460.0, 105.0, 70.0, 12.5, kHalfPi, steelGrey, false, true, world);
+    placeBuilding(BuildingType::LOGISTICS_WAREHOUSE, 1340.0, 1620.0, 115.0, 76.0, 13.0, kHalfPi, steelBlue, false, true, world);
+    placeBuilding(BuildingType::FREIGHT_DEPOT,       1340.0, 1780.0, 95.0,  64.0, 11.0, kHalfPi, steelGrey, false, true, world);
 
-    // Highway Service / Petrol Station off Metro Ring West-North (-1120, -1350)
+    // 4. Highway Service / Petrol Station off Metro Ring West-North (-1120, -1350) & East Alpine Gateway
     const float petrolYellow[3] = {0.88f, 0.72f, 0.22f};
     placeBuilding(BuildingType::PETROL_STATION, -1120.0, -1350.0, 48.0, 30.0, 6.5, 0.0f, petrolYellow, true, false, world);
+    placeBuilding(BuildingType::PETROL_STATION, 1480.0, 2720.0, 46.0, 28.0, 6.5, -0.68f, petrolYellow, true, false, world);
 }
 
 bool UrbanBuilder::checkBuildingCollision(double x, double y, double z, double radiusM, double& pushX, double& pushZ) const {
     pushX = 0.0; pushZ = 0.0;
     for (const auto& b : buildings) {
         if (y < b.foundationY || y > b.foundationY + b.heightY + 2.0) continue;
-        const double hw = b.widthX * 0.5 + radiusM;
-        const double hl = b.lengthZ * 0.5 + radiusM;
+        const double c = std::cos(b.rotationRad), s = std::sin(b.rotationRad);
         const double dx = x - b.originX;
         const double dz = z - b.originZ;
-        if (std::abs(dx) < hw && std::abs(dz) < hl) {
-            const double penX = hw - std::abs(dx);
-            const double penZ = hl - std::abs(dz);
+        // Project into building's local OBB axes
+        const double locX =  dx * c + dz * s;
+        const double locZ = -dx * s + dz * c;
+        const double hw = b.widthX * 0.5 + radiusM;
+        const double hl = b.lengthZ * 0.5 + radiusM;
+        if (std::abs(locX) < hw && std::abs(locZ) < hl) {
+            const double penX = hw - std::abs(locX);
+            const double penZ = hl - std::abs(locZ);
+            double lpx = 0.0, lpz = 0.0;
             if (penX < penZ) {
-                pushX = (dx > 0) ? penX : -penX;
+                lpx = (locX > 0.0) ? penX : -penX;
             } else {
-                pushZ = (dz > 0) ? penZ : -penZ;
+                lpz = (locZ > 0.0) ? penZ : -penZ;
             }
+            pushX = lpx * c - lpz * s;
+            pushZ = lpx * s + lpz * c;
             return true;
         }
     }
@@ -152,69 +295,77 @@ bool UrbanBuilder::buildCellBuildingMesh(double cellOriginX, double cellOriginZ,
     };
 
     for (const auto& b : buildings) {
-        if (b.originX + b.widthX * 0.5 < cellOriginX || b.originX - b.widthX * 0.5 > cellOriginX + cellSizeM) continue;
-        if (b.originZ + b.lengthZ * 0.5 < cellOriginZ || b.originZ - b.lengthZ * 0.5 > cellOriginZ + cellSizeM) continue;
+        const float hw = static_cast<float>(b.widthX * 0.5);
+        const float hl = static_cast<float>(b.lengthZ * 0.5);
+        const float c = std::cos(b.rotationRad), s = std::sin(b.rotationRad);
+        const double extX = std::abs(hw * c) + std::abs(hl * s);
+        const double extZ = std::abs(hw * s) + std::abs(hl * c);
+        if (b.originX + extX < cellOriginX || b.originX - extX > cellOriginX + cellSizeM) continue;
+        if (b.originZ + extZ < cellOriginZ || b.originZ - extZ > cellOriginZ + cellSizeM) continue;
 
         const float lx = static_cast<float>(b.originX - cellOriginX);
         const float lz = static_cast<float>(b.originZ - cellOriginZ);
         const float fy = static_cast<float>(b.foundationY);
         const float ty = static_cast<float>(b.foundationY + b.heightY);
-        const float hw = static_cast<float>(b.widthX * 0.5);
-        const float hl = static_cast<float>(b.lengthZ * 0.5);
+
+        auto rotPt = [&](float rx, float rz) -> std::pair<float, float> {
+            return {lx + rx * c - rz * s, lz + rx * s + rz * c};
+        };
+        auto appendRotQuad = [&](float x0, float y0, float z0, float x1, float y1, float z1,
+                                 float x2, float y2, float z2, float x3, float y3, float z3,
+                                 float r, float g, float bl, float uMax, float vMax) {
+            const auto p0 = rotPt(x0, z0);
+            const auto p1 = rotPt(x1, z1);
+            const auto p2 = rotPt(x2, z2);
+            const auto p3 = rotPt(x3, z3);
+            appendQuad(p0.first, y0, p0.second, p1.first, y1, p1.second,
+                       p2.first, y2, p2.second, p3.first, y3, p3.second, r, g, bl, uMax, vMax);
+        };
 
         const float fr = b.facadeColor[0], fg = b.facadeColor[1], fb = b.facadeColor[2];
         const float wr = b.windowColor[0], wg = b.windowColor[1], wb = b.windowColor[2];
 
-        // 4 Walls
-        // South (+Z)
-        appendQuad(lx - hw, fy, lz + hl, lx + hw, fy, lz + hl, lx + hw, ty, lz + hl, lx - hw, ty, lz + hl, fr, fg, fb, b.widthX / 4.0f, b.heightY / 3.0f);
-        // North (-Z)
-        appendQuad(lx + hw, fy, lz - hl, lx - hw, fy, lz - hl, lx - hw, ty, lz - hl, lx + hw, ty, lz - hl, fr, fg, fb, b.widthX / 4.0f, b.heightY / 3.0f);
-        // East (+X)
-        appendQuad(lx + hw, fy, lz + hl, lx + hw, fy, lz - hl, lx + hw, ty, lz - hl, lx + hw, ty, lz + hl, fr * 0.95f, fg * 0.95f, fb * 0.95f, b.lengthZ / 4.0f, b.heightY / 3.0f);
-        // West (-X)
-        appendQuad(lx - hw, fy, lz - hl, lx - hw, fy, lz + hl, lx - hw, ty, lz + hl, lx - hw, ty, lz - hl, fr * 0.95f, fg * 0.95f, fb * 0.95f, b.lengthZ / 4.0f, b.heightY / 3.0f);
+        // 4 Rotated Walls
+        appendRotQuad(-hw, fy,  hl,  hw, fy,  hl,  hw, ty,  hl, -hw, ty,  hl, fr, fg, fb, b.widthX / 4.0f, b.heightY / 3.0f);
+        appendRotQuad( hw, fy, -hl, -hw, fy, -hl, -hw, ty, -hl,  hw, ty, -hl, fr, fg, fb, b.widthX / 4.0f, b.heightY / 3.0f);
+        appendRotQuad( hw, fy,  hl,  hw, fy, -hl,  hw, ty, -hl,  hw, ty,  hl, fr * 0.95f, fg * 0.95f, fb * 0.95f, b.lengthZ / 4.0f, b.heightY / 3.0f);
+        appendRotQuad(-hw, fy, -hl, -hw, fy,  hl, -hw, ty,  hl, -hw, ty, -hl, fr * 0.95f, fg * 0.95f, fb * 0.95f, b.lengthZ / 4.0f, b.heightY / 3.0f);
 
         // Roof
         if (b.type == BuildingType::CENTRAL_APARTMENT) {
-            // European Mansard Roof (dark slate zinc / copper roof with pitch)
             const float roofH = 3.8f;
-            const float inset = 2.4f;
+            const float inset = std::min(2.4f, std::min(hw, hl) * 0.35f);
             const float my = ty + roofH;
-            appendQuad(lx - hw + inset, my, lz + hl - inset, lx + hw - inset, my, lz + hl - inset,
-                       lx + hw - inset, my, lz - hl + inset, lx - hw + inset, my, lz - hl + inset, 0.22f, 0.24f, 0.26f, 1.0f, 1.0f);
-            // Slopes
-            appendQuad(lx - hw, ty, lz + hl, lx + hw, ty, lz + hl, lx + hw - inset, my, lz + hl - inset, lx - hw + inset, my, lz + hl - inset, 0.28f, 0.30f, 0.32f, 1.0f, 1.0f);
-            appendQuad(lx + hw, ty, lz - hl, lx - hw, ty, lz - hl, lx - hw + inset, my, lz - hl + inset, lx + hw - inset, my, lz - hl + inset, 0.28f, 0.30f, 0.32f, 1.0f, 1.0f);
-            appendQuad(lx + hw, ty, lz + hl, lx + hw, ty, lz - hl, lx + hw - inset, my, lz - hl + inset, lx + hw - inset, my, lz + hl - inset, 0.25f, 0.27f, 0.29f, 1.0f, 1.0f);
-            appendQuad(lx - hw, ty, lz - hl, lx - hw, ty, lz + hl, lx - hw + inset, my, lz + hl - inset, lx - hw + inset, my, lz - hl + inset, 0.25f, 0.27f, 0.29f, 1.0f, 1.0f);
+            appendRotQuad(-hw + inset, my, hl - inset, hw - inset, my, hl - inset,
+                          hw - inset, my, -hl + inset, -hw + inset, my, -hl + inset, 0.22f, 0.24f, 0.26f, 1.0f, 1.0f);
+            appendRotQuad(-hw, ty,  hl,  hw, ty,  hl,  hw - inset, my,  hl - inset, -hw + inset, my,  hl - inset, 0.28f, 0.30f, 0.32f, 1.0f, 1.0f);
+            appendRotQuad( hw, ty, -hl, -hw, ty, -hl, -hw + inset, my, -hl + inset,  hw - inset, my, -hl + inset, 0.28f, 0.30f, 0.32f, 1.0f, 1.0f);
+            appendRotQuad( hw, ty,  hl,  hw, ty, -hl,  hw - inset, my, -hl + inset,  hw - inset, my,  hl - inset, 0.25f, 0.27f, 0.29f, 1.0f, 1.0f);
+            appendRotQuad(-hw, ty, -hl, -hw, ty,  hl, -hw + inset, my,  hl - inset, -hw + inset, my, -hl + inset, 0.25f, 0.27f, 0.29f, 1.0f, 1.0f);
         } else {
-            // Flat roof with parapet
-            appendQuad(lx - hw, ty, lz + hl, lx + hw, ty, lz + hl, lx + hw, ty, lz - hl, lx - hw, ty, lz - hl, 0.32f, 0.34f, 0.36f, 1.0f, 1.0f);
+            appendRotQuad(-hw, ty, hl, hw, ty, hl, hw, ty, -hl, -hw, ty, -hl, 0.32f, 0.34f, 0.36f, 1.0f, 1.0f);
         }
 
-        // Storefront / Loading bay accents
+        // Storefront / Loading bay accents rotated into facade space
         if (b.hasStorefront) {
-            // Ground-level glass arcade strip (+0.08m forward)
             const float gH = 3.6f;
-            appendQuad(lx - hw + 1.0f, fy + 0.6f, lz + hl + 0.08f,
-                       lx + hw - 1.0f, fy + 0.6f, lz + hl + 0.08f,
-                       lx + hw - 1.0f, fy + 0.6f + gH, lz + hl + 0.08f,
-                       lx - hw + 1.0f, fy + 0.6f + gH, lz + hl + 0.08f,
-                       wr, wg, wb, b.widthX / 2.5f, 1.0f);
+            appendRotQuad(-hw + 1.0f, fy + 0.6f, hl + 0.08f,
+                           hw - 1.0f, fy + 0.6f, hl + 0.08f,
+                           hw - 1.0f, fy + 0.6f + gH, hl + 0.08f,
+                          -hw + 1.0f, fy + 0.6f + gH, hl + 0.08f,
+                          wr, wg, wb, b.widthX / 2.5f, 1.0f);
         }
 
         if (b.hasLoadingDock) {
-            // 4.2m tall roll-up doors with 1.25m raised dock lip for Scania trucks
             const int bays = std::max(2, static_cast<int>(b.widthX / 16.0f));
             const float bayW = 3.4f, bayH = 4.2f, dockLipH = 1.25f;
             for (int k = 0; k < bays; ++k) {
-                const float bx = lx - hw + 6.0f + k * (bayW + 4.0f);
-                appendQuad(bx, fy + dockLipH, lz + hl + 0.06f,
-                           bx + bayW, fy + dockLipH, lz + hl + 0.06f,
-                           bx + bayW, fy + dockLipH + bayH, lz + hl + 0.06f,
-                           bx, fy + dockLipH + bayH, lz + hl + 0.06f,
-                           0.18f, 0.20f, 0.22f, 1.0f, 1.0f);
+                const float bx = -hw + 6.0f + k * (bayW + 4.0f);
+                appendRotQuad(bx, fy + dockLipH, hl + 0.06f,
+                              bx + bayW, fy + dockLipH, hl + 0.06f,
+                              bx + bayW, fy + dockLipH + bayH, hl + 0.06f,
+                              bx, fy + dockLipH + bayH, hl + 0.06f,
+                              0.18f, 0.20f, 0.22f, 1.0f, 1.0f);
             }
         }
     }

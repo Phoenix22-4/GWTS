@@ -51,14 +51,16 @@ class MainActivity : ComponentActivity() {
 
         setContentView(surfaceView)
 
-        // Defer immersive system-bar hiding until after the first SurfaceSyncGroup traversal finishes
+        // Defer immersive system-bar hiding until after the first SurfaceSyncGroup traversal and GL swap settle
         // so WindowManager doesn't stall SurfaceView#0 / VRI[MainActivity] startup transactions.
-        surfaceView.post {
-            WindowInsetsControllerCompat(window, surfaceView).apply {
-                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                hide(WindowInsetsCompat.Type.systemBars())
+        surfaceView.postDelayed({
+            if (!isFinishing && !isDestroyed) {
+                WindowInsetsControllerCompat(window, surfaceView).apply {
+                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    hide(WindowInsetsCompat.Type.systemBars())
+                }
             }
-        }
+        }, 400L)
     }
 
     override fun onPause() {

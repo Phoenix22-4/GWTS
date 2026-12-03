@@ -24,7 +24,8 @@ enum class FurnitureType : int32_t {
     HIGHWAY_GANTRY = 1,
     KILOMETER_POST = 2,
     STREET_SIGN = 3,
-    BUS_SHELTER = 4
+    BUS_SHELTER = 4,
+    STREET_LAMP = 5
 };
 
 struct StreetFurnitureItem {

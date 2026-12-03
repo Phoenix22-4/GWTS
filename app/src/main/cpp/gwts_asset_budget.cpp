@@ -31,9 +31,25 @@ bool AssetBudgetValidator::validateNeighborhood(int centerCx, int centerCz, size
 }
 
 std::string AssetBudgetValidator::generateAuditReportJson() const {
+    size_t peakVram = 0;
+    int peakDraws = 0;
+    bool allOk = true;
+    for (const auto& kv : cellBudgets_) {
+        size_t nVram = 0;
+        int nDraws = 0;
+        if (!validateNeighborhood(kv.second.cellX, kv.second.cellZ, nVram, nDraws)) {
+            allOk = false;
+        }
+        if (nVram > peakVram) peakVram = nVram;
+        if (nDraws > peakDraws) peakDraws = nDraws;
+    }
+
     std::ostringstream ss;
-    ss << "{\n  \"status\": \"OK\",\n  \"total_cells_audited\": " << cellBudgets_.size() << ",\n";
-    ss << "  \"vram_budget_mb\": 280,\n  \"max_draw_calls\": 400,\n  \"cells\": [\n";
+    ss << "{\n  \"status\": \"" << (allOk ? "OK" : "BUDGET_EXCEEDED") << "\",\n"
+       << "  \"total_cells_audited\": " << cellBudgets_.size() << ",\n"
+       << "  \"peak_neighborhood_vram_mb\": " << (peakVram / (1024 * 1024)) << ",\n"
+       << "  \"peak_neighborhood_draw_calls\": " << peakDraws << ",\n"
+       << "  \"vram_budget_mb\": 280,\n  \"max_draw_calls\": 400,\n  \"cells\": [\n";
     bool first = true;
     for (const auto& kv : cellBudgets_) {
         if (!first) ss << ",\n";

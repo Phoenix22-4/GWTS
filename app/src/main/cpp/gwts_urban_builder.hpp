@@ -38,6 +38,7 @@ public:
     bool checkBuildingCollision(double x, double y, double z, double radiusM, double& pushX, double& pushZ) const;
 
 private:
+    bool overlapsExistingBuildings(double cx, double cz, double wx, double lz, float rotRad, double minGapM = 3.0) const;
     void placeBuilding(BuildingType type, double cx, double cz, double wx, double lz, double hy,
                        float rotRad, const float facade[3], bool storefront, bool loadingDock,
                        const ContinentalTerrainWorld& world);

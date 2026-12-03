@@ -27,65 +27,112 @@ void DecalSystem::addSkidSegment(double x0, double y0, double z0, double x1, dou
 
 void DecalSystem::populateStaticRoadDecals(const ContinentalTerrainWorld& world) {
     staticDecals.clear();
-    staticDecals.reserve(2048);
+    staticDecals.reserve(4096);
 
-    // Crosswalk zebra stripes and stop lines aligned cleanly to actual junction approach legs
+    auto makeProjectedDecal = [&](DecalType type, double cx, double cz, double fallbackY,
+                                  float widthM, float lengthM, float rotRad,
+                                  float r, float g, float b, float alpha) {
+        DecalQuad q{};
+        q.type = type;
+        q.x = cx;
+        q.y = fallbackY;
+        q.z = cz;
+        q.widthM = widthM;
+        q.lengthM = lengthM;
+        q.rotationRad = rotRad;
+        q.alpha = alpha;
+        q.color[0] = r; q.color[1] = g; q.color[2] = b;
+
+        const float hw = widthM * 0.5f;
+        const float hl = lengthM * 0.5f;
+        const float cosR = std::cos(rotRad);
+        const float sinR = std::sin(rotRad);
+        const float lx[4] = {-hw, -hw, hw, hw};
+        const float lz[4] = {-hl,  hl, hl, -hl};
+        RoadSample rs;
+        for (int i = 0; i < 4; ++i) {
+            const double wx = cx + lx[i] * cosR - lz[i] * sinR;
+            const double wz = cz + lx[i] * sinR + lz[i] * cosR;
+            if (world.roadNetwork.sampleRoadAt(wx, wz, rs, true)) {
+                q.cornerY[i] = rs.roadDeckY + 0.036; // +16mm over +0.02m asphalt surface
+            } else {
+                q.cornerY[i] = fallbackY;
+            }
+        }
+        q.y = 0.25 * (q.cornerY[0] + q.cornerY[1] + q.cornerY[2] + q.cornerY[3]);
+        staticDecals.push_back(q);
+    };
+
+    // Crosswalk zebra stripes, stop lines, directional arrows & drains aligned to junction approach legs
     for (const auto& junc : world.roadNetwork.junctions) {
         if (junc.kind == RoadJunctionKind::OFF_RAMP_DIVERGE || junc.kind == RoadJunctionKind::ON_RAMP_MERGE) {
             continue;
         }
         const float mouthDist = static_cast<float>(junc.radiusM * 0.92);
-        const double decalY = junc.y + 0.032; // Flush above +0.02m asphalt & +0.014m lane paint
+        const double decalY = junc.y + 0.036;
 
-        for (double a : junc.approachAnglesRad) {
-            const float fa = static_cast<float>(a);
-            const double mx = junc.x + std::cos(fa) * mouthDist;
-            const double mz = junc.z + std::sin(fa) * mouthDist;
+        for (size_t aIdx = 0; aIdx < junc.approachAnglesRad.size(); ++aIdx) {
+            const float fa = static_cast<float>(junc.approachAnglesRad[aIdx]);
+            const double cosA = std::cos(fa);
+            const double sinA = std::sin(fa);
+            const float perpX = -std::sin(fa);
+            const float perpZ =  std::cos(fa);
+            const double mx = junc.x + cosA * mouthDist;
+            const double mz = junc.z + sinA * mouthDist;
 
-            // Stop line (solid white bar 0.4m x 4.8m)
-            DecalQuad stopBar{};
-            stopBar.type = DecalType::STOP_LINE;
-            stopBar.x = mx; stopBar.z = mz; stopBar.y = decalY;
-            stopBar.widthM = 4.8f; stopBar.lengthM = 0.40f;
-            stopBar.rotationRad = fa + 1.570796f;
-            stopBar.alpha = 0.95f;
-            stopBar.color[0] = 0.92f; stopBar.color[1] = 0.92f; stopBar.color[2] = 0.90f;
-            staticDecals.push_back(stopBar);
+            // Stop line (solid white bar 0.45m x 4.6m in approach lane)
+            makeProjectedDecal(DecalType::STOP_LINE, mx, mz, decalY,
+                               4.6f, 0.45f, fa + 1.570796f, 0.92f, 0.92f, 0.90f, 0.95f);
 
-            // Zebra stripes only on signalized/city street mouths (skip motorway-only roundabouts)
+            // Directional lane arrows painted 12m behind stop line (straight + turn pocket arrows)
+            if (junc.primaryTier != RoadTier::RURAL_DIRT) {
+                const double ax = junc.x + cosA * (mouthDist + 11.5) + perpX * 1.85;
+                const double az = junc.z + sinA * (mouthDist + 11.5) + perpZ * 1.85;
+                // Main shaft
+                makeProjectedDecal(DecalType::ARROW_STRAIGHT, ax, az, decalY,
+                                   0.32f, 3.2f, fa + 1.570796f, 0.90f, 0.90f, 0.87f, 0.92f);
+                // Arrowhead wings
+                const double tipX = ax - cosA * 1.6;
+                const double tipZ = az - sinA * 1.6;
+                makeProjectedDecal(DecalType::ARROW_STRAIGHT, tipX + cosA * 0.35 + perpX * 0.25, tipZ + sinA * 0.35 + perpZ * 0.25, decalY,
+                                   0.26f, 1.1f, fa + 1.570796f + 0.55f, 0.90f, 0.90f, 0.87f, 0.92f);
+                makeProjectedDecal(DecalType::ARROW_STRAIGHT, tipX + cosA * 0.35 - perpX * 0.25, tipZ + sinA * 0.35 - perpZ * 0.25, decalY,
+                                   0.26f, 1.1f, fa + 1.570796f - 0.55f, 0.90f, 0.90f, 0.87f, 0.92f);
+            }
+
+            // Zebra stripes on urban/arterial legs
             if (!junc.isRoundabout && junc.primaryTier != RoadTier::RURAL_DIRT) {
-                const double zx = junc.x + std::cos(fa) * (mouthDist - 2.2);
-                const double zz = junc.z + std::sin(fa) * (mouthDist - 2.2);
-                const float perpX = -std::sin(fa);
-                const float perpZ =  std::cos(fa);
-
+                const double zx = junc.x + cosA * (mouthDist - 2.2);
+                const double zz = junc.z + sinA * (mouthDist - 2.2);
                 for (int s = -2; s <= 3; ++s) {
                     const float sOff = (s - 0.5f) * 0.85f;
-                    DecalQuad stripe{};
-                    stripe.type = DecalType::CROSSWALK_STRIPE;
-                    stripe.x = zx + perpX * sOff;
-                    stripe.z = zz + perpZ * sOff;
-                    stripe.y = decalY;
-                    stripe.widthM = 0.48f;
-                    stripe.lengthM = 2.8f;
-                    stripe.rotationRad = fa;
-                    stripe.alpha = 0.92f;
-                    stripe.color[0] = 0.90f; stripe.color[1] = 0.90f; stripe.color[2] = 0.88f;
-                    staticDecals.push_back(stripe);
+                    makeProjectedDecal(DecalType::CROSSWALK_STRIPE, zx + perpX * sOff, zz + perpZ * sOff, decalY,
+                                       0.48f, 2.8f, fa, 0.90f, 0.90f, 0.88f, 0.92f);
                 }
             }
         }
 
-        // Storm drain / manhole cover (placed in lane outside roundabout islands)
+        // Storm drain / manhole cover (placed near gutter outside roundabout islands)
         if (!junc.isRoundabout) {
-            DecalQuad manhole{};
-            manhole.type = DecalType::MANHOLE_COVER;
-            manhole.x = junc.x + 2.2; manhole.z = junc.z + 1.8; manhole.y = decalY - 0.002;
-            manhole.widthM = 0.85f; manhole.lengthM = 0.85f;
-            manhole.rotationRad = 0.0f;
-            manhole.alpha = 0.88f;
-            manhole.color[0] = 0.22f; manhole.color[1] = 0.22f; manhole.color[2] = 0.24f;
-            staticDecals.push_back(manhole);
+            makeProjectedDecal(DecalType::MANHOLE_COVER, junc.x + 2.2, junc.z + 1.8, decalY - 0.002,
+                               0.85f, 0.85f, 0.0f, 0.22f, 0.22f, 0.24f, 0.88f);
+        }
+    }
+
+    // Road-projected oil stains & weathered asphalt crack strips breaking repetition along paved corridors
+    for (size_t i = 0; i < world.roadNetwork.segments.size(); i += 19) {
+        const auto& seg = world.roadNetwork.segments[i];
+        if (seg.isBridge || seg.isTunnel || seg.tier == RoadTier::RURAL_DIRT) continue;
+        const double mx = (seg.x0 + seg.x1) * 0.5;
+        const double mz = (seg.z0 + seg.z1) * 0.5;
+        const double my = (seg.y0 + seg.y1) * 0.5 + 0.034;
+        const float ang = static_cast<float>(std::atan2(seg.dirZ, seg.dirX));
+        if ((i % 38) == 0) {
+            makeProjectedDecal(DecalType::OIL_STAIN, mx + seg.rightX * 2.1, mz + seg.rightZ * 2.1, my,
+                               1.6f, 2.6f, ang, 0.06f, 0.06f, 0.07f, 0.52f);
+        } else {
+            makeProjectedDecal(DecalType::ASPHALT_CRACK, mx - seg.rightX * 1.4, mz - seg.rightZ * 1.4, my,
+                               0.16f, 3.8f, ang + 0.35f, 0.05f, 0.05f, 0.06f, 0.65f);
         }
     }
 }
@@ -99,27 +146,37 @@ bool DecalSystem::buildCellDecalMesh(double cellOriginX, double cellOriginZ, dou
     auto appendQuad = [&](float x0, float y0, float z0, float x1, float y1, float z1,
                           float x2, float y2, float z2, float x3, float y3, float z3,
                           float r, float g, float b, float a) {
+        const float e1x = x1 - x0, e1y = y1 - y0, e1z = z1 - z0;
+        const float e2x = x2 - x0, e2y = y2 - y0, e2z = z2 - z0;
+        float nx = e1y * e2z - e1z * e2y;
+        float ny = e1z * e2x - e1x * e2z;
+        float nz = e1x * e2y - e1y * e2x;
+        const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
+        if (len > 1e-5f) {
+            nx /= len; ny /= len; nz /= len;
+            if (ny < 0.0f) { nx = -nx; ny = -ny; nz = -nz; }
+        } else {
+            nx = 0.0f; ny = 1.0f; nz = 0.0f;
+        }
         const int32_t base = static_cast<int32_t>(verts.size() / 10);
         const float qv[4][10] = {
-            {x0, y0, z0, 0.0f, 1.0f, 0.0f, r, g, b, a},
-            {x1, y1, z1, 0.0f, 1.0f, 0.0f, r, g, b, a},
-            {x2, y2, z2, 0.0f, 1.0f, 0.0f, r, g, b, a},
-            {x3, y3, z3, 0.0f, 1.0f, 0.0f, r, g, b, a}
+            {x0, y0, z0, nx, ny, nz, r, g, b, a},
+            {x1, y1, z1, nx, ny, nz, r, g, b, a},
+            {x2, y2, z2, nx, ny, nz, r, g, b, a},
+            {x3, y3, z3, nx, ny, nz, r, g, b, a}
         };
         for (int i = 0; i < 4; ++i) verts.insert(verts.end(), qv[i], qv[i] + 10);
         inds.push_back(base + 0); inds.push_back(base + 1); inds.push_back(base + 2);
         inds.push_back(base + 0); inds.push_back(base + 2); inds.push_back(base + 3);
     };
 
-    // Draw static decals (with CCW +Y upward winding)
+    // Draw road-surface-projected static decals (CCW +Y upward winding)
     for (const auto& d : staticDecals) {
-        if (d.x < cellOriginX || d.x > cellOriginX + cellSizeM) continue;
-        if (d.z < cellOriginZ || d.z > cellOriginZ + cellSizeM) continue;
+        if (d.x < cellOriginX || d.x >= cellOriginX + cellSizeM) continue;
+        if (d.z < cellOriginZ || d.z >= cellOriginZ + cellSizeM) continue;
 
         const float lx = static_cast<float>(d.x - cellOriginX);
         const float lz = static_cast<float>(d.z - cellOriginZ);
-        const float ly = static_cast<float>(d.y);
-
         const float hw = d.widthM * 0.5f;
         const float hl = d.lengthM * 0.5f;
         const float cosR = std::cos(d.rotationRad);
@@ -130,8 +187,10 @@ bool DecalSystem::buildCellDecalMesh(double cellOriginX, double cellOriginZ, dou
         const float c2x =  hw * cosR -  hl * sinR, c2z =  hw * sinR +  hl * cosR;
         const float c3x =  hw * cosR - -hl * sinR, c3z =  hw * sinR + -hl * cosR;
 
-        appendQuad(lx + c0x, ly, lz + c0z, lx + c1x, ly, lz + c1z,
-                   lx + c2x, ly, lz + c2z, lx + c3x, ly, lz + c3z,
+        appendQuad(lx + c0x, static_cast<float>(d.cornerY[0]), lz + c0z,
+                   lx + c1x, static_cast<float>(d.cornerY[1]), lz + c1z,
+                   lx + c2x, static_cast<float>(d.cornerY[2]), lz + c2z,
+                   lx + c3x, static_cast<float>(d.cornerY[3]), lz + c3z,
                    d.color[0], d.color[1], d.color[2], d.alpha);
     }
 

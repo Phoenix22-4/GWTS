@@ -21,6 +21,7 @@ enum class DecalType : int32_t {
 struct DecalQuad {
     DecalType type;
     double x, y, z;
+    double cornerY[4]; // Road-surface-projected elevation at each quad corner
     float widthM, lengthM;
     float rotationRad;
     float alpha;

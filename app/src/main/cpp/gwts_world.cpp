@@ -740,8 +740,13 @@ bool TunnelAndBridgeManager::buildStructuralMeshes(double cellOriginX, double ce
                 const double a0 = kPi * a / archSteps, a1 = kPi * (a + 1) / archSteps;
                 const double ox0 = std::cos(a0) * t.halfWidthM, oy0 = std::sin(a0) * t.archHeightM;
                 const double ox1 = std::cos(a1) * t.halfWidthM, oy1 = std::sin(a1) * t.archHeightM;
-                const float nx = static_cast<float>(-std::cos((a0 + a1) * 0.5));
-                const float ny = static_cast<float>(-std::sin((a0 + a1) * 0.5));
+                const double midA = (a0 + a1) * 0.5;
+                const float radCos = static_cast<float>(std::cos(midA));
+                const float radSin = static_cast<float>(std::sin(midA));
+                // True 3D inner normal oriented perpendicular to tunnel tangent
+                const float inx = -radCos * static_cast<float>(rx);
+                const float iny = -radSin;
+                const float inz = -radCos * static_cast<float>(rz);
                 // Inner concrete arch lining
                 appendQuadFixedNormal(
                     verts, inds,
@@ -749,71 +754,126 @@ bool TunnelAndBridgeManager::buildStructuralMeshes(double cellOriginX, double ce
                     static_cast<float>(cx0 + rx * ox1), static_cast<float>(cy0 + oy1), static_cast<float>(cz0 + rz * ox1),
                     static_cast<float>(cx1 + rx * ox1), static_cast<float>(cy1 + oy1), static_cast<float>(cz1 + rz * ox1),
                     static_cast<float>(cx1 + rx * ox0), static_cast<float>(cy1 + oy0), static_cast<float>(cz1 + rz * ox0),
-                    nx, ny, 0.0f, 0.52f, 0.51f, 0.49f
+                    inx, iny, inz, 0.52f, 0.51f, 0.49f
                 );
                 // Outer waterproof concrete shell jacket (eliminates backface leaks around mouths)
-                const double ex0 = std::cos(a0) * (t.halfWidthM + 1.4), ey0 = std::sin(a0) * (t.archHeightM + 1.4);
-                const double ex1 = std::cos(a1) * (t.halfWidthM + 1.4), ey1 = std::sin(a1) * (t.archHeightM + 1.4);
+                const double ex0 = std::cos(a0) * (t.halfWidthM + 1.6), ey0 = std::sin(a0) * (t.archHeightM + 1.6);
+                const double ex1 = std::cos(a1) * (t.halfWidthM + 1.6), ey1 = std::sin(a1) * (t.archHeightM + 1.6);
                 appendQuadFixedNormal(
                     verts, inds,
                     static_cast<float>(cx0 + rx * ex1), static_cast<float>(cy0 + ey1), static_cast<float>(cz0 + rz * ex1),
                     static_cast<float>(cx0 + rx * ex0), static_cast<float>(cy0 + ey0), static_cast<float>(cz0 + rz * ex0),
                     static_cast<float>(cx1 + rx * ex0), static_cast<float>(cy1 + ey0), static_cast<float>(cz1 + rz * ex0),
                     static_cast<float>(cx1 + rx * ex1), static_cast<float>(cy1 + ey1), static_cast<float>(cz1 + rz * ex1),
-                    -nx, -ny, 0.0f, 0.42f, 0.43f, 0.44f
+                    -inx, -iny, -inz, 0.42f, 0.43f, 0.44f
+                );
+            }
+            // Tunnel sidewalk safety curbs on both sides of roadway
+            for (int side = -1; side <= 1; side += 2) {
+                const float sInner = side * static_cast<float>(t.halfWidthM - 1.2);
+                const float sOuter = side * static_cast<float>(t.halfWidthM);
+                appendQuadComputedNormal(
+                    verts, inds,
+                    static_cast<float>(cx0 + rx * sInner), static_cast<float>(cy0), static_cast<float>(cz0 + rz * sInner),
+                    static_cast<float>(cx0 + rx * sInner), static_cast<float>(cy0 + 0.35), static_cast<float>(cz0 + rz * sInner),
+                    static_cast<float>(cx1 + rx * sInner), static_cast<float>(cy1 + 0.35), static_cast<float>(cz1 + rz * sInner),
+                    static_cast<float>(cx1 + rx * sInner), static_cast<float>(cy1), static_cast<float>(cz1 + rz * sInner),
+                    0.72f, 0.72f, 0.70f
+                );
+                appendQuadFixedNormal(
+                    verts, inds,
+                    static_cast<float>(cx0 + rx * sInner), static_cast<float>(cy0 + 0.35), static_cast<float>(cz0 + rz * sInner),
+                    static_cast<float>(cx0 + rx * sOuter), static_cast<float>(cy0 + 0.35), static_cast<float>(cz0 + rz * sOuter),
+                    static_cast<float>(cx1 + rx * sOuter), static_cast<float>(cy1 + 0.35), static_cast<float>(cz1 + rz * sOuter),
+                    static_cast<float>(cx1 + rx * sInner), static_cast<float>(cy1 + 0.35), static_cast<float>(cz1 + rz * sInner),
+                    0.0f, 1.0f, 0.0f, 0.68f, 0.68f, 0.66f
                 );
             }
         }
 
-        // Complete watertight 3D concrete portal headwalls, spandrel collars & flared retaining wingwalls
+        // Complete watertight oriented 3D concrete portal headwalls, spandrel collars & solid double-sided wingwalls
+        auto appendOrientedBox = [&](float cx, float bottomY, float cz,
+                                     float axX, float axZ, float rtX, float rtZ,
+                                     float halfAlong, float height, float halfLat,
+                                     float r, float g, float b) {
+            const float topY = bottomY + height;
+            auto pt = [&](float aSgn, float rSgn, float y) -> std::array<float, 3> {
+                return {
+                    cx + axX * (aSgn * halfAlong) + rtX * (rSgn * halfLat),
+                    y,
+                    cz + axZ * (aSgn * halfAlong) + rtZ * (rSgn * halfLat)
+                };
+            };
+            const auto f0 = pt( 1, -1, bottomY), f1 = pt( 1,  1, bottomY), f2 = pt( 1,  1, topY), f3 = pt( 1, -1, topY);
+            const auto b0 = pt(-1,  1, bottomY), b1 = pt(-1, -1, bottomY), b2 = pt(-1, -1, topY), b3 = pt(-1,  1, topY);
+            // Front (+along), Back (-along), +Right, -Right, Top (+Y)
+            appendQuadFixedNormal(verts, inds, f0[0],f0[1],f0[2], f1[0],f1[1],f1[2], f2[0],f2[1],f2[2], f3[0],f3[1],f3[2],  axX, 0.0f,  axZ, r, g, b);
+            appendQuadFixedNormal(verts, inds, b0[0],b0[1],b0[2], b1[0],b1[1],b1[2], b2[0],b2[1],b2[2], b3[0],b3[1],b3[2], -axX, 0.0f, -axZ, r * 0.92f, g * 0.92f, b * 0.92f);
+            appendQuadFixedNormal(verts, inds, f1[0],f1[1],f1[2], b0[0],b0[1],b0[2], b3[0],b3[1],b3[2], f2[0],f2[1],f2[2],  rtX, 0.0f,  rtZ, r * 0.95f, g * 0.95f, b * 0.95f);
+            appendQuadFixedNormal(verts, inds, b1[0],b1[1],b1[2], f0[0],f0[1],f0[2], f3[0],f3[1],f3[2], b2[0],b2[1],b2[2], -rtX, 0.0f, -rtZ, r * 0.95f, g * 0.95f, b * 0.95f);
+            appendQuadFixedNormal(verts, inds, f3[0],f3[1],f3[2], f2[0],f2[1],f2[2], b3[0],b3[1],b3[2], b2[0],b2[1],b2[2], 0.0f, 1.0f, 0.0f, r * 1.04f, g * 1.04f, b * 1.04f);
+        };
+
         auto emitPortalStructure = [&](double pxWorld, double pyWorld, double pzWorld, double outDirX, double outDirZ) {
             if (!isInsideCell(pxWorld, pzWorld, cellOriginX, cellOriginZ, cellSizeM)) return;
             const float px = static_cast<float>(pxWorld - cellOriginX);
             const float pz = static_cast<float>(pzWorld - cellOriginZ);
+            const float axX = static_cast<float>(outDirX), axZ = static_cast<float>(outDirZ);
+            const float rtX = static_cast<float>(rx), rtZ = static_cast<float>(rz);
             const float hw = static_cast<float>(t.halfWidthM);
             const float ah = static_cast<float>(t.archHeightM);
-            const float baseFloor = static_cast<float>(pyWorld - 2.5);
-            const float wallTop = static_cast<float>(pyWorld + ah + 7.5);
-            const float headThick = 5.5f;
+            const float baseFloor = static_cast<float>(pyWorld - 3.0);
+            const float wallTop = static_cast<float>(pyWorld + ah + 8.0);
+            const float halfThick = 3.2f;
 
-            // Left & Right heavy portal piers sealing terrain cut margins
+            // Portal approach concrete collar apron seamlessly joining highway to bore
+            appendQuadFixedNormal(
+                verts, inds,
+                px - rtX * (hw + 1.0f), static_cast<float>(pyWorld - 0.02), pz - rtZ * (hw + 1.0f),
+                px + rtX * (hw + 1.0f), static_cast<float>(pyWorld - 0.02), pz + rtZ * (hw + 1.0f),
+                px + axX * 14.0f + rtX * (hw + 1.0f), static_cast<float>(pyWorld - 0.02), pz + axZ * 14.0f + rtZ * (hw + 1.0f),
+                px + axX * 14.0f - rtX * (hw + 1.0f), static_cast<float>(pyWorld - 0.02), pz + axZ * 14.0f - rtZ * (hw + 1.0f),
+                0.0f, 1.0f, 0.0f, 0.34f, 0.35f, 0.36f
+            );
+
+            // Left & Right oriented heavy portal piers sealing terrain cut margins + solid 1.2m retaining wingwalls
             for (int side = -1; side <= 1; side += 2) {
-                const float latCenter = side * (hw + 4.5f);
-                appendBoxColumn(
-                    verts, inds,
-                    px + static_cast<float>(rx * latCenter),
-                    baseFloor,
-                    pz + static_cast<float>(rz * latCenter),
-                    headThick, wallTop - baseFloor, 9.5f,
+                const float latCenter = side * (hw + 5.0f);
+                appendOrientedBox(
+                    px + rtX * latCenter, baseFloor, pz + rtZ * latCenter,
+                    axX, axZ, rtX, rtZ,
+                    halfThick, wallTop - baseFloor, 5.2f,
                     0.50f, 0.51f, 0.52f
                 );
-                // Retaining wingwall flaring 32 m along approach cut
-                const float wingStartX = px + static_cast<float>(rx * (side * (hw + 1.5f)));
-                const float wingStartZ = pz + static_cast<float>(rz * (side * (hw + 1.5f)));
-                const float wingEndX = wingStartX + static_cast<float>(outDirX * 34.0 + rx * (side * 5.0f));
-                const float wingEndZ = wingStartZ + static_cast<float>(outDirZ * 34.0 + rz * (side * 5.0f));
-                appendQuadComputedNormal(
-                    verts, inds,
-                    wingStartX, baseFloor, wingStartZ,
-                    wingEndX, static_cast<float>(pyWorld - 0.5), wingEndZ,
-                    wingEndX, static_cast<float>(pyWorld + 4.5), wingEndZ,
-                    wingStartX, wallTop - 1.5f, wingStartZ,
-                    0.47f, 0.48f, 0.49f
-                );
+                // Solid double-sided retaining wingwall flaring 36 m along approach cut
+                const float wSx = px + rtX * (side * (hw + 1.4f));
+                const float wSz = pz + rtZ * (side * (hw + 1.4f));
+                const float wEx = wSx + axX * 36.0f + rtX * (side * 6.0f);
+                const float wEz = wSz + axZ * 36.0f + rtZ * (side * 6.0f);
+                const float thickLat = side * 1.1f;
+                const float yEndLo = static_cast<float>(pyWorld - 0.8);
+                const float yEndHi = static_cast<float>(pyWorld + 4.8);
+                const float yStHi = wallTop - 1.2f;
+                // Inner face
+                appendQuadComputedNormal(verts, inds, wSx, baseFloor, wSz, wEx, yEndLo, wEz, wEx, yEndHi, wEz, wSx, yStHi, wSz, 0.47f, 0.48f, 0.49f);
+                // Outer rock-facing wall
+                appendQuadComputedNormal(verts, inds, wEx + rtX * thickLat, yEndLo, wEz + rtZ * thickLat, wSx + rtX * thickLat, baseFloor, wSz + rtZ * thickLat, wSx + rtX * thickLat, yStHi, wSz + rtZ * thickLat, wEx + rtX * thickLat, yEndHi, wEz + rtZ * thickLat, 0.42f, 0.43f, 0.44f);
+                // Top coping cap
+                appendQuadComputedNormal(verts, inds, wSx, yStHi, wSz, wEx, yEndHi, wEz, wEx + rtX * thickLat, yEndHi, wEz + rtZ * thickLat, wSx + rtX * thickLat, yStHi, wSz + rtZ * thickLat, 0.55f, 0.56f, 0.57f);
             }
-            // Overhead reinforced concrete lintel / headwall spanning above portal arch
-            const float lintelBottom = static_cast<float>(pyWorld + ah - 0.5);
-            appendBoxColumn(
-                verts, inds,
+            // Oriented overhead reinforced concrete lintel / headwall spanning above portal arch
+            const float lintelBottom = static_cast<float>(pyWorld + ah - 0.4);
+            appendOrientedBox(
                 px, lintelBottom, pz,
-                headThick, wallTop - lintelBottom, (hw + 9.0f) * 2.0f,
+                axX, axZ, rtX, rtZ,
+                halfThick, wallTop - lintelBottom, hw + 10.2f,
                 0.53f, 0.54f, 0.55f
             );
-            // Bright reflective portal sign & sodium entrance band
-            appendBoxColumn(
-                verts, inds,
-                px + static_cast<float>(outDirX * 2.8), static_cast<float>(pyWorld + ah + 1.0), pz + static_cast<float>(outDirZ * 2.8),
-                0.8f, 2.2f, 10.0f,
+            // Oriented bright reflective tunnel entrance sign & safety gantry beam
+            appendOrientedBox(
+                px + axX * (halfThick + 0.5f), static_cast<float>(pyWorld + ah + 1.2), pz + axZ * (halfThick + 0.5f),
+                axX, axZ, rtX, rtZ,
+                0.45f, 2.2f, 5.2f,
                 0.15f, 0.52f, 0.85f
             );
         };
@@ -1228,7 +1288,38 @@ void RoadNetwork::emitPolySegments(const std::string& name, RoadTier tier,
                                    const std::vector<std::array<double, 3>>& pts,
                                    bool isBridge, bool isTunnel) {
     const auto& spec = roadTierSpec(tier);
-    for (size_t i = 0; i + 1 < pts.size(); ++i) {
+    const size_t n = pts.size();
+    if (n < 2) return;
+
+    // RoadBuilder curvature-driven curve superelevation (Euler roll transition along s)
+    std::vector<float> nodeBank(n, 0.0f);
+    if (!isBridge && !isTunnel && (tier == RoadTier::MOTORWAY || tier == RoadTier::ARTERIAL || tier == RoadTier::ALPINE_PASS) && n >= 3) {
+        const float maxBank = (tier == RoadTier::MOTORWAY) ? 0.065f : ((tier == RoadTier::ALPINE_PASS) ? 0.055f : 0.042f);
+        const double curvGain = (tier == RoadTier::MOTORWAY) ? 16.0 : 9.0;
+        for (size_t i = 1; i + 1 < n; ++i) {
+            const double dx0 = pts[i][0] - pts[i - 1][0], dz0 = pts[i][2] - pts[i - 1][2];
+            const double dx1 = pts[i + 1][0] - pts[i][0], dz1 = pts[i + 1][2] - pts[i][2];
+            const double l0 = std::hypot(dx0, dz0), l1 = std::hypot(dx1, dz1);
+            if (l0 < 1.0 || l1 < 1.0) continue;
+            const double dot = std::clamp((dx0 * dx1 + dz0 * dz1) / (l0 * l1), -1.0, 1.0);
+            const double crossY = (dx0 * dz1 - dz0 * dx1) / (l0 * l1);
+            const double dAng = std::atan2(crossY, dot);
+            const double kappa = dAng / (0.5 * (l0 + l1));
+            nodeBank[i] = std::clamp(static_cast<float>(kappa * curvGain), -maxBank, maxBank);
+        }
+        // Smooth clothoid roll transitions keeping endpoints pinned level (0.0 rad)
+        for (int pass = 0; pass < 4; ++pass) {
+            std::vector<float> next = nodeBank;
+            for (size_t i = 1; i + 1 < n; ++i) {
+                next[i] = nodeBank[i] * 0.5f + (nodeBank[i - 1] + nodeBank[i + 1]) * 0.25f;
+            }
+            next.front() = 0.0f;
+            next.back() = 0.0f;
+            nodeBank.swap(next);
+        }
+    }
+
+    for (size_t i = 0; i + 1 < n; ++i) {
         const double x0 = pts[i][0], y0 = pts[i][1], z0 = pts[i][2];
         const double x1 = pts[i + 1][0], y1 = pts[i + 1][1], z1 = pts[i + 1][2];
         const double dx = x1 - x0, dz = z1 - z0;
@@ -1238,8 +1329,8 @@ void RoadNetwork::emitPolySegments(const std::string& name, RoadTier tier,
         maxGradePercent = std::max(maxGradePercent, gradePct);
 
         const double dirX = dx / len, dirZ = dz / len;
-        const float bank = (tier == RoadTier::MOTORWAY && i > 0) ? 0.03f : 0.0f;
-        segments.push_back({static_cast<int32_t>(segments.size()), name, tier, x0, y0, z0, x1, y1, z1, len, dirX, dirZ, -dirZ, dirX, bank, isBridge, isTunnel});
+        const float b0 = nodeBank[i], b1 = nodeBank[i + 1];
+        segments.push_back({static_cast<int32_t>(segments.size()), name, tier, x0, y0, z0, x1, y1, z1, len, dirX, dirZ, -dirZ, dirX, 0.5f * (b0 + b1), isBridge, isTunnel, b0, b1});
         totalCenterlineKm += len / 1000.0;
         totalLaneKm += (len / 1000.0) * (spec.lanesPerDir * 2);
     }
@@ -1287,7 +1378,7 @@ bool RoadNetwork::sampleRoadAt(double x, double z, RoadSample& out, bool surface
     const int cx = static_cast<int>((x - kGridMin) / kBucketCellM);
     const int cz = static_cast<int>((z - kGridMin) / kBucketCellM);
     const RoadPolySegment* bestSeg = nullptr;
-    double bestT = 0.0, bestDist = 1e18;
+    double bestT = 0.0, bestDist = 1e18, bestSignedLat = 0.0;
     if (cx >= 0 && cx < kGridCells && cz >= 0 && cz < kGridCells) {
         const auto& ids = buckets_[cz * kGridCells + cx];
         for (int32_t segId : ids) {
@@ -1302,6 +1393,7 @@ bool RoadNetwork::sampleRoadAt(double x, double z, RoadSample& out, bool surface
             const double env = spec.halfWidthM + spec.shoulderM + kEmbankmentSkirtM;
             if (dist <= env && dist < bestDist) {
                 bestDist = dist; bestT = t; bestSeg = &s;
+                bestSignedLat = (x - px) * s.rightX + (z - pz) * s.rightZ;
             }
         }
     }
@@ -1319,6 +1411,7 @@ bool RoadNetwork::sampleRoadAt(double x, double z, RoadSample& out, bool surface
             out.surfaceType = jSpec.surface;
             out.isBridge = false;
             out.isTunnel = false;
+            out.bankAngleRad = 0.0f;
             out.onRoadSurface = inPlaza;
             out.inCarveZone = true;
             out.embankmentBlend = inPlaza ? 1.0 : (1.0 - WorldNoise::smoothstep(0.0, 1.0, std::clamp((juncDist - (junc->radiusM + 1.5)) / kEmbankmentSkirtM, 0.0, 1.0)));
@@ -1329,12 +1422,15 @@ bool RoadNetwork::sampleRoadAt(double x, double z, RoadSample& out, bool surface
     if (!bestSeg) return false;
     const auto& spec = roadTierSpec(bestSeg->tier);
     const double surfaceW = spec.halfWidthM + spec.shoulderM;
-    out.roadDeckY = WorldNoise::lerp(bestSeg->y0, bestSeg->y1, bestT);
+    const float bankRad = bestSeg->bankAngle0 + (bestSeg->bankAngle1 - bestSeg->bankAngle0) * static_cast<float>(bestT);
+    const double clampedLat = std::clamp(bestSignedLat, -static_cast<double>(surfaceW), static_cast<double>(surfaceW));
+    out.roadDeckY = WorldNoise::lerp(bestSeg->y0, bestSeg->y1, bestT) + clampedLat * std::tan(static_cast<double>(bankRad));
     out.distanceM = bestDist;
     out.halfWidthM = spec.halfWidthM;
     out.surfaceType = spec.surface;
     out.isBridge = bestSeg->isBridge;
     out.isTunnel = bestSeg->isTunnel;
+    out.bankAngleRad = bankRad;
     out.onRoadSurface = bestDist <= surfaceW;
     out.inCarveZone = !bestSeg->isBridge && !bestSeg->isTunnel;
     out.embankmentBlend = (bestDist <= surfaceW) ? 1.0 : (1.0 - WorldNoise::smoothstep(0.0, 1.0, std::clamp((bestDist - surfaceW) / kEmbankmentSkirtM, 0.0, 1.0)));
@@ -1356,75 +1452,153 @@ bool RoadNetwork::buildCellRoadMesh(double cellOriginX, double cellOriginZ, doub
     inds.reserve(6144);
     std::unordered_set<int32_t> emitted;
 
-    // 1. Emit flat intersection plazas & roundabout islands cleanly at pinned junction elevations
+    // 1. Emit connected intersection hubs (arm-matched polygons for 4-way/T junctions; circular rings for roundabouts)
     for (const auto& j : junctions) {
         if (j.kind == RoadJunctionKind::OFF_RAMP_DIVERGE || j.kind == RoadJunctionKind::ON_RAMP_MERGE) continue;
         if (!isInsideCell(j.x, j.z, cellOriginX, cellOriginZ, cellSizeM)) continue;
         const float cx = static_cast<float>(j.x - cellOriginX);
         const float cz = static_cast<float>(j.z - cellOriginZ);
         const float cy = static_cast<float>(j.y + 0.025);
-        const float rad = static_cast<float>(j.radiusM + 1.2);
-        const float shRad = rad + 1.8f;
-        const int32_t centerIdx = static_cast<int32_t>(verts.size() / 10);
-        constexpr int kSides = 16;
+        const auto& jSpec = roadTierSpec(j.primaryTier);
 
-        // Paved junction apron disc
-        const float cVert[10] = {cx, cy, cz, 0.0f, 1.0f, 0.0f, 0.125f, 0.13f, 0.145f, 1.0f};
-        verts.insert(verts.end(), cVert, cVert + 10);
-        for (int s = 0; s <= kSides; ++s) {
-            const float ang = (static_cast<float>(s) / kSides) * 6.2831853f;
-            const float px = cx + std::cos(ang) * rad;
-            const float pz = cz + std::sin(ang) * rad;
-            const float v[10] = {px, cy, pz, 0.0f, 1.0f, 0.0f, 0.125f, 0.13f, 0.145f, 1.0f};
-            verts.insert(verts.end(), v, v + 10);
-            if (s > 0) {
-                inds.push_back(centerIdx);
-                inds.push_back(centerIdx + s + 1);
-                inds.push_back(centerIdx + s);
+        if (!j.isRoundabout && j.approachAnglesRad.size() >= 3) {
+            // RoadBuilder connected intersection polygon with Bezier corner-return curb fillets between arms
+            std::vector<double> sortedAngs = j.approachAnglesRad;
+            std::sort(sortedAngs.begin(), sortedAngs.end());
+            const float armReach = static_cast<float>(j.radiusM + 1.4);
+            const float armHW = std::min(jSpec.halfWidthM, armReach * 0.72f);
+
+            std::vector<std::pair<float, float>> polyPts;
+            polyPts.reserve(sortedAngs.size() * 6);
+            const size_t nArms = sortedAngs.size();
+            for (size_t aIdx = 0; aIdx < nArms; ++aIdx) {
+                const float fa = static_cast<float>(sortedAngs[aIdx]);
+                const float dx = std::cos(fa), dz = std::sin(fa);
+                const float rx = -dz, rz = dx;
+                const float mx = cx + dx * armReach;
+                const float mz = cz + dz * armReach;
+                const float pLeftX  = mx - rx * armHW, pLeftZ  = mz - rz * armHW;
+                const float pRightX = mx + rx * armHW, pRightZ = mz + rz * armHW;
+                polyPts.emplace_back(pLeftX, pLeftZ);
+                polyPts.emplace_back(pRightX, pRightZ);
+
+                // Bezier inward corner-return fillet to the next arm's left corner
+                const float nextA = static_cast<float>(sortedAngs[(aIdx + 1) % nArms]);
+                const float ndx = std::cos(nextA), ndz = std::sin(nextA);
+                const float nrx = -ndz, nrz = ndx;
+                const float nmx = cx + ndx * armReach, nmz = cz + ndz * armReach;
+                const float qLeftX = nmx - nrx * armHW, qLeftZ = nmz - nrz * armHW;
+
+                // Control point pulled inward toward junction center to form smooth corner-return curb arc
+                const float midX = 0.5f * (pRightX + qLeftX);
+                const float midZ = 0.5f * (pRightZ + qLeftZ);
+                const float ctrlX = cx + (midX - cx) * 0.68f;
+                const float ctrlZ = cz + (midZ - cz) * 0.68f;
+                for (int s = 1; s <= 3; ++s) {
+                    const float u = static_cast<float>(s) / 4.0f;
+                    const float iu = 1.0f - u;
+                    const float bx = iu * iu * pRightX + 2.0f * iu * u * ctrlX + u * u * qLeftX;
+                    const float bz = iu * iu * pRightZ + 2.0f * iu * u * ctrlZ + u * u * qLeftZ;
+                    polyPts.emplace_back(bx, bz);
+                }
             }
-        }
-        // Subtle outer shoulder ring under plaza
-        for (int s = 0; s < kSides; ++s) {
-            const float a0 = (static_cast<float>(s) / kSides) * 6.2831853f;
-            const float a1 = (static_cast<float>(s + 1) / kSides) * 6.2831853f;
-            appendQuadFixedNormal(
-                verts, inds,
-                cx + std::cos(a0) * rad, cy - 0.03f, cz + std::sin(a0) * rad,
-                cx + std::cos(a0) * shRad, cy - 0.04f, cz + std::sin(a0) * shRad,
-                cx + std::cos(a1) * shRad, cy - 0.04f, cz + std::sin(a1) * shRad,
-                cx + std::cos(a1) * rad, cy - 0.03f, cz + std::sin(a1) * rad,
-                0.0f, 1.0f, 0.0f, 0.44f, 0.44f, 0.42f
-            );
-        }
-        if (j.isRoundabout) {
-            const float islR = static_cast<float>(j.radiusM * 0.42);
-            const float topY = cy + 0.24f;
-            const int32_t ic = static_cast<int32_t>(verts.size() / 10);
-            const float iv[10] = {cx, topY, cz, 0.0f, 1.0f, 0.0f, 0.20f, 0.42f, 0.18f, 1.0f};
-            verts.insert(verts.end(), iv, iv + 10);
+            const int32_t centerIdx = static_cast<int32_t>(verts.size() / 10);
+            const float cVert[10] = {cx, cy, cz, 0.0f, 1.0f, 0.0f, 0.125f, 0.13f, 0.145f, 1.0f};
+            verts.insert(verts.end(), cVert, cVert + 10);
+            for (const auto& pt : polyPts) {
+                const float v[10] = {pt.first, cy, pt.second, 0.0f, 1.0f, 0.0f, 0.125f, 0.13f, 0.145f, 1.0f};
+                verts.insert(verts.end(), v, v + 10);
+            }
+            const int32_t pCount = static_cast<int32_t>(polyPts.size());
+            for (int32_t k = 0; k < pCount; ++k) {
+                const int32_t next = (k + 1) % pCount;
+                inds.push_back(centerIdx);
+                inds.push_back(centerIdx + 1 + next);
+                inds.push_back(centerIdx + 1 + k);
+            }
+            // Corner-return granite curb or gravel shoulder apron along curved fillets between arms
+            for (size_t aIdx = 0; aIdx < nArms; ++aIdx) {
+                const size_t baseCorner = aIdx * 5 + 1; // points baseCorner..baseCorner+4 span Bezier corner-return
+                for (int s = 0; s < 4; ++s) {
+                    const auto& p0 = polyPts[(baseCorner + s) % pCount];
+                    const auto& p1 = polyPts[(baseCorner + s + 1) % pCount];
+                    const float len0 = std::max(1.0f, std::hypot(p0.first - cx, p0.second - cz));
+                    const float len1 = std::max(1.0f, std::hypot(p1.first - cx, p1.second - cz));
+                    const float n0x = (p0.first - cx) / len0, n0z = (p0.second - cz) / len0;
+                    const float n1x = (p1.first - cx) / len1, n1z = (p1.second - cz) / len1;
+                    if (j.primaryTier == RoadTier::CITY_STREET) {
+                        const float curbW = 0.28f, walkW = 2.4f;
+                        appendQuadComputedNormal(verts, inds, p0.first, cy, p0.second, p0.first, cy + 0.16f, p0.second, p1.first, cy + 0.16f, p1.second, p1.first, cy, p1.second, 0.46f, 0.45f, 0.44f);
+                        appendQuadComputedNormal(verts, inds, p0.first, cy + 0.16f, p0.second, p0.first + n0x * curbW, cy + 0.16f, p0.second + n0z * curbW, p1.first + n1x * curbW, cy + 0.16f, p1.second + n1z * curbW, p1.first, cy + 0.16f, p1.second, 0.58f, 0.57f, 0.55f);
+                        appendQuadComputedNormal(verts, inds, p0.first + n0x * curbW, cy + 0.155f, p0.second + n0z * curbW, p0.first + n0x * (curbW + walkW), cy + 0.155f, p0.second + n0z * (curbW + walkW), p1.first + n1x * (curbW + walkW), cy + 0.155f, p1.second + n1z * (curbW + walkW), p1.first + n1x * curbW, cy + 0.155f, p1.second + n1z * curbW, 0.54f, 0.52f, 0.49f);
+                    } else {
+                        appendQuadFixedNormal(verts, inds, p0.first, cy - 0.025f, p0.second, p0.first + n0x * 1.9f, cy - 0.045f, p0.second + n0z * 1.9f, p1.first + n1x * 1.9f, cy - 0.045f, p1.second + n1z * 1.9f, p1.first, cy - 0.025f, p1.second, 0.0f, 1.0f, 0.0f, 0.44f, 0.44f, 0.42f);
+                    }
+                }
+            }
+        } else {
+            const float rad = static_cast<float>(j.radiusM + 1.2);
+            const float shRad = rad + 1.8f;
+            const int32_t centerIdx = static_cast<int32_t>(verts.size() / 10);
+            constexpr int kSides = 16;
+
+            // Roundabout paved circulatory roadway disc
+            const float cVert[10] = {cx, cy, cz, 0.0f, 1.0f, 0.0f, 0.125f, 0.13f, 0.145f, 1.0f};
+            verts.insert(verts.end(), cVert, cVert + 10);
             for (int s = 0; s <= kSides; ++s) {
                 const float ang = (static_cast<float>(s) / kSides) * 6.2831853f;
-                const float px = cx + std::cos(ang) * islR;
-                const float pz = cz + std::sin(ang) * islR;
-                const float v[10] = {px, topY, pz, 0.0f, 1.0f, 0.0f, 0.22f, 0.45f, 0.20f, 1.0f};
+                const float px = cx + std::cos(ang) * rad;
+                const float pz = cz + std::sin(ang) * rad;
+                const float v[10] = {px, cy, pz, 0.0f, 1.0f, 0.0f, 0.125f, 0.13f, 0.145f, 1.0f};
                 verts.insert(verts.end(), v, v + 10);
                 if (s > 0) {
-                    inds.push_back(ic);
-                    inds.push_back(ic + s + 1);
-                    inds.push_back(ic + s);
+                    inds.push_back(centerIdx);
+                    inds.push_back(centerIdx + s + 1);
+                    inds.push_back(centerIdx + s);
                 }
             }
             for (int s = 0; s < kSides; ++s) {
                 const float a0 = (static_cast<float>(s) / kSides) * 6.2831853f;
                 const float a1 = (static_cast<float>(s + 1) / kSides) * 6.2831853f;
-                appendQuadComputedNormal(
+                appendQuadFixedNormal(
                     verts, inds,
-                    cx + std::cos(a0) * islR, cy, cz + std::sin(a0) * islR,
-                    cx + std::cos(a1) * islR, cy, cz + std::sin(a1) * islR,
-                    cx + std::cos(a1) * islR, topY, cz + std::sin(a1) * islR,
-                    cx + std::cos(a0) * islR, topY, cz + std::sin(a0) * islR,
-                    0.58f, 0.58f, 0.56f
+                    cx + std::cos(a0) * rad, cy - 0.03f, cz + std::sin(a0) * rad,
+                    cx + std::cos(a0) * shRad, cy - 0.04f, cz + std::sin(a0) * shRad,
+                    cx + std::cos(a1) * shRad, cy - 0.04f, cz + std::sin(a1) * shRad,
+                    cx + std::cos(a1) * rad, cy - 0.03f, cz + std::sin(a1) * rad,
+                    0.0f, 1.0f, 0.0f, 0.44f, 0.44f, 0.42f
                 );
+            }
+            if (j.isRoundabout) {
+                const float islR = static_cast<float>(j.radiusM * 0.42);
+                const float topY = cy + 0.24f;
+                const int32_t ic = static_cast<int32_t>(verts.size() / 10);
+                const float iv[10] = {cx, topY, cz, 0.0f, 1.0f, 0.0f, 0.20f, 0.42f, 0.18f, 1.0f};
+                verts.insert(verts.end(), iv, iv + 10);
+                for (int s = 0; s <= kSides; ++s) {
+                    const float ang = (static_cast<float>(s) / kSides) * 6.2831853f;
+                    const float px = cx + std::cos(ang) * islR;
+                    const float pz = cz + std::sin(ang) * islR;
+                    const float v[10] = {px, topY, pz, 0.0f, 1.0f, 0.0f, 0.22f, 0.45f, 0.20f, 1.0f};
+                    verts.insert(verts.end(), v, v + 10);
+                    if (s > 0) {
+                        inds.push_back(ic);
+                        inds.push_back(ic + s + 1);
+                        inds.push_back(ic + s);
+                    }
+                }
+                for (int s = 0; s < kSides; ++s) {
+                    const float a0 = (static_cast<float>(s) / kSides) * 6.2831853f;
+                    const float a1 = (static_cast<float>(s + 1) / kSides) * 6.2831853f;
+                    appendQuadComputedNormal(
+                        verts, inds,
+                        cx + std::cos(a0) * islR, cy, cz + std::sin(a0) * islR,
+                        cx + std::cos(a1) * islR, cy, cz + std::sin(a1) * islR,
+                        cx + std::cos(a1) * islR, topY, cz + std::sin(a1) * islR,
+                        cx + std::cos(a0) * islR, topY, cz + std::sin(a0) * islR,
+                        0.58f, 0.58f, 0.56f
+                    );
+                }
             }
         }
     }
@@ -1500,39 +1674,60 @@ bool RoadNetwork::buildCellRoadMesh(double cellOriginX, double cellOriginZ, doub
                 const bool inJunctionZone = (jMid != nullptr) &&
                     (((midX - jMid->x) * (midX - jMid->x) + (midZ - jMid->z) * (midZ - jMid->z)) <= (jMid->radiusM + 10.0) * (jMid->radiusM + 10.0));
 
+                // Cross-section superelevation tilt synchronized 1:1 with RoadNetwork::sampleRoadAt()
+                const float tanB0 = inJunctionZone ? 0.0f : std::tan(s.bankAngle0);
+                const float tanB1 = inJunctionZone ? 0.0f : std::tan(s.bankAngle1);
+                auto bank0Y = [&](float lat, float offY = 0.0f) -> float {
+                    return ly0 + offY + std::clamp(lat, -sh, sh) * tanB0;
+                };
+                auto bank1Y = [&](float lat, float offY = 0.0f) -> float {
+                    return ly1 + offY + std::clamp(lat, -sh, sh) * tanB1;
+                };
+
                 if (!s.isBridge && !s.isTunnel) {
-                    appendQuadComputedNormal(verts, inds, lx0 - rx * skirtOut, ly0 - 0.50f, lz0 - rz * skirtOut, lx0 - rx * sh, ly0 - 0.03f, lz0 - rz * sh, lx1 - rx * sh, ly1 - 0.03f, lz1 - rz * sh, lx1 - rx * skirtOut, ly1 - 0.50f, lz1 - rz * skirtOut, 0.30f, 0.28f, 0.22f);
-                    appendQuadComputedNormal(verts, inds, lx0 + rx * sh, ly0 - 0.03f, lz0 + rz * sh, lx0 + rx * skirtOut, ly0 - 0.50f, lz0 + rz * skirtOut, lx1 + rx * skirtOut, ly1 - 0.50f, lz1 + rz * skirtOut, lx1 + rx * sh, ly1 - 0.03f, lz1 + rz * sh, 0.30f, 0.28f, 0.22f);
+                    appendQuadComputedNormal(verts, inds, lx0 - rx * skirtOut, bank0Y(-sh, -0.50f), lz0 - rz * skirtOut, lx0 - rx * sh, bank0Y(-sh, -0.03f), lz0 - rz * sh, lx1 - rx * sh, bank1Y(-sh, -0.03f), lz1 - rz * sh, lx1 - rx * skirtOut, bank1Y(-sh, -0.50f), lz1 - rz * skirtOut, 0.30f, 0.28f, 0.22f);
+                    appendQuadComputedNormal(verts, inds, lx0 + rx * sh, bank0Y(sh, -0.03f), lz0 + rz * sh, lx0 + rx * skirtOut, bank0Y(sh, -0.50f), lz0 + rz * skirtOut, lx1 + rx * skirtOut, bank1Y(sh, -0.50f), lz1 + rz * skirtOut, lx1 + rx * sh, bank1Y(sh, -0.03f), lz1 + rz * sh, 0.30f, 0.28f, 0.22f);
                 }
-                appendQuadComputedNormal(verts, inds, lx0 - rx * sh, ly0 - 0.025f, lz0 - rz * sh, lx0 + rx * sh, ly0 - 0.025f, lz0 + rz * sh, lx1 + rx * sh, ly1 - 0.025f, lz1 + rz * sh, lx1 - rx * sh, ly1 - 0.025f, lz1 - rz * sh, 0.36f, 0.35f, 0.32f);
-                appendQuadComputedNormal(verts, inds, lx0 - rx * hw, ly0, lz0 - rz * hw, lx0 + rx * hw, ly0, lz0 + rz * hw, lx1 + rx * hw, ly1, lz1 + rz * hw, lx1 - rx * hw, ly1, lz1 - rz * hw, ar, ag, ab);
+                appendQuadComputedNormal(verts, inds, lx0 - rx * sh, bank0Y(-sh, -0.025f), lz0 - rz * sh, lx0 + rx * sh, bank0Y(sh, -0.025f), lz0 + rz * sh, lx1 + rx * sh, bank1Y(sh, -0.025f), lz1 + rz * sh, lx1 - rx * sh, bank1Y(-sh, -0.025f), lz1 - rz * sh, 0.36f, 0.35f, 0.32f);
+                appendQuadComputedNormal(verts, inds, lx0 - rx * hw, bank0Y(-hw), lz0 - rz * hw, lx0 + rx * hw, bank0Y(hw), lz0 + rz * hw, lx1 + rx * hw, bank1Y(hw), lz1 + rz * hw, lx1 - rx * hw, bank1Y(-hw), lz1 - rz * hw, ar, ag, ab);
 
                 if (!isDirt && !inJunctionZone) {
                     const float edgeInset = hw - 0.35f, lw = 0.14f;
                     for (int side = -1; side <= 1; side += 2) {
                         const float off = side * edgeInset;
-                        appendQuadComputedNormal(verts, inds, lx0 + rx * (off - lw), ly0 + 0.012f, lz0 + rz * (off - lw), lx0 + rx * (off + lw), ly0 + 0.012f, lz0 + rz * (off + lw), lx1 + rx * (off + lw), ly1 + 0.012f, lz1 + rz * (off + lw), lx1 + rx * (off - lw), ly1 + 0.012f, lz1 + rz * (off - lw), 0.88f, 0.88f, 0.86f);
+                        appendQuadComputedNormal(verts, inds, lx0 + rx * (off - lw), bank0Y(off - lw, 0.012f), lz0 + rz * (off - lw), lx0 + rx * (off + lw), bank0Y(off + lw, 0.012f), lz0 + rz * (off + lw), lx1 + rx * (off + lw), bank1Y(off + lw, 0.012f), lz1 + rz * (off + lw), lx1 + rx * (off - lw), bank1Y(off - lw, 0.012f), lz1 + rz * (off - lw), 0.88f, 0.88f, 0.86f);
                     }
                     if (s.tier == RoadTier::MOTORWAY) {
                         const float medW = 0.45f;
                         appendQuadComputedNormal(verts, inds, lx0 - rx * medW, ly0 + 0.55f, lz0 - rz * medW, lx0 + rx * medW, ly0 + 0.55f, lz0 + rz * medW, lx1 + rx * medW, ly1 + 0.55f, lz1 + rz * medW, lx1 - rx * medW, ly1 + 0.55f, lz1 - rz * medW, 0.64f, 0.65f, 0.66f);
                         appendQuadComputedNormal(verts, inds, lx0 - rx * medW, ly0 + 0.55f, lz0 - rz * medW, lx0 - rx * medW, ly0, lz0 - rz * medW, lx1 - rx * medW, ly1, lz1 - rz * medW, lx1 - rx * medW, ly1 + 0.55f, lz1 - rz * medW, 0.52f, 0.53f, 0.54f);
                         appendQuadComputedNormal(verts, inds, lx0 + rx * medW, ly0, lz0 + rz * medW, lx0 + rx * medW, ly0 + 0.55f, lz0 + rz * medW, lx1 + rx * medW, ly1 + 0.55f, lz1 + rz * medW, lx1 + rx * medW, ly1, lz1 + rz * medW, 0.52f, 0.53f, 0.54f);
-                        emitDashedLine(verts, inds, lx0, ly0 + 0.014f, lz0, ly1 + 0.014f, dx, dz, rx, rz, segLen, -hw * 0.5f, 0.12f, 0.90f, 0.90f, 0.86f);
-                        emitDashedLine(verts, inds, lx0, ly0 + 0.014f, lz0, ly1 + 0.014f, dx, dz, rx, rz, segLen,  hw * 0.5f, 0.12f, 0.90f, 0.90f, 0.86f);
+                        emitDashedLine(verts, inds, lx0, bank0Y(-hw * 0.5f, 0.014f), lz0, bank1Y(-hw * 0.5f, 0.014f), dx, dz, rx, rz, segLen, -hw * 0.5f, 0.12f, 0.90f, 0.90f, 0.86f);
+                        emitDashedLine(verts, inds, lx0, bank0Y( hw * 0.5f, 0.014f), lz0, bank1Y( hw * 0.5f, 0.014f), dx, dz, rx, rz, segLen,  hw * 0.5f, 0.12f, 0.90f, 0.90f, 0.86f);
                     } else {
                         emitDashedLine(verts, inds, lx0, ly0 + 0.014f, lz0, ly1 + 0.014f, dx, dz, rx, rz, segLen, 0.0f, 0.13f, 0.92f, 0.88f, 0.78f);
                     }
                     if (s.tier == RoadTier::CITY_STREET) {
+                        // Multi-part vertical granite curb (0.16m riser + 0.28m cap) + 2.4m paved European sidewalk
                         for (int side = -1; side <= 1; side += 2) {
-                            const float cL = (side < 0) ? -(hw + 0.38f) : hw;
-                            const float cR = (side < 0) ? -hw : (hw + 0.38f);
+                            const float fSide = static_cast<float>(side);
+                            const float curbIn  = fSide * hw;
+                            const float curbOut = fSide * (hw + 0.28f);
+                            const float walkOut = fSide * (hw + 2.68f);
+                            if (side > 0) {
+                                appendQuadComputedNormal(verts, inds, lx0 + rx * curbIn, ly0, lz0 + rz * curbIn, lx0 + rx * curbIn, ly0 + 0.16f, lz0 + rz * curbIn, lx1 + rx * curbIn, ly1 + 0.16f, lz1 + rz * curbIn, lx1 + rx * curbIn, ly1, lz1 + rz * curbIn, 0.46f, 0.45f, 0.44f);
+                            } else {
+                                appendQuadComputedNormal(verts, inds, lx0 + rx * curbIn, ly0 + 0.16f, lz0 + rz * curbIn, lx0 + rx * curbIn, ly0, lz0 + rz * curbIn, lx1 + rx * curbIn, ly1, lz1 + rz * curbIn, lx1 + rx * curbIn, ly1 + 0.16f, lz1 + rz * curbIn, 0.46f, 0.45f, 0.44f);
+                            }
+                            const float cL = std::min(curbIn, curbOut), cR = std::max(curbIn, curbOut);
                             appendQuadComputedNormal(verts, inds, lx0 + rx * cL, ly0 + 0.16f, lz0 + rz * cL, lx0 + rx * cR, ly0 + 0.16f, lz0 + rz * cR, lx1 + rx * cR, ly1 + 0.16f, lz1 + rz * cR, lx1 + rx * cL, ly1 + 0.16f, lz1 + rz * cL, 0.58f, 0.57f, 0.55f);
+                            const float wL = std::min(curbOut, walkOut), wR = std::max(curbOut, walkOut);
+                            appendQuadComputedNormal(verts, inds, lx0 + rx * wL, ly0 + 0.155f, lz0 + rz * wL, lx0 + rx * wR, ly0 + 0.155f, lz0 + rz * wR, lx1 + rx * wR, ly1 + 0.155f, lz1 + rz * wR, lx1 + rx * wL, ly1 + 0.155f, lz1 + rz * wL, 0.54f, 0.52f, 0.49f);
                         }
                     } else if (s.tier == RoadTier::MOTORWAY || s.tier == RoadTier::ALPINE_PASS) {
                         for (int side = -1; side <= 1; side += 2) {
                             const float gOff = side * (hw + spec.shoulderM - 0.35f);
-                            appendQuadComputedNormal(verts, inds, lx0 + rx * (gOff - 0.12f), ly0 + 0.68f, lz0 + rz * (gOff - 0.12f), lx0 + rx * (gOff + 0.12f), ly0 + 0.68f, lz0 + rz * (gOff + 0.12f), lx1 + rx * (gOff + 0.12f), ly1 + 0.68f, lz1 + rz * (gOff + 0.12f), lx1 + rx * (gOff - 0.12f), ly1 + 0.68f, lz1 + rz * (gOff - 0.12f), 0.70f, 0.72f, 0.75f);
+                            appendQuadComputedNormal(verts, inds, lx0 + rx * (gOff - 0.12f), bank0Y(gOff, 0.68f), lz0 + rz * (gOff - 0.12f), lx0 + rx * (gOff + 0.12f), bank0Y(gOff, 0.68f), lz0 + rz * (gOff + 0.12f), lx1 + rx * (gOff + 0.12f), bank1Y(gOff, 0.68f), lz1 + rz * (gOff + 0.12f), lx1 + rx * (gOff - 0.12f), bank1Y(gOff, 0.68f), lz1 + rz * (gOff - 0.12f), 0.70f, 0.72f, 0.75f);
                         }
                     }
                 }
@@ -2194,6 +2389,8 @@ void ContinentalTerrainWorld::buildQuantizedTerrainCellMesh(double cellOriginX, 
     std::vector<float> verts(vCount * 10);
     const int stride = cols + 1;
     const float twoStep = static_cast<float>(2.0 * stepM);
+    RoadSample vergeSample;
+    HydroSample hydroSample;
     for (int iz = 0; iz <= cols; ++iz) {
         const double wz = cellOriginZ + iz * stepM;
         for (int ix = 0; ix <= cols; ++ix) {
@@ -2209,12 +2406,35 @@ void ContinentalTerrainWorld::buildQuantizedTerrainCellMesh(double cellOriginX, 
             const float invLen = 1.0f / std::max(1e-5f, std::sqrt(nx * nx + ny * ny + nz * nz));
 
             const auto crop = FarmlandGenerator::sampleCropParcel(wx, wz);
+            float colR = crop.r, colG = crop.g, colB = crop.b;
+            float moistureWeight = 0.0f;
+
+            // Blend OSM road-corridor compacted gravel embankments so crops don't slice into road verges
+            if (roadNetwork.sampleRoadAt(wx, wz, vergeSample) && vergeSample.embankmentBlend > 0.02) {
+                const float vw = static_cast<float>(std::clamp(vergeSample.embankmentBlend, 0.0, 1.0));
+                colR = colR * (1.0f - vw * 0.72f) + 0.42f * (vw * 0.72f);
+                colG = colG * (1.0f - vw * 0.72f) + 0.40f * (vw * 0.72f);
+                colB = colB * (1.0f - vw * 0.72f) + 0.36f * (vw * 0.72f);
+            }
+            // Blend hydrology riparian cobble & damp floodplain banks + wetness hint in vColor.a
+            if (hydrology.sampleInlandHydrology(wx, wz, hydroSample) &&
+                (hydroSample.hasInlandWater || hydroSample.bankBlendWeight > 0.02)) {
+                const float rw = hydroSample.hasInlandWater
+                    ? 1.0f
+                    : static_cast<float>(std::clamp(hydroSample.bankBlendWeight, 0.0, 1.0));
+                const float wetZone = static_cast<float>(std::clamp(1.0 - std::max(0.0, rawHeights[idx] - hydroSample.waterY) / 3.2, 0.0, 1.0));
+                colR = colR * (1.0f - rw * 0.78f) + 0.34f * (rw * 0.78f);
+                colG = colG * (1.0f - rw * 0.78f) + 0.33f * (rw * 0.78f);
+                colB = colB * (1.0f - rw * 0.78f) + 0.28f * (rw * 0.78f);
+                moistureWeight = std::max(moistureWeight, rw * (0.35f + 0.65f * wetZone));
+            }
+
             const int base = idx * 10;
             verts[base + 0] = static_cast<float>(wx - cellOriginX);
             verts[base + 1] = static_cast<float>(rawHeights[idx]);
             verts[base + 2] = static_cast<float>(wz - cellOriginZ);
             verts[base + 3] = nx * invLen; verts[base + 4] = ny * invLen; verts[base + 5] = nz * invLen;
-            verts[base + 6] = crop.r; verts[base + 7] = crop.g; verts[base + 8] = crop.b; verts[base + 9] = 1.0f;
+            verts[base + 6] = colR; verts[base + 7] = colG; verts[base + 8] = colB; verts[base + 9] = moistureWeight;
         }
     }
 
@@ -2272,7 +2492,7 @@ void ContinentalTerrainWorld::buildFarContinentalTerrainMesh(RichMeshData& outMe
             verts[base + 1] = static_cast<float>(h);
             verts[base + 2] = static_cast<float>(wz);
             verts[base + 3] = nx * invLen; verts[base + 4] = ny * invLen; verts[base + 5] = nz * invLen;
-            verts[base + 6] = crop.r; verts[base + 7] = crop.g; verts[base + 8] = crop.b; verts[base + 9] = 1.0f;
+            verts[base + 6] = crop.r; verts[base + 7] = crop.g; verts[base + 8] = crop.b; verts[base + 9] = 0.0f;
         }
     }
     std::vector<int32_t> indices;

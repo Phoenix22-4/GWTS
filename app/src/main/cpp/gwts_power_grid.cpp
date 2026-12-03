@@ -93,24 +93,62 @@ void PowerGridSystem::buildGridCorridors(const ContinentalTerrainWorld& world) {
         prevHvIdx = curIdx;
     }
 
-    // Roadside distribution poles (9.5m tall wooden/concrete utility poles set back along actual rural roads)
-    RoadSample rs;
-    for (double rz = -2200.0; rz <= 2600.0; rz += 64.0) {
-        const double px = -2600.0 + std::sin(rz * 0.005) * 85.0 + 18.0;
-        if (!world.isClearForPropPlacement(px, rz, 1.8, 1.8)) continue;
-        if (world.roadNetwork.sampleRoadAt(px, rz, rs, false) && rs.distanceM < 12.0) continue;
-        const double py = world.sampleTerrainHeight(px, rz);
+    // Roadside distribution poles (9.5m tall utility poles placed along rural & secondary road corridors with overhead distribution lines)
+    int prevDistIdx = -1;
+    for (const auto& seg : world.roadNetwork.segments) {
+        if (seg.isBridge || seg.isTunnel) { prevDistIdx = -1; continue; }
+        const float roadHalfW = roadTierSpec(seg.tier).halfWidthM;
+        if (roadHalfW > 5.8f) { prevDistIdx = -1; continue; }
+        const double mx = (seg.x0 + seg.x1) * 0.5;
+        const double mz = (seg.z0 + seg.z1) * 0.5;
+        const double dx = seg.x1 - seg.x0, dz = seg.z1 - seg.z0;
+        const double len = std::max(1.0, std::sqrt(dx * dx + dz * dz));
+        const double rx = -dz / len, rz = dx / len;
+        const double px = mx + rx * (roadHalfW + 4.5);
+        const double pz = mz + rz * (roadHalfW + 4.5);
+
+        if (prevDistIdx >= 0) {
+            const auto& prevP = pylons[prevDistIdx];
+            const double dPrev = std::hypot(px - prevP.x, pz - prevP.z);
+            if (dPrev < 52.0) continue;
+        }
+        if (!world.isClearForPropPlacement(px, pz, 1.8, 1.8)) { prevDistIdx = -1; continue; }
+        RoadSample rs;
+        if (world.roadNetwork.sampleRoadAt(px, pz, rs, false) && rs.distanceM < roadHalfW + 3.0) continue;
+        const double py = world.sampleTerrainHeight(px, pz);
         if (py < 2.0) continue;
+
         PowerPylon pole{};
         pole.id = static_cast<int32_t>(pylons.size());
         pole.x = px;
         pole.y = py;
-        pole.z = rz;
+        pole.z = pz;
         pole.heightM = 9.5f;
         pole.crossarmWidthM = 2.2f;
-        pole.rotationRad = 0.0f;
+        pole.rotationRad = static_cast<float>(std::atan2(dx, dz));
         pole.isHighVoltageLattice = false;
+        const int curIdx = static_cast<int>(pylons.size());
         pylons.push_back(pole);
+
+        if (prevDistIdx >= 0) {
+            const auto& prevP = pylons[prevDistIdx];
+            const double span = std::hypot(pole.x - prevP.x, pole.z - prevP.z);
+            if (span > 25.0 && span < 95.0) {
+                for (int ph = -1; ph <= 1; ph += 2) {
+                    const float off = ph * 0.85f;
+                    const double c0 = std::cos(prevP.rotationRad + 1.570796), s0 = std::sin(prevP.rotationRad + 1.570796);
+                    const double c1 = std::cos(pole.rotationRad + 1.570796), s1 = std::sin(pole.rotationRad + 1.570796);
+                    PowerCableSpan wire{};
+                    wire.fromPylonId = prevP.id;
+                    wire.toPylonId = pole.id;
+                    wire.x0 = prevP.x + c0 * off; wire.y0 = prevP.y + prevP.heightM - 0.35; wire.z0 = prevP.z + s0 * off;
+                    wire.x1 = pole.x  + c1 * off; wire.y1 = pole.y  + pole.heightM  - 0.35; wire.z1 = pole.z  + s1 * off;
+                    wire.sagM = static_cast<float>(std::min(2.2, span * 0.025));
+                    cables.push_back(wire);
+                }
+            }
+        }
+        prevDistIdx = curIdx;
     }
 }
 
@@ -123,82 +161,103 @@ bool PowerGridSystem::buildCellPowerGridMesh(double cellOriginX, double cellOrig
     auto appendQuad = [&](float x0, float y0, float z0, float x1, float y1, float z1,
                           float x2, float y2, float z2, float x3, float y3, float z3,
                           float r, float g, float b) {
+        const float e1x = x1 - x0, e1y = y1 - y0, e1z = z1 - z0;
+        const float e2x = x2 - x0, e2y = y2 - y0, e2z = z2 - z0;
+        float nx = e1y * e2z - e1z * e2y;
+        float ny = e1z * e2x - e1x * e2z;
+        float nz = e1x * e2y - e1y * e2x;
+        const float nLen = std::max(1e-5f, std::sqrt(nx * nx + ny * ny + nz * nz));
+        nx /= nLen; ny /= nLen; nz /= nLen;
+
         const int32_t base = static_cast<int32_t>(verts.size() / 10);
         const float qv[4][10] = {
-            {x0, y0, z0, 0.0f, 1.0f, 0.0f, r, g, b, 0.0f},
-            {x1, y1, z1, 0.0f, 1.0f, 0.0f, r, g, b, 1.0f},
-            {x2, y2, z2, 0.0f, 1.0f, 0.0f, r, g, b, 2.0f},
-            {x3, y3, z3, 0.0f, 1.0f, 0.0f, r, g, b, 1.0f}
+            {x0, y0, z0, nx, ny, nz, r, g, b, 0.0f},
+            {x1, y1, z1, nx, ny, nz, r, g, b, 1.0f},
+            {x2, y2, z2, nx, ny, nz, r, g, b, 2.0f},
+            {x3, y3, z3, nx, ny, nz, r, g, b, 1.0f}
         };
         for (int i = 0; i < 4; ++i) verts.insert(verts.end(), qv[i], qv[i] + 10);
         inds.push_back(base + 0); inds.push_back(base + 1); inds.push_back(base + 2);
         inds.push_back(base + 0); inds.push_back(base + 2); inds.push_back(base + 3);
     };
 
-    // Draw pylons (both faces / 3D legs so visible from all directions)
+    // Draw oriented pylons & poles strictly within owning cell
     for (const auto& p : pylons) {
-        if (p.x < cellOriginX - 10.0 || p.x > cellOriginX + cellSizeM + 10.0) continue;
-        if (p.z < cellOriginZ - 10.0 || p.z > cellOriginZ + cellSizeM + 10.0) continue;
+        if (p.x < cellOriginX || p.x >= cellOriginX + cellSizeM) continue;
+        if (p.z < cellOriginZ || p.z >= cellOriginZ + cellSizeM) continue;
 
         const float lx = static_cast<float>(p.x - cellOriginX);
         const float lz = static_cast<float>(p.z - cellOriginZ);
         const float by = static_cast<float>(p.y - 0.35);
         const float ty = static_cast<float>(p.y) + p.heightM;
+        const float c = std::cos(p.rotationRad), s = std::sin(p.rotationRad);
+        auto rotXZ = [&](float rx, float rz) -> std::pair<float, float> {
+            return {lx + rx * c - rz * s, lz + rx * s + rz * c};
+        };
+        auto appendRotQuad = [&](float x0, float y0, float z0, float x1, float y1, float z1,
+                                 float x2, float y2, float z2, float x3, float y3, float z3,
+                                 float r, float g, float b) {
+            const auto p0 = rotXZ(x0, z0), p1 = rotXZ(x1, z1), p2 = rotXZ(x2, z2), p3 = rotXZ(x3, z3);
+            appendQuad(p0.first, y0, p0.second, p1.first, y1, p1.second,
+                       p2.first, y2, p2.second, p3.first, y3, p3.second, r, g, b);
+        };
 
         if (p.isHighVoltageLattice) {
             const float bHalf = 3.6f;
             const float tHalf = 1.1f;
             const float gr = 0.55f, gg = 0.58f, gb = 0.62f;
 
-            // 4 Tapered Steel Corner Legs
-            appendQuad(lx - bHalf, by, lz - bHalf, lx - bHalf + 0.38f, by, lz - bHalf,
-                       lx - tHalf + 0.25f, ty, lz - tHalf, lx - tHalf, ty, lz - tHalf, gr, gg, gb);
-            appendQuad(lx + bHalf - 0.38f, by, lz - bHalf, lx + bHalf, by, lz - bHalf,
-                       lx + tHalf, ty, lz - tHalf, lx + tHalf - 0.25f, ty, lz - tHalf, gr, gg, gb);
-            appendQuad(lx + bHalf, by, lz + bHalf, lx + bHalf - 0.38f, by, lz + bHalf,
-                       lx + tHalf - 0.25f, ty, lz + tHalf, lx + tHalf, ty, lz + tHalf, gr, gg, gb);
-            appendQuad(lx - bHalf + 0.38f, by, lz + bHalf, lx - bHalf, by, lz + bHalf,
-                       lx - tHalf, ty, lz + tHalf, lx - tHalf + 0.25f, ty, lz + tHalf, gr, gg, gb);
+            // 4 Tapered Rotated Steel Corner Legs
+            appendRotQuad(-bHalf, by, -bHalf, -bHalf + 0.38f, by, -bHalf,
+                          -tHalf + 0.25f, ty, -tHalf, -tHalf, ty, -tHalf, gr, gg, gb);
+            appendRotQuad(bHalf - 0.38f, by, -bHalf, bHalf, by, -bHalf,
+                          tHalf, ty, -tHalf, tHalf - 0.25f, ty, -tHalf, gr, gg, gb);
+            appendRotQuad(bHalf, by, bHalf, bHalf - 0.38f, by, bHalf,
+                          tHalf - 0.25f, ty, tHalf, tHalf, ty, tHalf, gr, gg, gb);
+            appendRotQuad(-bHalf + 0.38f, by, bHalf, -bHalf, by, bHalf,
+                          -tHalf, ty, tHalf, -tHalf + 0.25f, ty, tHalf, gr, gg, gb);
 
-            // Crossarm horizontal girders
+            // Oriented crossarm horizontal girders
             const float cw = p.crossarmWidthM * 0.5f;
             const float armY = ty - 2.5f;
-            appendQuad(lx - cw, armY, lz - 0.4f, lx + cw, armY, lz - 0.4f,
-                       lx + cw, armY + 0.6f, lz - 0.4f, lx - cw, armY + 0.6f, lz - 0.4f, gr, gg, gb);
-            appendQuad(lx + cw, armY, lz + 0.4f, lx - cw, armY, lz + 0.4f,
-                       lx - cw, armY + 0.6f, lz + 0.4f, lx + cw, armY + 0.6f, lz + 0.4f, gr, gg, gb);
-            appendQuad(lx - cw, armY + 0.6f, lz + 0.4f, lx + cw, armY + 0.6f, lz + 0.4f,
-                       lx + cw, armY + 0.6f, lz - 0.4f, lx - cw, armY + 0.6f, lz - 0.4f, gr, gg, gb);
+            appendRotQuad(-cw, armY, -0.4f, cw, armY, -0.4f, cw, armY + 0.6f, -0.4f, -cw, armY + 0.6f, -0.4f, gr, gg, gb);
+            appendRotQuad(cw, armY, 0.4f, -cw, armY, 0.4f, -cw, armY + 0.6f, 0.4f, cw, armY + 0.6f, 0.4f, gr, gg, gb);
+            appendRotQuad(-cw, armY + 0.6f, 0.4f, cw, armY + 0.6f, 0.4f, cw, armY + 0.6f, -0.4f, -cw, armY + 0.6f, -0.4f, gr, gg, gb);
         } else {
             const float pr = 0.16f;
-            appendQuad(lx - pr, by, lz - pr, lx + pr, by, lz - pr,
-                       lx + pr * 0.8f, ty, lz - pr * 0.8f, lx - pr * 0.8f, ty, lz - pr * 0.8f, 0.42f, 0.32f, 0.22f);
-            appendQuad(lx + pr, by, lz + pr, lx - pr, by, lz + pr,
-                       lx - pr * 0.8f, ty, lz + pr * 0.8f, lx + pr * 0.8f, ty, lz + pr * 0.8f, 0.42f, 0.32f, 0.22f);
-            appendQuad(lx - 1.1f, ty - 0.4f, lz - 0.08f, lx + 1.1f, ty - 0.4f, lz - 0.08f,
-                       lx + 1.1f, ty - 0.22f, lz - 0.08f, lx - 1.1f, ty - 0.22f, lz - 0.08f, 0.38f, 0.30f, 0.20f);
+            appendRotQuad(-pr, by, -pr, pr, by, -pr, pr * 0.8f, ty, -pr * 0.8f, -pr * 0.8f, ty, -pr * 0.8f, 0.42f, 0.32f, 0.22f);
+            appendRotQuad(pr, by, pr, -pr, by, pr, -pr * 0.8f, ty, pr * 0.8f, pr * 0.8f, ty, pr * 0.8f, 0.42f, 0.32f, 0.22f);
+            appendRotQuad(-1.1f, ty - 0.4f, -0.08f, 1.1f, ty - 0.4f, -0.08f,
+                          1.1f, ty - 0.22f, -0.08f, -1.1f, ty - 0.22f, -0.08f, 0.38f, 0.30f, 0.20f);
         }
     }
 
-    // Draw Catenary Cables with hyperbolic cosine sag (crossed vertical/horizontal ribbons)
+    // Draw Catenary Cables using true cosh profile and segment-midpoint cell ownership
     for (const auto& c : cables) {
-        const double minX = std::min(c.x0, c.x1) - 5.0, maxX = std::max(c.x0, c.x1) + 5.0;
-        const double minZ = std::min(c.z0, c.z1) - 5.0, maxZ = std::max(c.z0, c.z1) + 5.0;
-        if (maxX < cellOriginX || minX > cellOriginX + cellSizeM) continue;
-        if (maxZ < cellOriginZ || minZ > cellOriginZ + cellSizeM) continue;
+        const double minX = std::min(c.x0, c.x1) - 1.0, maxX = std::max(c.x0, c.x1) + 1.0;
+        const double minZ = std::min(c.z0, c.z1) - 1.0, maxZ = std::max(c.z0, c.z1) + 1.0;
+        if (maxX < cellOriginX || minX >= cellOriginX + cellSizeM) continue;
+        if (maxZ < cellOriginZ || minZ >= cellOriginZ + cellSizeM) continue;
 
         const double cdx = c.x1 - c.x0, cdz = c.z1 - c.z0;
         const double clen = std::max(1.0, std::sqrt(cdx * cdx + cdz * cdz));
         const float pxOff = static_cast<float>(-cdz / clen) * 0.05f;
         const float pzOff = static_cast<float>( cdx / clen) * 0.05f;
 
+        // True catenary parameter scaled so normalized sag(0.5) == sagM and sag(0) == sag(1) == 0
+        const double catDenom = std::max(1e-4, std::cosh(1.0) - 1.0);
         constexpr int kSegments = 8;
         for (int s = 0; s < kSegments; ++s) {
             const float t0 = s / static_cast<float>(kSegments);
             const float t1 = (s + 1) / static_cast<float>(kSegments);
+            const double tm = 0.5 * (t0 + t1);
+            const double wMidX = c.x0 + cdx * tm;
+            const double wMidZ = c.z0 + cdz * tm;
+            if (wMidX < cellOriginX || wMidX >= cellOriginX + cellSizeM) continue;
+            if (wMidZ < cellOriginZ || wMidZ >= cellOriginZ + cellSizeM) continue;
 
-            const float sag0 = c.sagM * (4.0f * t0 * (1.0f - t0));
-            const float sag1 = c.sagM * (4.0f * t1 * (1.0f - t1));
+            const float sag0 = c.sagM * static_cast<float>((std::cosh(1.0) - std::cosh(2.0 * t0 - 1.0)) / catDenom);
+            const float sag1 = c.sagM * static_cast<float>((std::cosh(1.0) - std::cosh(2.0 * t1 - 1.0)) / catDenom);
 
             const float x0 = static_cast<float>(c.x0 + cdx * t0 - cellOriginX);
             const float y0 = static_cast<float>(c.y0 + (c.y1 - c.y0) * t0 - sag0);

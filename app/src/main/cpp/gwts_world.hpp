@@ -237,6 +237,8 @@ struct RoadPolySegment {
     float bankAngleRad;
     bool isBridge;
     bool isTunnel;
+    float bankAngle0 = 0.0f;
+    float bankAngle1 = 0.0f;
 };
 
 struct RoadSample {
@@ -249,6 +251,7 @@ struct RoadSample {
     SurfaceType surfaceType = SurfaceType::ASPHALT_DRY;
     bool isBridge = false;
     bool isTunnel = false;
+    float bankAngleRad = 0.0f;
 };
 
 enum class RoadJunctionKind : int32_t {

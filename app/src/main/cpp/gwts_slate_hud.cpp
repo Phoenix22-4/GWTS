@@ -119,8 +119,8 @@ SlateHudLayout SlateHudLayout::compute(float viewportW, float viewportH, float d
     l.vpH = std::max(240.0f, viewportH);
 
     const float clampedDensity = std::clamp(density > 0.5f ? density : 2.75f, 1.0f, 4.5f);
-    // Keep UI crisp and responsive without exceeding narrow windows
-    const float maxFitScale = std::min(l.vpW / 540.0f, l.vpH / 340.0f);
+    // Keep UI crisp and comfortably sized without exceeding narrow viewports
+    const float maxFitScale = std::min(l.vpW / 500.0f, l.vpH / 320.0f);
     const float s = std::clamp(std::min(clampedDensity, maxFitScale), 1.0f, 4.5f);
     l.scale = s;
 
@@ -177,25 +177,26 @@ SlateHudLayout SlateHudLayout::compute(float viewportW, float viewportH, float d
         l.compassTape = {l.topLeftBadge.x + l.topLeftBadge.w + dp(8.0f), mT, remW, compassH};
     }
 
-    // Bottom-left large ergonomic virtual thumbstick (148 dp ring, 64 dp knob)
-    l.stickOuterRadius = dp(74.0f);
-    l.stickKnobRadius = dp(32.0f);
-    l.stickTravelRadius = dp(60.0f);
+    // Bottom-left large ergonomic virtual thumbstick (156 dp ring, 68 dp knob)
+    l.stickOuterRadius = dp(78.0f);
+    l.stickKnobRadius = dp(34.0f);
+    l.stickTravelRadius = dp(64.0f);
     l.stickRestX = mL + l.stickOuterRadius + dp(12.0f);
     l.stickRestY = mB - l.stickOuterRadius - dp(8.0f);
-    l.stickCaptureMaxX = std::min(l.vpW * 0.44f, mL + dp(270.0f));
+    l.stickCaptureMaxX = std::min(l.vpW * 0.44f, mL + dp(280.0f));
 
-    // Bottom-right dedicated directional Turn Left / Turn Right / Zoom controls (>= 50 dp)
-    const float ctrlS = dp(52.0f);
+    // Bottom-right dedicated directional Turn Left / Turn Right / Zoom controls (58x54 dp)
+    const float ctrlW = dp(58.0f);
+    const float ctrlH = dp(54.0f);
     const float ctrlGap = dp(10.0f);
-    const float ctrlY = mB - ctrlS - dp(6.0f);
-    l.zoomBtn      = {mR - ctrlS, ctrlY, ctrlS, ctrlS};
-    l.turnRightBtn = {l.zoomBtn.x - ctrlGap - ctrlS, ctrlY, ctrlS, ctrlS};
-    l.turnLeftBtn  = {l.turnRightBtn.x - ctrlGap - ctrlS, ctrlY, ctrlS, ctrlS};
+    const float ctrlY = mB - ctrlH - dp(6.0f);
+    l.zoomBtn      = {mR - ctrlW, ctrlY, ctrlW, ctrlH};
+    l.turnRightBtn = {l.zoomBtn.x - ctrlGap - ctrlW, ctrlY, ctrlW, ctrlH};
+    l.turnLeftBtn  = {l.turnRightBtn.x - ctrlGap - ctrlW, ctrlY, ctrlW, ctrlH};
 
-    const float auxCtrlY = ctrlY - ctrlGap - dp(48.0f);
-    l.parkingBrakeBtn = {l.zoomBtn.x, auxCtrlY, dp(52.0f), dp(48.0f)};
-    l.retarderBtn     = {l.turnRightBtn.x, auxCtrlY, dp(52.0f), dp(48.0f)};
+    const float auxCtrlY = ctrlY - ctrlGap - dp(50.0f);
+    l.parkingBrakeBtn = {l.zoomBtn.x, auxCtrlY, ctrlW, dp(50.0f)};
+    l.retarderBtn     = {l.turnRightBtn.x, auxCtrlY, ctrlW, dp(50.0f)};
 
     const float towW = std::min(dp(236.0f), usableW * 0.65f);
     const float towH = dp(48.0f);

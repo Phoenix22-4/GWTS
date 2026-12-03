@@ -129,7 +129,10 @@ void testUrbanBuilderAndVehicleRegistry(const ContinentalTerrainWorld& world) {
     int dockCount = 0;
     int fuelCount = 0;
     for (const auto& b : urban.buildings) {
-        assert(world.isClearForPropPlacement(b.originX, b.originZ, b.widthX * 0.5, b.lengthZ * 0.5));
+        const double bc = std::cos(b.rotationRad), bs = std::sin(b.rotationRad);
+        const double extX = std::abs(b.widthX * 0.5 * bc) + std::abs(b.lengthZ * 0.5 * bs);
+        const double extZ = std::abs(b.widthX * 0.5 * bs) + std::abs(b.lengthZ * 0.5 * bc);
+        assert(world.isClearForPropPlacement(b.originX, b.originZ, extX, extZ));
         RoadSample rs;
         RailSample rails;
         assert(!world.roadNetwork.sampleRoadAt(b.originX, b.originZ, rs) || !rs.onRoadSurface);
@@ -146,11 +149,27 @@ void testUrbanBuilderAndVehicleRegistry(const ContinentalTerrainWorld& world) {
     assert(urban.buildCellBuildingMesh(0.0, 0.0, 500.0, bldMesh));
     assert(!bldMesh.empty());
 
-    // Collision hull pushout test
+    // Collision hull pushout test (axis-aligned + rotated 45-degree OBB)
     const auto& firstB = urban.buildings[0];
     double px = 0.0, pz = 0.0;
     assert(urban.checkBuildingCollision(firstB.originX, firstB.foundationY + 1.0, firstB.originZ, 2.0, px, pz));
     assert(std::abs(px) > 0.1 || std::abs(pz) > 0.1);
+
+    UrbanBuilder rotTest;
+    UrbanBuilding rb{};
+    rb.id = 999;
+    rb.type = BuildingType::GLASS_OFFICE;
+    rb.originX = 500.0;
+    rb.originZ = 500.0;
+    rb.foundationY = 10.0;
+    rb.widthX = 20.0;
+    rb.lengthZ = 10.0;
+    rb.heightY = 18.0;
+    rb.rotationRad = 0.785398f;
+    rotTest.buildings.push_back(rb);
+    double rpx = 0.0, rpz = 0.0;
+    assert(rotTest.checkBuildingCollision(504.0, 12.0, 502.0, 1.0, rpx, rpz));
+    assert(std::abs(rpx) > 0.05 && std::abs(rpz) > 0.05);
 
     // All 10 TransportClass parametric rigs pass pivot validation with 0 missing tags
     for (int i = 0; i <= static_cast<int>(TransportClass::HUMAN_PEDESTRIAN); ++i) {
@@ -242,6 +261,8 @@ void testInfrastructurePropsDecalsAndBudget(const ContinentalTerrainWorld& world
     assert(furn.itemCount() >= 45);
     int gantryCount = 0;
     int kmPostCount = 0;
+    int lampCount = 0;
+    int shelterCount = 0;
     for (const auto& it : furn.items) {
         if (it.type == FurnitureType::HIGHWAY_GANTRY) {
             RoadSample rs;
@@ -250,9 +271,13 @@ void testInfrastructurePropsDecalsAndBudget(const ContinentalTerrainWorld& world
             gantryCount++;
         } else if (it.type == FurnitureType::KILOMETER_POST) {
             kmPostCount++;
+        } else if (it.type == FurnitureType::STREET_LAMP) {
+            lampCount++;
+        } else if (it.type == FurnitureType::BUS_SHELTER) {
+            shelterCount++;
         }
     }
-    assert(gantryCount >= 3 && kmPostCount >= 10);
+    assert(gantryCount >= 3 && kmPostCount >= 10 && lampCount >= 40 && shelterCount >= 4);
 
     furn.updateSignals(1.0f);
     int aspectT1 = -1;

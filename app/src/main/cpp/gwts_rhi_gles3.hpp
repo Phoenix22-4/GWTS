@@ -149,6 +149,8 @@ public:
     static std::string buildFragmentSource(int32_t featureMask);
 
     void precacheAll();
+    void precacheCoreFrame1();
+    bool prewarmOneSecondary();
     GLuint getOrCompile(int32_t featureMask);
     void updatePerFrameUbo(const float* viewProj16,
                            float sunX, float sunY, float sunZ, float simTimeSec,
@@ -159,10 +161,12 @@ public:
 
 private:
     std::unordered_map<int32_t, GLuint> programs_;
+    std::vector<int32_t> secondaryPrewarmQueue_;
     GLuint perFrameUboId_ = 0;
     GLuint lightingPbrUboId_ = 0;
     float uboScratch_[kPerFrameUboFloats]{};
 
+    void ensureUniformBuffers();
     static GLuint compileShader(GLenum type, const std::string& src);
     static GLuint compileFromSource(int32_t featureMask);
 };
