@@ -395,7 +395,7 @@ void GwtsNativeEngine::onSurfaceCreated(const std::string& gpuRendererName, int6
     if (!demOk && world_.roadNetwork.segments.empty()) {
         world_.buildNetworks();
     }
-    if (demOk || worldProps_.empty()) {
+    if (worldProps_.empty()) {
         world_.populateGroundedWorldProps(worldProps_);
         urbanBuilder_.buildCityParcels(world_);
         foliageSystem_.populateWorldFoliage(world_);
@@ -417,25 +417,16 @@ void GwtsNativeEngine::onSurfaceCreated(const std::string& gpuRendererName, int6
                                      CollisionLayer::BUILDING, 2);
         }
 
-        int validRigs = 0;
-        for (int vc = 0; vc <= static_cast<int>(TransportClass::HUMAN_PEDESTRIAN); ++vc) {
-            GltfModel rigModel;
-            std::vector<std::string> missing;
-            const auto cls = static_cast<TransportClass>(vc);
-            VehicleRegistry::instance().generateParametricVehicleRig(cls, rigModel);
-            if (VehicleRegistry::instance().validateRigContract(rigModel, cls, missing)) validRigs++;
-        }
-
         world_.sampleGroundSurface(targetX_, targetZ_, ContinentalTerrainWorld::kNoRefY, GroundLayerMask::ALL_WITH_WATER, groundHit_);
         targetY_ = std::isfinite(groundHit_.hitY) ? groundHit_.hitY : 14.0;
         initPlayerPhysicsAt(targetX_, targetY_, targetZ_, playerYawRad_);
         lightCluster_.buildStaticWorldLights(world_);
-        GWTS_LOGI("Loaded European DEM (%dx%d), %.1f km roads, %.1f km rail | Phase 04: %zu bldgs, %zu foliage, %zu pylons, %zu furn, %zu props, %zu decals, %d/10 rigs",
+        GWTS_LOGI("Loaded European DEM (%dx%d), %.1f km roads, %.1f km rail | Phase 04: %zu bldgs, %zu foliage, %zu pylons, %zu furn, %zu props, %zu decals",
                   world_.europeDem.width(), world_.europeDem.height(),
                   world_.roadNetwork.totalLaneKm, world_.railNetwork.totalTrackKm,
                   urbanBuilder_.buildings.size(), foliageSystem_.instances.size(),
                   powerGrid_.pylons.size(), streetFurniture_.items.size(),
-                  interactiveProps_.props.size(), decalSystem_.staticDecals.size(), validRigs);
+                  interactiveProps_.props.size(), decalSystem_.staticDecals.size());
     }
 
     if (totalRamMb >= 7500) {

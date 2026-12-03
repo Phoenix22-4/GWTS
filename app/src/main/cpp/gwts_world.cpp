@@ -2512,23 +2512,30 @@ void ContinentalTerrainWorld::buildFarContinentalTerrainMesh(RichMeshData& outMe
 }
 
 bool ContinentalTerrainWorld::isClearForPropPlacement(double wx, double wz, double halfX, double halfZ) const {
-    const double pad = 3.5;
-    const double cx[5] = {wx, wx - halfX - pad, wx + halfX + pad, wx - halfX - pad, wx + halfX + pad};
-    const double cz[5] = {wz, wz - halfZ - pad, wz - halfZ - pad, wz + halfZ + pad, wz + halfZ + pad};
+    const double radius = std::max(halfX, halfZ) + 3.5;
     RoadSample rs;
+    if (roadNetwork.sampleRoadAt(wx, wz, rs)) {
+        if (rs.onRoadSurface || rs.inCarveZone || rs.distanceM < (20.0 + radius)) return false;
+    }
     RailSample rails;
+    if (railNetwork.sampleRailAt(wx, wz, rails)) {
+        if (rails.onRailCorridor || rails.distanceM < (10.0 + radius)) return false;
+    }
+    if (HubAirport::isInsideRunwayPad(wx, wz) || HubAirport::isInsideApronOrTaxiway(wx, wz)) return false;
+    if (HubSeaport::isInsideQuay(wx, wz)) return false;
+
     GroundHit gh;
-    for (int i = 0; i < 5; ++i) {
-        const double px = cx[i], pz = cz[i];
-        if (roadNetwork.sampleRoadAt(px, pz, rs)) {
-            if (rs.onRoadSurface || rs.inCarveZone || rs.distanceM < 20.0) return false;
+    if (!sampleGroundSurface(wx, wz, kNoRefY, GroundLayerMask::ALL_WITH_WATER, gh)) return false;
+    if (gh.waterDepthM > 0.01f || gh.onBridge || gh.inTunnel || gh.onRunwayOrQuay) return false;
+
+    if (radius > 12.0) {
+        const double pad = radius * 0.707;
+        const double cx[4] = {wx - pad, wx + pad, wx - pad, wx + pad};
+        const double cz[4] = {wz - pad, wz - pad, wz + pad, wz + pad};
+        for (int i = 0; i < 4; ++i) {
+            if (!sampleGroundSurface(cx[i], cz[i], kNoRefY, GroundLayerMask::ALL_WITH_WATER, gh)) return false;
+            if (gh.waterDepthM > 0.01f || gh.onBridge || gh.inTunnel || gh.onRunwayOrQuay) return false;
         }
-        if (railNetwork.sampleRailAt(px, pz, rails)) {
-            if (rails.onRailCorridor || rails.distanceM < 10.0) return false;
-        }
-        if (HubAirport::isInsideRunwayPad(px, pz) || HubAirport::isInsideApronOrTaxiway(px, pz)) return false;
-        if (!sampleGroundSurface(px, pz, kNoRefY, GroundLayerMask::ALL_WITH_WATER, gh)) return false;
-        if (gh.waterDepthM > 0.01f || gh.onBridge || gh.inTunnel) return false;
     }
     return true;
 }

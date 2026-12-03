@@ -739,33 +739,26 @@ float fbmTerrain(vec2 p) {
     vec3 sandCol = vec3(0.72, 0.64, 0.48) * (0.88 + 0.24 * nMicro);
 
     float alpineZone = smoothstep(1150.0, 1720.0, worldAbs.y);
-    float forestBand = smoothstep(160.0, 420.0, worldAbs.y) * (1.0 - smoothstep(820.0, 1180.0, worldAbs.y));
     float snowMask = smoothstep(1660.0 - uWiperParams.w * 480.0, 1980.0 - uWiperParams.w * 480.0,
                                 worldAbs.y + (nMacro - 0.5) * 140.0) * smoothstep(0.34, 0.64, N.y);
     float coastMask = 1.0 - smoothstep(-2.0, 6.0, worldAbs.y);
     float abyssMask = 1.0 - smoothstep(-18.0, -2.0, worldAbs.y);
-    float wetBank = clamp(vColor.w, 0.0, 1.0);
-    float furrowMask = step(0.07, vColor.r - vColor.b) * (1.0 - smoothstep(120.0, 220.0, worldAbs.y)) * (1.0 - slopeRock) * (1.0 - wetBank);
+    float furrowMask = step(0.07, vColor.r - vColor.b) * (1.0 - smoothstep(120.0, 220.0, worldAbs.y)) * (1.0 - slopeRock);
     float furrowShade = mix(1.0, 0.88 + 0.16 * sin((worldAbs.x + worldAbs.z * 0.35) * 1.45), furrowMask);
 
-    vec3 forestFloorCol = vec3(0.14, 0.22, 0.10) * (0.80 + 0.40 * nMed);
-    vec3 riverCobbleCol = vec3(0.28, 0.27, 0.24) * (0.78 + 0.44 * nMicro);
     vec3 baseAlbedo = mix(grassCol, meadowCol, smoothstep(0.35, 0.72, nMed));
     baseAlbedo = mix(baseAlbedo, soilCol, smoothstep(0.55, 0.85, nMacro) * 0.45);
-    baseAlbedo = mix(baseAlbedo, vColor.rgb, 0.44);
-    baseAlbedo = mix(baseAlbedo, forestFloorCol, forestBand * 0.55 * (1.0 - slopeRock));
+    baseAlbedo = mix(baseAlbedo, vColor.rgb, 0.40);
     baseAlbedo *= furrowShade;
     baseAlbedo = mix(baseAlbedo, screeCol, alpineZone * 0.65);
     baseAlbedo = mix(baseAlbedo, sandCol, coastMask);
-    baseAlbedo = mix(baseAlbedo, riverCobbleCol * 0.68, wetBank * 0.78);
     baseAlbedo = mix(baseAlbedo, vec3(0.08, 0.13, 0.20), abyssMask);
     baseAlbedo = mix(baseAlbedo, rockCol, slopeRock);
     baseAlbedo = mix(baseAlbedo, snowCol, snowMask);
     float metallic = 0.02;
-    float clearCoat = mix(0.0, 0.32, snowMask) + max(uWeatherFx.x * 0.18, wetBank * 0.52);
+    float clearCoat = mix(0.0, 0.32, snowMask) + uWeatherFx.x * 0.18;
     float rough = mix(0.88, 0.48, snowMask);
     rough = mix(rough, 0.38, uWeatherFx.x * 0.55);
-    rough = mix(rough, 0.22, wetBank * 0.75);
     float ao = clamp(0.48 + 0.52 * N.y, 0.32, 1.0);
 )";
     } else if (isRoad) {
@@ -774,16 +767,9 @@ float fbmTerrain(vec2 p) {
     float grain = grainCoarse * 0.65 + grainFine * 0.35;
     float luma = dot(vColor.rgb, vec3(0.299, 0.587, 0.114));
     float isAsphalt = step(luma, 0.26) * (1.0 - step(0.05, abs(vColor.r - vColor.b)));
-    float isSidewalk = smoothstep(0.45, 0.58, luma) * (1.0 - step(0.08, abs(vColor.r - vColor.b)));
-    vec2 paverUv = fract(worldAbs.xz * 0.85);
-    float paverJoint = (1.0 - step(0.04, paverUv.x) * step(0.04, paverUv.y)) * isSidewalk;
-    float trackWear = smoothstep(0.35, 0.75, sin(worldAbs.x * 0.14 + worldAbs.z * 0.14) * 0.5 + 0.5) * isAsphalt;
-    vec3 baseAlbedo = vColor.rgb * mix(0.92 + 0.16 * grain, 0.78 + 0.36 * grain, isAsphalt);
-    baseAlbedo *= mix(1.0, 0.88, trackWear * 0.45);
-    baseAlbedo *= mix(1.0, 0.76, paverJoint * 0.85);
+    vec3 baseAlbedo = vColor.rgb * mix(0.92 + 0.16 * grain, 0.80 + 0.38 * grain, isAsphalt);
     float metallic = mix(0.08, 0.04, isAsphalt);
     float rough = mix(0.76, 0.44, isAsphalt);
-    rough = mix(rough, 0.34, trackWear * 0.35);
     float clearCoat = 0.0;
 
     // Task 03.09 & 03.08: Wet asphalt puddles, rain-ripple normals & Alpine Black-Ice glaze
@@ -931,64 +917,27 @@ GLuint NativeShaderCache::compileFromSource(int32_t featureMask) {
     return prog;
 }
 
-void NativeShaderCache::ensureUniformBuffers() {
-    if (!perFrameUboId_) {
-        glGenBuffers(1, &perFrameUboId_);
-        glBindBuffer(GL_UNIFORM_BUFFER, perFrameUboId_);
-        glBufferData(GL_UNIFORM_BUFFER, kPerFrameUboFloats * sizeof(float), nullptr, GL_DYNAMIC_DRAW);
-        glBindBufferBase(GL_UNIFORM_BUFFER, kPerFrameUboBinding, perFrameUboId_);
-    }
-    if (!lightingPbrUboId_) {
-        glGenBuffers(1, &lightingPbrUboId_);
-        glBindBuffer(GL_UNIFORM_BUFFER, lightingPbrUboId_);
-        glBufferData(GL_UNIFORM_BUFFER, sizeof(LightingPbrUboData), nullptr, GL_DYNAMIC_DRAW);
-        glBindBufferBase(GL_UNIFORM_BUFFER, kLightingPbrUboBinding, lightingPbrUboId_);
-    }
-    glBindBuffer(GL_UNIFORM_BUFFER, 0);
-}
+void NativeShaderCache::precacheAll() {
+    glGenBuffers(1, &perFrameUboId_);
+    glBindBuffer(GL_UNIFORM_BUFFER, perFrameUboId_);
+    glBufferData(GL_UNIFORM_BUFFER, kPerFrameUboFloats * sizeof(float), nullptr, GL_DYNAMIC_DRAW);
+    glBindBufferBase(GL_UNIFORM_BUFFER, kPerFrameUboBinding, perFrameUboId_);
 
-void NativeShaderCache::precacheCoreFrame1() {
-    ensureUniformBuffers();
-    const int32_t coreMasks[] = {
-        ShaderFeatures::SKY_DOME,
-        ShaderFeatures::TERRAIN_TRIPLANAR,
+    glGenBuffers(1, &lightingPbrUboId_);
+    glBindBuffer(GL_UNIFORM_BUFFER, lightingPbrUboId_);
+    glBufferData(GL_UNIFORM_BUFFER, sizeof(LightingPbrUboData), nullptr, GL_DYNAMIC_DRAW);
+    glBindBufferBase(GL_UNIFORM_BUFFER, kLightingPbrUboBinding, lightingPbrUboId_);
+    glBindBuffer(GL_UNIFORM_BUFFER, 0);
+
+    const int32_t masks[] = {
+        ShaderFeatures::INSTANCING,
+        ShaderFeatures::TERRAIN_TRIPLANAR | ShaderFeatures::FAR_HORIZON_HAZE,
         ShaderFeatures::ROAD_OR_RAIL,
+        ShaderFeatures::SKY_DOME,
         ShaderFeatures::POST_ACES_BLIT,
         ShaderFeatures::NATIVE_SLATE_UI
     };
-    for (int32_t m : coreMasks) getOrCompile(m);
-
-    secondaryPrewarmQueue_ = {
-        ShaderFeatures::TERRAIN_TRIPLANAR | ShaderFeatures::FAR_HORIZON_HAZE,
-        ShaderFeatures::SINGLE_LAYER_WATER,
-        ShaderFeatures::INSTANCING,
-        ShaderFeatures::INSTANCING | ShaderFeatures::FAR_HORIZON_HAZE,
-        ShaderFeatures::FOLIAGE_WIND,
-        ShaderFeatures::DECAL_OVERLAY,
-        ShaderFeatures::SHADOW_DEPTH,
-        ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::INSTANCING,
-        ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::FOLIAGE_WIND,
-        ShaderFeatures::WEATHER_PARTICLES,
-        ShaderFeatures::WATERFALL_FX,
-        ShaderFeatures::MIRROR_BLIT
-    };
-}
-
-bool NativeShaderCache::prewarmOneSecondary() {
-    while (!secondaryPrewarmQueue_.empty()) {
-        const int32_t mask = secondaryPrewarmQueue_.back();
-        secondaryPrewarmQueue_.pop_back();
-        if (programs_.find(mask) == programs_.end()) {
-            getOrCompile(mask);
-            return !secondaryPrewarmQueue_.empty();
-        }
-    }
-    return false;
-}
-
-void NativeShaderCache::precacheAll() {
-    precacheCoreFrame1();
-    while (prewarmOneSecondary()) {}
+    for (int32_t m : masks) getOrCompile(m);
 }
 
 GLuint NativeShaderCache::getOrCompile(int32_t featureMask) {

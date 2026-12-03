@@ -3,9 +3,9 @@ package com.example
 import android.os.Bundle
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.gwts.bridge.InputActionType
@@ -19,7 +19,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        WindowCompat.setDecorFitsSystemWindows(window, false)
 
         val surfaceView = GwtsSurfaceView(this, viewModel.bridge).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -50,17 +50,16 @@ class MainActivity : ComponentActivity() {
         }
 
         setContentView(surfaceView)
+    }
 
-        // Defer immersive system-bar hiding until after the first SurfaceSyncGroup traversal and GL swap settle
-        // so WindowManager doesn't stall SurfaceView#0 / VRI[MainActivity] startup transactions.
-        surfaceView.postDelayed({
-            if (!isFinishing && !isDestroyed) {
-                WindowInsetsControllerCompat(window, surfaceView).apply {
-                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                    hide(WindowInsetsCompat.Type.systemBars())
-                }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
             }
-        }, 400L)
+        }
     }
 
     override fun onPause() {

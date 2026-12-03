@@ -25,6 +25,20 @@ void FoliageSystem::populateWorldFoliage(const ContinentalTerrainWorld& world) {
                 if (std::abs(localCx) > 22.0 || std::abs(localCz) > 22.0) continue;
             }
 
+            // Fast rejections BEFORE expensive terrain fractal evaluations:
+            if (HubAirport::isInsideRunwayPad(jx, jz) || HubAirport::isInsideApronOrTaxiway(jx, jz)) continue;
+            if (HubSeaport::isInsideQuay(jx, jz)) continue;
+
+            RoadSample rs;
+            if (world.roadNetwork.sampleRoadAt(jx, jz, rs)) {
+                if (rs.onRoadSurface || rs.inCarveZone || rs.distanceM < 26.5) continue;
+            }
+
+            RailSample rails;
+            if (world.railNetwork.sampleRailAt(jx, jz, rails)) {
+                if (rails.onRailCorridor || rails.distanceM < 16.5) continue;
+            }
+
             // Must sit on solid dry land with healthy slope
             GroundHit gh;
             if (!world.sampleGroundSurface(jx, jz, ContinentalTerrainWorld::kNoRefY, GroundLayerMask::ALL_WITH_WATER, gh)) {
@@ -32,10 +46,6 @@ void FoliageSystem::populateWorldFoliage(const ContinentalTerrainWorld& world) {
             }
             if (gh.waterDepthM > 0.01f || gh.onBridge || gh.inTunnel || gh.onRunwayOrQuay) continue;
             if (gh.hitY < 2.5 || gh.hitY > 2150.0) continue;
-
-            // Never place foliage on roads, junctions, rail corridors, airport, or seaport quay
-            if (HubSeaport::isInsideQuay(jx, jz)) continue;
-            if (!world.isClearForPropPlacement(jx, jz, 3.0, 3.0)) continue;
 
             // Skip bare cliff faces for full-sized trees
             if (gh.normalY < 0.62f) continue;
@@ -138,11 +148,14 @@ void FoliageSystem::populateWorldFoliage(const ContinentalTerrainWorld& world) {
                     const double ga = inst.rotationRad + g * 2.4;
                     const double gx = jx + std::cos(ga) * 5.2;
                     const double gz = jz + std::sin(ga) * 5.2;
-                    if (!world.isClearForPropPlacement(gx, gz, 1.0, 1.0)) continue;
+                    RoadSample grassRs;
+                    if (world.roadNetwork.sampleRoadAt(gx, gz, grassRs)) {
+                        if (grassRs.onRoadSurface || grassRs.distanceM < 12.0) continue;
+                    }
                     FoliageInstance grass{};
                     grass.species = FoliageSpecies::MEADOW_GRASS;
                     grass.posX = static_cast<float>(gx);
-                    grass.posY = static_cast<float>(world.sampleTerrainHeight(gx, gz) - 0.05);
+                    grass.posY = static_cast<float>(elev - 0.05);
                     grass.posZ = static_cast<float>(gz);
                     grass.scale = 0.85f + seed2 * 0.45f;
                     grass.rotationRad = static_cast<float>(ga);

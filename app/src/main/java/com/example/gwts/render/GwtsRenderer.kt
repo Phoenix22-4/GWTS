@@ -74,7 +74,7 @@ class GwtsRenderer(
     fun attachSurface(surface: Surface?) {
         val changed = renderSurface !== surface
         renderSurface = surface
-        if (changed && surface != null) {
+        if (changed && surface != null && frameCounter > 1L) {
             applySurfaceFrameRate(surface, lastAppliedHz)
         }
     }

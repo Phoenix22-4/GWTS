@@ -35,6 +35,9 @@ class GwtsSurfaceView(
     init {
         setEGLContextClientVersion(3)
         preserveEGLContextOnPause = true
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            setSurfaceLifecycle(SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT)
+        }
         gwtsRenderer = GwtsRenderer(context, bridge)
         setRenderer(gwtsRenderer)
         renderMode = RENDERMODE_CONTINUOUSLY
