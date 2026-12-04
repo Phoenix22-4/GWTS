@@ -33,7 +33,8 @@ enum class InputActionType {
     TOUCH_MOVE,
     TOUCH_UP,
     SET_DISPLAY_METRICS,
-    SET_SAFE_INSETS
+    SET_SAFE_INSETS,
+    TILT_STEER_INPUT
 }
 
 enum class CameraPassMode(val label: String) {

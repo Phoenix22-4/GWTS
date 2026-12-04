@@ -361,7 +361,7 @@ void GwtsNativeEngine::buildPropUnitMeshes() {
         rig.addBox(wx - 0.28f, 0.28f, -1.38f, wx + 0.28f, 0.84f, -1.34f, 0.68f, 0.72f, 0.76f);
         rig.addBox(wx - 0.28f, 0.28f,  1.34f, wx + 0.28f, 0.84f,  1.38f, 0.68f, 0.72f, 0.76f);
     }
-    playerRigMesh_.uploadRichMesh(rig.data);
+    rebuildPlayerVehicleMesh(activeVehicleClass_);
 
     const float fsVerts[] = {
         -1.0f,-1.0f,0.0f, 0.0f,0.0f,1.0f,
@@ -373,10 +373,180 @@ void GwtsNativeEngine::buildPropUnitMeshes() {
     fullscreenQuadMesh_.uploadIndexedUnitMesh(fsVerts, 4, fsInds, 6, 0);
 }
 
+const char* GwtsNativeEngine::fleetClassShortName(FleetVehicleClass cls) {
+    switch (cls) {
+        case FleetVehicleClass::SEMI_TRUCK:      return "TRUCK";
+        case FleetVehicleClass::BOX_TRAILER:     return "TRAILER";
+        case FleetVehicleClass::DELIVERY_VAN:    return "VAN";
+        case FleetVehicleClass::MINIVAN:         return "MINIVAN";
+        case FleetVehicleClass::EXECUTIVE_SEDAN: return "SEDAN";
+        case FleetVehicleClass::CITY_BUS:        return "BUS";
+        case FleetVehicleClass::MOTORCYCLE:      return "MOTO";
+        case FleetVehicleClass::RAIL_TRAIN:      return "TRAIN";
+        case FleetVehicleClass::FERRY_SHIP:      return "FERRY";
+        case FleetVehicleClass::AIRPLANE:        return "PLANE";
+    }
+    return "TRUCK";
+}
+
+void GwtsNativeEngine::rebuildPlayerVehicleMesh(FleetVehicleClass cls) {
+    RichMeshBuilder rig;
+    auto addWheels = [&](const float* wx, int count, float wr, float trackHalfZ) {
+        for (int i = 0; i < count; ++i) {
+            const float x = wx[i];
+            rig.addBox(x - wr, 0.0f, -trackHalfZ - 0.16f, x + wr, wr * 2.0f, -trackHalfZ + 0.14f, 0.08f, 0.09f, 0.10f);
+            rig.addBox(x - wr, 0.0f,  trackHalfZ - 0.14f, x + wr, wr * 2.0f,  trackHalfZ + 0.16f, 0.08f, 0.09f, 0.10f);
+            rig.addBox(x - wr * 0.52f, wr * 0.48f, -trackHalfZ - 0.18f, x + wr * 0.52f, wr * 1.52f, -trackHalfZ - 0.14f, 0.72f, 0.76f, 0.80f);
+            rig.addBox(x - wr * 0.52f, wr * 0.48f,  trackHalfZ + 0.14f, x + wr * 0.52f, wr * 1.52f,  trackHalfZ + 0.18f, 0.72f, 0.76f, 0.80f);
+        }
+    };
+
+    switch (cls) {
+        case FleetVehicleClass::DELIVERY_VAN: {
+            rig.addBox(-2.90f, 0.42f, -0.98f,  2.85f, 2.48f,  0.98f, 0.92f, 0.94f, 0.96f);
+            rig.addBox( 2.25f, 1.38f, -0.88f,  2.90f, 2.24f,  0.88f, 0.12f, 0.22f, 0.34f); // Windshield
+            rig.addBox( 2.86f, 0.65f, -0.92f,  2.95f, 0.92f, -0.64f, 1.00f, 0.96f, 0.82f);
+            rig.addBox( 2.86f, 0.65f,  0.64f,  2.95f, 0.92f,  0.92f, 1.00f, 0.96f, 0.82f);
+            rig.addBox(-2.92f, 1.15f, -1.00f,  2.20f, 1.38f,  1.00f, 0.14f, 0.46f, 0.84f); // Blue fleet stripe
+            const float wx[2] = {1.82f, -1.82f};
+            addWheels(wx, 2, 0.38f, 0.88f);
+            break;
+        }
+        case FleetVehicleClass::MINIVAN: {
+            rig.addBox(-2.40f, 0.38f, -0.92f,  2.35f, 1.35f,  0.92f, 0.28f, 0.36f, 0.48f);
+            rig.addBox(-2.15f, 1.35f, -0.82f,  1.60f, 1.88f,  0.82f, 0.32f, 0.42f, 0.56f);
+            rig.addBox( 1.55f, 1.35f, -0.78f,  1.95f, 1.80f,  0.78f, 0.12f, 0.22f, 0.34f);
+            const float wx[2] = {1.50f, -1.50f};
+            addWheels(wx, 2, 0.34f, 0.82f);
+            break;
+        }
+        case FleetVehicleClass::EXECUTIVE_SEDAN: {
+            rig.addBox(-2.45f, 0.34f, -0.90f,  2.45f, 0.94f,  0.90f, 0.16f, 0.20f, 0.28f); // Metallic slate body
+            rig.addBox(-1.35f, 0.94f, -0.78f,  0.95f, 1.44f,  0.78f, 0.18f, 0.22f, 0.30f); // Cabin roof
+            rig.addBox( 0.88f, 0.96f, -0.72f,  1.25f, 1.38f,  0.72f, 0.10f, 0.20f, 0.32f); // Windshield
+            rig.addBox( 2.40f, 0.52f, -0.86f,  2.48f, 0.72f, -0.56f, 0.96f, 0.98f, 1.00f); // LED matrix L
+            rig.addBox( 2.40f, 0.52f,  0.56f,  2.48f, 0.72f,  0.86f, 0.96f, 0.98f, 1.00f); // LED matrix R
+            const float wx[2] = {1.48f, -1.48f};
+            addWheels(wx, 2, 0.33f, 0.81f);
+            break;
+        }
+        case FleetVehicleClass::CITY_BUS: {
+            rig.addBox(-5.95f, 0.48f, -1.24f,  5.95f, 3.12f,  1.24f, 0.90f, 0.72f, 0.16f); // Yellow/amber city coach
+            rig.addBox(-5.80f, 1.45f, -1.26f,  5.85f, 2.55f,  1.26f, 0.10f, 0.18f, 0.28f); // Panoramic windows
+            rig.addBox( 5.88f, 2.60f, -0.85f,  6.00f, 2.95f,  0.85f, 0.98f, 0.52f, 0.12f); // LED destination board
+            const float wx[3] = {3.95f, -2.10f, -3.55f};
+            addWheels(wx, 3, 0.48f, 1.08f);
+            break;
+        }
+        case FleetVehicleClass::MOTORCYCLE: {
+            rig.addBox(-0.92f, 0.48f, -0.18f,  0.72f, 1.04f,  0.18f, 0.86f, 0.16f, 0.16f); // Sport-tourer fairing
+            rig.addBox(-0.85f, 0.56f, -0.44f, -0.35f, 0.95f, -0.20f, 0.14f, 0.16f, 0.20f); // Left pannier
+            rig.addBox(-0.85f, 0.56f,  0.20f, -0.35f, 0.95f,  0.44f, 0.14f, 0.16f, 0.20f); // Right pannier
+            rig.addBox( 0.35f, 0.96f, -0.38f,  0.52f, 1.12f,  0.38f, 0.20f, 0.22f, 0.25f); // Handlebars
+            rig.addBox( 0.48f, 0.00f, -0.09f,  1.08f, 0.62f,  0.09f, 0.08f, 0.09f, 0.10f); // Front wheel
+            rig.addBox(-1.08f, 0.00f, -0.11f, -0.44f, 0.64f,  0.11f, 0.08f, 0.09f, 0.10f); // Rear wheel
+            break;
+        }
+        case FleetVehicleClass::RAIL_TRAIN: {
+            rig.addBox(-9.60f, 0.72f, -1.46f,  9.60f, 3.85f,  1.46f, 0.82f, 0.14f, 0.16f); // Euro Cargo Red Loco
+            rig.addBox(-9.50f, 2.25f, -1.48f,  9.50f, 2.65f,  1.48f, 0.94f, 0.94f, 0.96f); // Crisp rail stripe
+            rig.addBox( 9.40f, 2.40f, -1.25f,  9.65f, 3.30f,  1.25f, 0.10f, 0.18f, 0.28f); // Cab windshield
+            rig.addBox(-4.20f, 3.85f, -0.75f, -2.40f, 4.45f,  0.75f, 0.58f, 0.62f, 0.68f); // Pantograph
+            rig.addBox(-7.50f, 0.00f, -1.10f, -4.10f, 0.90f,  1.10f, 0.12f, 0.14f, 0.16f); // Rear bogie
+            rig.addBox( 4.10f, 0.00f, -1.10f,  7.50f, 0.90f,  1.10f, 0.12f, 0.14f, 0.16f); // Front bogie
+            break;
+        }
+        case FleetVehicleClass::FERRY_SHIP: {
+            rig.addBox(-38.0f, 0.00f, -8.50f, 38.0f, 6.20f,  8.50f, 0.14f, 0.24f, 0.44f); // Ro-Ro Steel Hull
+            rig.addBox(-30.0f, 6.20f, -7.80f, 26.0f, 11.40f, 7.80f, 0.92f, 0.94f, 0.96f); // Superstructure
+            rig.addBox( 10.0f, 11.40f,-7.20f, 20.0f, 15.80f, 7.20f, 0.94f, 0.96f, 0.98f); // Bridge Wheelhouse
+            rig.addBox( 18.0f, 12.60f,-6.80f, 20.2f, 14.80f, 6.80f, 0.12f, 0.24f, 0.36f); // Bridge windows
+            rig.addBox(-41.5f, 2.20f, -5.80f,-37.8f, 5.40f,  5.80f, 0.88f, 0.52f, 0.12f); // Stern Ro-Ro Ramp
+            break;
+        }
+        case FleetVehicleClass::AIRPLANE: {
+            rig.addBox(-11.2f, 1.35f, -1.25f, 11.4f, 3.65f,  1.25f, 0.94f, 0.96f, 0.98f); // Turboprop fuselage
+            rig.addBox(-1.20f, 3.25f,-13.40f,  2.10f, 3.55f, 13.40f, 0.86f, 0.88f, 0.92f); // High wing span
+            rig.addBox(-11.0f, 3.45f, -0.18f, -8.40f, 7.40f,  0.18f, 0.14f, 0.44f, 0.82f); // T-Tail vertical fin
+            rig.addBox(-11.2f, 7.20f, -3.60f, -9.20f, 7.45f,  3.60f, 0.88f, 0.90f, 0.94f); // T-Tail elevator
+            rig.addBox( 0.80f, 2.70f, -4.60f,  3.90f, 3.40f, -3.80f, 0.24f, 0.28f, 0.34f); // Left turboprop nacelle
+            rig.addBox( 0.80f, 2.70f,  3.80f,  3.90f, 3.40f,  4.60f, 0.24f, 0.28f, 0.34f); // Right turboprop nacelle
+            rig.addBox( 8.20f, 0.00f, -0.20f,  8.75f, 1.35f,  0.20f, 0.14f, 0.16f, 0.18f); // Nose gear
+            rig.addBox(-0.90f, 0.00f, -2.15f, -0.20f, 1.35f, -1.65f, 0.14f, 0.16f, 0.18f); // Main gear L
+            rig.addBox(-0.90f, 0.00f,  1.65f, -0.20f, 1.35f,  2.15f, 0.14f, 0.16f, 0.18f); // Main gear R
+            break;
+        }
+        case FleetVehicleClass::SEMI_TRUCK:
+        default: {
+            rig.addBox(-4.4f, 0.55f, -1.05f,  4.3f, 0.95f,  1.05f, 0.14f, 0.16f, 0.20f);
+            rig.addBox( 4.25f, 0.42f, -1.25f, 4.55f, 0.90f,  1.25f, 0.72f, 0.74f, 0.78f);
+            rig.addBox(-4.55f, 0.48f, -1.25f,-4.35f, 0.88f,  1.25f, 0.25f, 0.27f, 0.30f);
+            rig.addBox( 1.55f, 0.95f, -1.26f, 4.35f, 3.25f,  1.26f, 0.14f, 0.44f, 0.82f);
+            rig.addBox( 1.60f, 3.25f, -1.16f, 3.70f, 3.68f,  1.16f, 0.90f, 0.92f, 0.95f);
+            rig.addBox( 4.28f, 1.95f, -1.10f, 4.39f, 2.95f,  1.10f, 0.12f, 0.22f, 0.32f);
+            rig.addBox( 2.40f, 2.00f, -1.29f, 3.85f, 2.88f,  1.29f, 0.12f, 0.22f, 0.32f);
+            rig.addBox( 4.33f, 1.08f, -0.78f, 4.42f, 1.78f,  0.78f, 0.22f, 0.25f, 0.29f);
+            rig.addBox( 4.35f, 0.98f, -1.18f, 4.45f, 1.24f, -0.84f, 1.00f, 0.96f, 0.78f);
+            rig.addBox( 4.35f, 0.98f,  0.84f, 4.45f, 1.24f,  1.18f, 1.00f, 0.96f, 0.78f);
+            rig.addBox( 3.10f, 3.68f, -0.82f, 3.45f, 3.88f, -0.25f, 0.98f, 0.64f, 0.10f);
+            rig.addBox( 3.10f, 3.68f,  0.25f, 3.45f, 3.88f,  0.82f, 0.98f, 0.64f, 0.10f);
+            rig.addBox(-4.35f, 1.02f, -1.30f, 1.35f, 3.72f,  1.30f, 0.88f, 0.90f, 0.92f);
+            rig.addBox(-4.37f, 1.90f, -1.32f, 1.37f, 2.28f,  1.32f, 0.94f, 0.42f, 0.10f);
+            rig.addBox(-4.42f, 1.10f, -1.16f,-4.34f, 1.42f, -0.78f, 0.96f, 0.14f, 0.12f);
+            rig.addBox(-4.42f, 1.10f,  0.78f,-4.34f, 1.42f,  1.16f, 0.96f, 0.14f, 0.12f);
+            rig.addBox( 3.55f, 2.15f, -1.52f, 3.75f, 2.75f, -1.28f, 0.16f, 0.18f, 0.22f);
+            rig.addBox( 3.55f, 2.15f,  1.28f, 3.75f, 2.75f,  1.52f, 0.16f, 0.18f, 0.22f);
+            const float wx[3] = {3.15f, -1.75f, -3.35f};
+            addWheels(wx, 3, 0.56f, 1.18f);
+            break;
+        }
+    }
+
+    if (playerRigMesh_.vaoId != 0 || frameCounter_ > 0) {
+        playerRigMesh_.uploadRichMesh(rig.data);
+    }
+}
+
+void GwtsNativeEngine::switchFleetClass(FleetVehicleClass cls, bool repositionToHubIfNeeded) {
+    activeVehicleClass_ = cls;
+    speedMps_ = 0.0;
+    doorAnimator_.configureForClass(cls);
+
+    if (cls == FleetVehicleClass::FERRY_SHIP && repositionToHubIfNeeded && targetX_ > -5800.0) {
+        targetX_ = -7100.0; targetZ_ = 0.0; playerYawRad_ = kPi;
+        orbitYawRad_ = 0.0; orbitDistM_ = 95.0;
+    } else if (cls == FleetVehicleClass::AIRPLANE && repositionToHubIfNeeded) {
+        targetX_ = -3200.0; targetZ_ = HubAirport::kRunwayCenterZ; playerYawRad_ = 0.0;
+        orbitYawRad_ = kPi; orbitDistM_ = 48.0;
+    } else if (cls == FleetVehicleClass::RAIL_TRAIN && repositionToHubIfNeeded) {
+        trainCtrl_.configureOnWorld(world_.railNetwork, 8, 180.0);
+        if (!trainCtrl_.consist.cars.empty()) {
+            targetX_ = trainCtrl_.consist.cars[0].centerX;
+            targetY_ = trainCtrl_.consist.cars[0].centerY;
+            targetZ_ = trainCtrl_.consist.cars[0].centerZ;
+            playerYawRad_ = trainCtrl_.consist.cars[0].yawRad;
+            orbitYawRad_ = kPi - playerYawRad_;
+            orbitDistM_ = 55.0;
+        }
+    } else {
+        if (targetX_ < -6400.0 || cls == FleetVehicleClass::SEMI_TRUCK) {
+            orbitDistM_ = std::clamp(orbitDistM_, 22.0, 58.0);
+        }
+    }
+
+    world_.sampleGroundSurface(targetX_, targetZ_, ContinentalTerrainWorld::kNoRefY, GroundLayerMask::ALL_WITH_WATER, groundHit_);
+    targetY_ = std::isfinite(groundHit_.hitY) ? groundHit_.hitY : 14.0;
+    initPlayerPhysicsAt(targetX_, targetY_, targetZ_, playerYawRad_);
+    rebuildPlayerVehicleMesh(cls);
+    worldPartition_.teleportAndBarrier(targetX_, targetZ_, frameCounter_);
+}
+
 void GwtsNativeEngine::refreshHudLayout() {
     hudLayout_ = SlateHudLayout::compute(
         static_cast<float>(viewportWidth_), static_cast<float>(viewportHeight_),
-        displayDensity_, safeLeft_, safeTop_, safeRight_, safeBottom_
+        displayDensity_, safeLeft_, safeTop_, safeRight_, safeBottom_,
+        inputMapper_.settings().steeringInputMode,
+        inputMapper_.settings().pedalSwapLeftRight
     );
     if (!touchStickActive_) {
         touchStickOriginX_ = hudLayout_.stickRestX;
@@ -1183,6 +1353,10 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
                 safeBottom_ = static_cast<float>(ev.arg1);
                 refreshHudLayout();
                 break;
+            case InputActionType::TILT_STEER_INPUT:
+                latestTiltRollRad_ = ev.arg0;
+                rawInput_.tiltRollRad = ev.arg0;
+                break;
             default:
                 break;
         }
@@ -1536,7 +1710,7 @@ const char* GwtsNativeEngine::resolveRegionName(double x, double z, bool inTunne
 void GwtsNativeEngine::handleTouchDown(int32_t pointerId, float x, float y) {
     playerHasInteracted_ = true;
 
-    // 1. Top action bar (shared 1:1 with hudLayout_ draw rectangles, >= 48dp)
+    // 1. Top-Right Action Bar (shared 1:1 with hudLayout_ draw rectangles, >= 48dp)
     if (hudLayout_.pauseBtn.contains(x, y)) {
         if (engineLoop_.isPaused) engineLoop_.resume(nowNanos());
         else engineLoop_.pause();
@@ -1551,23 +1725,156 @@ void GwtsNativeEngine::handleTouchDown(int32_t pointerId, float x, float y) {
         cameraPassMode_ = (cameraPassMode_ + 1) % 3;
         return;
     }
+    if (hudLayout_.settingsBtn.contains(x, y)) {
+        showNativeSettings_ = !showNativeSettings_;
+        if (showNativeSettings_) {
+            showNativeProfiler_ = false;
+            showNativeFastTravel_ = false;
+            showNativeEnvPanel_ = false;
+        }
+        return;
+    }
     if (hudLayout_.envBtn.contains(x, y)) {
         showNativeEnvPanel_ = !showNativeEnvPanel_;
-        if (showNativeEnvPanel_) { showNativeProfiler_ = false; showNativeFastTravel_ = false; }
+        if (showNativeEnvPanel_) {
+            showNativeProfiler_ = false;
+            showNativeFastTravel_ = false;
+            showNativeSettings_ = false;
+        }
         return;
     }
     if (hudLayout_.statsBtn.contains(x, y)) {
         showNativeProfiler_ = !showNativeProfiler_;
-        if (showNativeProfiler_) { showNativeFastTravel_ = false; showNativeEnvPanel_ = false; }
+        if (showNativeProfiler_) {
+            showNativeFastTravel_ = false;
+            showNativeEnvPanel_ = false;
+            showNativeSettings_ = false;
+        }
         return;
     }
     if (hudLayout_.mapBtn.contains(x, y)) {
         showNativeFastTravel_ = !showNativeFastTravel_;
-        if (showNativeFastTravel_) { showNativeProfiler_ = false; showNativeEnvPanel_ = false; }
+        if (showNativeFastTravel_) {
+            showNativeProfiler_ = false;
+            showNativeEnvPanel_ = false;
+            showNativeSettings_ = false;
+        }
         return;
     }
 
-    // 2. Environment & Shader Control Panel
+    // 1b. Upper-Left Fleet Switcher / Enter-Exit / Door Strip
+    if (hudLayout_.fleetSwitchBtn.contains(x, y)) {
+        static constexpr FleetVehicleClass kDrivable[9] = {
+            FleetVehicleClass::SEMI_TRUCK,
+            FleetVehicleClass::DELIVERY_VAN,
+            FleetVehicleClass::MINIVAN,
+            FleetVehicleClass::EXECUTIVE_SEDAN,
+            FleetVehicleClass::CITY_BUS,
+            FleetVehicleClass::MOTORCYCLE,
+            FleetVehicleClass::RAIL_TRAIN,
+            FleetVehicleClass::FERRY_SHIP,
+            FleetVehicleClass::AIRPLANE
+        };
+        int curIdx = 0;
+        for (int i = 0; i < 9; ++i) {
+            if (kDrivable[i] == activeVehicleClass_) { curIdx = i; break; }
+        }
+        const FleetVehicleClass nextCls = kDrivable[(curIdx + 1) % 9];
+        switchFleetClass(nextCls, true);
+        return;
+    }
+    if (hudLayout_.enterExitBtn.contains(x, y)) {
+        if (entryExit_.isSeated()) {
+            if (activeVehicleClass_ == FleetVehicleClass::MOTORCYCLE) {
+                motoCtrl_.setMounted(false);
+            }
+            entryExit_.beginDisembark(
+                activeVehicleClass_, playerBody_, doorAnimator_, world_,
+                [this](double wx, double wy, double wz, double r) {
+                    double px = 0.0, pz = 0.0;
+                    return urbanBuilder_.checkBuildingCollision(wx, wy, wz, r, px, pz);
+                }
+            );
+        } else if (entryExit_.isOnFoot()) {
+            entryExit_.beginClimbIn(
+                activeVehicleClass_, playerBody_, doorAnimator_,
+                targetX_, targetY_, targetZ_
+            );
+            if (activeVehicleClass_ == FleetVehicleClass::MOTORCYCLE) {
+                motoCtrl_.setMounted(true);
+            }
+        }
+        return;
+    }
+    if (hudLayout_.doorToggleBtn.contains(x, y)) {
+        switch (activeVehicleClass_) {
+            case FleetVehicleClass::DELIVERY_VAN:
+            case FleetVehicleClass::MINIVAN:
+                vanCtrl_.toggleSlidingSideDoor(doorAnimator_);
+                break;
+            case FleetVehicleClass::CITY_BUS:
+                busCtrl_.toggleFrontDoor(doorAnimator_);
+                break;
+            case FleetVehicleClass::MOTORCYCLE:
+                motoCtrl_.toggleKickstand(speedMps_);
+                break;
+            case FleetVehicleClass::FERRY_SHIP:
+                ferryCtrl_.requestSternRampLower(!ferryCtrl_.rampLowered, playerHydro_.waterDepthM, doorAnimator_);
+                break;
+            case FleetVehicleClass::AIRPLANE:
+                planeCtrl_.toggleAirstair(doorAnimator_, playerBody_);
+                break;
+            default:
+                doorAnimator_.toggleDoor("door_fl");
+                break;
+        }
+        return;
+    }
+
+    // 2. Phase 06 ETS2 Control & Steering Settings Modal
+    if (showNativeSettings_ && hudLayout_.settingsPanel.contains(x, y)) {
+        if (hudLayout_.settingsSteerTiltBtn.contains(x, y)) {
+            inputMapper_.setSteeringMode(SteeringInputMode::TILT);
+            inputMapper_.calibrateTiltZero(latestTiltRollRad_);
+            refreshHudLayout();
+            return;
+        }
+        if (hudLayout_.settingsSteerBtnsBtn.contains(x, y)) {
+            inputMapper_.setSteeringMode(SteeringInputMode::BUTTONS);
+            refreshHudLayout();
+            return;
+        }
+        if (hudLayout_.settingsSteerJoyBtn.contains(x, y)) {
+            inputMapper_.setSteeringMode(SteeringInputMode::JOYSTICK);
+            refreshHudLayout();
+            return;
+        }
+        if (hudLayout_.settingsPedalSwapBtn.contains(x, y)) {
+            inputMapper_.settingsMutable().pedalSwapLeftRight = !inputMapper_.settings().pedalSwapLeftRight;
+            refreshHudLayout();
+            return;
+        }
+        if (hudLayout_.settingsInvertYBtn.contains(x, y)) {
+            inputMapper_.settingsMutable().invertYAxis = !inputMapper_.settings().invertYAxis;
+            return;
+        }
+        for (int k = 0; k < 4; ++k) {
+            const double dir = hudLayout_.settingsPlusBtn[k].contains(x, y) ? 1.0 :
+                               (hudLayout_.settingsMinusBtn[k].contains(x, y) ? -1.0 : 0.0);
+            if (dir != 0.0) {
+                ControlSettings& cs = inputMapper_.settingsMutable();
+                if (k == 0) cs.steeringSensitivity += dir * 0.15;
+                else if (k == 1) cs.steeringNonLinearity += dir * 0.15;
+                else if (k == 2) cs.deadzone += dir * 0.02;
+                else if (k == 3) cs.autoCenterSpeed += dir * 0.25;
+                cs.clamp();
+                return;
+            }
+        }
+        return;
+    }
+
+    // 2b. Environment & Shader Control Panel
     if (showNativeEnvPanel_ && hudLayout_.envPanel.contains(x, y)) {
         if (hudLayout_.envTimeMinusBtn.contains(x, y)) { worldClock_.advanceHours(-2.0); return; }
         if (hudLayout_.envTimePlusBtn.contains(x, y))  { worldClock_.advanceHours( 2.0); return; }
@@ -1635,25 +1942,109 @@ void GwtsNativeEngine::handleTouchDown(int32_t pointerId, float x, float y) {
         return;
     }
 
-    // 4. Dedicated bottom-right Turn L / Turn R / Zoom / Parking Brake / Retarder buttons (>= 48dp)
-    if (hudLayout_.parkingBrakeBtn.contains(x, y)) {
-        playerBrakes_.parkingBrake = !playerBrakes_.parkingBrake;
-        return;
+    // 4. Driving Pedals (Accelerator, Brake/Reverse), Gear D/N/R & Aux Controls
+    if (!entryExit_.isOnFoot()) {
+        if (hudLayout_.accelPedalBtn.contains(x, y)) {
+            accelPedalHeld_ = true;
+            accelPedalPtrId_ = pointerId;
+            rawInput_.accelPedalHeld = true;
+            return;
+        }
+        if (hudLayout_.brakePedalBtn.contains(x, y)) {
+            brakePedalHeld_ = true;
+            brakePedalPtrId_ = pointerId;
+            rawInput_.brakePedalHeld = true;
+            return;
+        }
+        if (hudLayout_.gearBtn.contains(x, y)) {
+            if (activeVehicleClass_ == FleetVehicleClass::RAIL_TRAIN) {
+                if (trainCtrl_.reverser == TrainReverser::FORWARD) trainCtrl_.setReverser(TrainReverser::NEUTRAL);
+                else if (trainCtrl_.reverser == TrainReverser::NEUTRAL) trainCtrl_.setReverser(TrainReverser::REVERSE);
+                else trainCtrl_.setReverser(TrainReverser::FORWARD);
+            } else if (activeVehicleClass_ == FleetVehicleClass::FERRY_SHIP) {
+                if (ferryCtrl_.telegraph == ShipTelegraph::STOP) ferryCtrl_.telegraph = ShipTelegraph::FULL_AHEAD;
+                else if (ferryCtrl_.telegraph == ShipTelegraph::FULL_AHEAD || ferryCtrl_.telegraph == ShipTelegraph::HALF_AHEAD) ferryCtrl_.telegraph = ShipTelegraph::HALF_ASTERN;
+                else ferryCtrl_.telegraph = ShipTelegraph::STOP;
+            } else if (activeVehicleClass_ == FleetVehicleClass::AIRPLANE) {
+                if (planeCtrl_.flightState.weightOnWheels) {
+                    planeCtrl_.controlInput.reverseThrust = !planeCtrl_.controlInput.reverseThrust;
+                } else {
+                    planeCtrl_.toggleGear();
+                }
+            } else {
+                const double absV = std::abs(speedMps_);
+                if (playerPowertrain_.selector == GearSelector::DRIVE) {
+                    if (!PowertrainSystem::requestSelector(playerPowertrain_, GearSelector::REVERSE, absV)) {
+                        PowertrainSystem::requestSelector(playerPowertrain_, GearSelector::NEUTRAL, absV);
+                    }
+                } else if (playerPowertrain_.selector == GearSelector::NEUTRAL) {
+                    if (absV < 1.0) {
+                        PowertrainSystem::requestSelector(playerPowertrain_, GearSelector::REVERSE, absV);
+                    } else {
+                        PowertrainSystem::requestSelector(playerPowertrain_, GearSelector::DRIVE, absV);
+                    }
+                } else {
+                    PowertrainSystem::requestSelector(playerPowertrain_, GearSelector::DRIVE, absV);
+                }
+            }
+            return;
+        }
+        if (hudLayout_.parkingBrakeBtn.contains(x, y)) {
+            if (activeVehicleClass_ == FleetVehicleClass::AIRPLANE) {
+                planeCtrl_.parkingBrake = !planeCtrl_.parkingBrake;
+            } else if (activeVehicleClass_ == FleetVehicleClass::RAIL_TRAIN) {
+                trainCtrl_.autoAirBrake = (trainCtrl_.autoAirBrake == TrainAirBrakeNotch::RELEASE)
+                    ? TrainAirBrakeNotch::SERVICE : TrainAirBrakeNotch::RELEASE;
+            } else {
+                playerBrakes_.parkingBrake = !playerBrakes_.parkingBrake;
+            }
+            return;
+        }
+        if (hudLayout_.retarderBtn.contains(x, y)) {
+            if (activeVehicleClass_ == FleetVehicleClass::AIRPLANE) {
+                planeCtrl_.toggleGear();
+            } else if (activeVehicleClass_ == FleetVehicleClass::RAIL_TRAIN) {
+                trainCtrl_.toggleTurnoutSwitch(world_.railNetwork);
+            } else {
+                BrakingSystem::setRetarderStage(playerBrakes_, (playerBrakes_.retarderStage + 1) % 4);
+            }
+            return;
+        }
+        if (hudLayout_.auxContextBtn1.contains(x, y)) {
+            switch (activeVehicleClass_) {
+                case FleetVehicleClass::SEMI_TRUCK:
+                    if (truckCtrl_.cruiseActive) truckCtrl_.cruiseActive = false;
+                    else truckCtrl_.pressCruiseSetOrPlus(speedMps_ * 3.6);
+                    break;
+                case FleetVehicleClass::DELIVERY_VAN:
+                case FleetVehicleClass::MINIVAN:
+                    vanCtrl_.toggleRearDoors(doorAnimator_);
+                    break;
+                case FleetVehicleClass::EXECUTIVE_SEDAN:
+                    carCtrl_.cycleDriveMode();
+                    break;
+                case FleetVehicleClass::CITY_BUS:
+                    busCtrl_.toggleKneel(speedMps_);
+                    break;
+                case FleetVehicleClass::MOTORCYCLE:
+                    motoCtrl_.triggerVisorWipe();
+                    break;
+                case FleetVehicleClass::RAIL_TRAIN:
+                    trainCtrl_.togglePantograph();
+                    break;
+                case FleetVehicleClass::FERRY_SHIP:
+                    ferryCtrl_.setAnchorDropped(!ferryCtrl_.anchorDropped);
+                    break;
+                case FleetVehicleClass::AIRPLANE:
+                    planeCtrl_.cycleFlaps();
+                    break;
+                default:
+                    break;
+            }
+            return;
+        }
     }
-    if (hudLayout_.retarderBtn.contains(x, y)) {
-        BrakingSystem::setRetarderStage(playerBrakes_, (playerBrakes_.retarderStage + 1) % 4);
-        return;
-    }
-    if (hudLayout_.turnLeftBtn.contains(x, y)) {
-        turnLeftHeld_ = true;
-        turnLeftPtrId_ = pointerId;
-        return;
-    }
-    if (hudLayout_.turnRightBtn.contains(x, y)) {
-        turnRightHeld_ = true;
-        turnRightPtrId_ = pointerId;
-        return;
-    }
+
     if (hudLayout_.zoomBtn.contains(x, y)) {
         if (orbitDistM_ < 36.0) orbitDistM_ = 58.0;
         else if (orbitDistM_ < 85.0) orbitDistM_ = 125.0;
@@ -1661,13 +2052,43 @@ void GwtsNativeEngine::handleTouchDown(int32_t pointerId, float x, float y) {
         return;
     }
 
-    // 5. Left capture zone: Large Floating-Origin Virtual Analog Thumbstick
-    if (x < hudLayout_.stickCaptureMaxX) {
+    // 4b. Mode-Specific Steering Controls when Seated: BUTTONS or TILT calibration
+    const SteeringInputMode steerMode = inputMapper_.settings().steeringInputMode;
+    if (!entryExit_.isOnFoot()) {
+        if (steerMode == SteeringInputMode::BUTTONS) {
+            if (hudLayout_.steerLeftBtn.contains(x, y)) {
+                turnLeftHeld_ = true;
+                turnLeftPtrId_ = pointerId;
+                rawInput_.leftSteerBtnHeld = true;
+                return;
+            }
+            if (hudLayout_.steerRightBtn.contains(x, y)) {
+                turnRightHeld_ = true;
+                turnRightPtrId_ = pointerId;
+                rawInput_.rightSteerBtnHeld = true;
+                return;
+            }
+        } else if (steerMode == SteeringInputMode::TILT) {
+            if (hudLayout_.tiltCalibBtn.contains(x, y)) {
+                inputMapper_.calibrateTiltZero(latestTiltRollRad_);
+                return;
+            }
+        }
+    }
+
+    // 5. Floating-Origin Virtual Analog Joystick (active in JOYSTICK mode or when Walking ON_FOOT)
+    const bool useStick = entryExit_.isOnFoot() || (steerMode == SteeringInputMode::JOYSTICK);
+    if (useStick && x >= hudLayout_.stickCaptureMinX && x <= hudLayout_.stickCaptureMaxX) {
         if (!touchStickActive_) {
-            const float pad = hudLayout_.stickOuterRadius + hudLayout_.safeLeft;
-            const float clampedX = std::clamp(x, pad, hudLayout_.stickCaptureMaxX);
-            const float clampedY = std::clamp(y, hudLayout_.topLeftBadge.y + hudLayout_.topLeftBadge.h + hudLayout_.stickOuterRadius,
-                                              hudLayout_.vpH - hudLayout_.safeBottom - hudLayout_.stickOuterRadius);
+            const float pad = hudLayout_.stickOuterRadius;
+            const float minC = std::min(hudLayout_.stickCaptureMinX + pad * 0.65f, hudLayout_.stickCaptureMaxX);
+            const float maxC = std::max(minC, hudLayout_.stickCaptureMaxX - pad * 0.25f);
+            const float clampedX = std::clamp(x, minC, maxC);
+            const float clampedY = std::clamp(
+                y,
+                hudLayout_.fleetSwitchBtn.y + hudLayout_.fleetSwitchBtn.h + hudLayout_.stickOuterRadius,
+                hudLayout_.vpH - hudLayout_.safeBottom - hudLayout_.stickOuterRadius
+            );
             touchStickActive_ = true;
             touchStickPointerId_ = pointerId;
             touchStickOriginX_ = clampedX;
@@ -1676,11 +2097,13 @@ void GwtsNativeEngine::handleTouchDown(int32_t pointerId, float x, float y) {
             touchStickKnobY_ = clampedY;
             moveStrafe_ = 0.0;
             moveForward_ = 0.0;
+            rawInput_.joystickX = 0.0;
+            rawInput_.joystickY = 0.0;
         }
         return;
     }
 
-    // 6. Right viewport: 360-degree camera orbit & pitch drag
+    // 6. Viewport Camera Orbit & Pitch Drag
     if (!touchOrbitActive_) {
         touchOrbitActive_ = true;
         touchOrbitPointerId_ = pointerId;
@@ -1704,13 +2127,17 @@ void GwtsNativeEngine::handleTouchMove(int32_t pointerId, float x, float y) {
         }
         moveStrafe_ = std::clamp(static_cast<double>((touchStickKnobX_ - touchStickOriginX_) / maxR), -1.0, 1.0);
         moveForward_ = std::clamp(static_cast<double>(-(touchStickKnobY_ - touchStickOriginY_) / maxR), -1.0, 1.0);
+        rawInput_.joystickX = moveStrafe_;
+        rawInput_.joystickY = moveForward_;
         playerHasInteracted_ = true;
     } else if (touchOrbitActive_ && pointerId == touchOrbitPointerId_) {
         const float dx = x - touchLastOrbitX_;
         const float dy = y - touchLastOrbitY_;
         const float invScale = 2.75f / std::max(1.0f, hudLayout_.scale);
-        orbitYawRad_ += dx * 0.0045 * invScale;
-        orbitPitchRad_ = std::clamp(orbitPitchRad_ + dy * 0.0038 * invScale, 0.05, 1.32);
+        const double lookSens = inputMapper_.settings().walkCamLookSensitivity;
+        const double invYSign = inputMapper_.settings().invertYAxis ? -1.0 : 1.0;
+        orbitYawRad_ += dx * 0.0045 * invScale * lookSens;
+        orbitPitchRad_ = std::clamp(orbitPitchRad_ + dy * 0.0038 * invScale * lookSens * invYSign, 0.05, 1.32);
         touchLastOrbitX_ = x;
         touchLastOrbitY_ = y;
         playerHasInteracted_ = true;
@@ -1718,13 +2145,25 @@ void GwtsNativeEngine::handleTouchMove(int32_t pointerId, float x, float y) {
 }
 
 void GwtsNativeEngine::handleTouchUp(int32_t pointerId, float /*x*/, float /*y*/) {
+    if (accelPedalHeld_ && (pointerId == accelPedalPtrId_ || pointerId == -1)) {
+        accelPedalHeld_ = false;
+        accelPedalPtrId_ = -1;
+        rawInput_.accelPedalHeld = false;
+    }
+    if (brakePedalHeld_ && (pointerId == brakePedalPtrId_ || pointerId == -1)) {
+        brakePedalHeld_ = false;
+        brakePedalPtrId_ = -1;
+        rawInput_.brakePedalHeld = false;
+    }
     if (turnLeftHeld_ && (pointerId == turnLeftPtrId_ || pointerId == -1)) {
         turnLeftHeld_ = false;
         turnLeftPtrId_ = -1;
+        rawInput_.leftSteerBtnHeld = false;
     }
     if (turnRightHeld_ && (pointerId == turnRightPtrId_ || pointerId == -1)) {
         turnRightHeld_ = false;
         turnRightPtrId_ = -1;
+        rawInput_.rightSteerBtnHeld = false;
     }
     if (touchStickActive_ && (pointerId == touchStickPointerId_ || pointerId == -1)) {
         touchStickActive_ = false;
@@ -1735,6 +2174,8 @@ void GwtsNativeEngine::handleTouchUp(int32_t pointerId, float /*x*/, float /*y*/
         touchStickKnobY_ = touchStickOriginY_;
         moveStrafe_ = 0.0;
         moveForward_ = 0.0;
+        rawInput_.joystickX = 0.0;
+        rawInput_.joystickY = 0.0;
     }
     if (touchOrbitActive_ && (pointerId == touchOrbitPointerId_ || pointerId == -1)) {
         touchOrbitActive_ = false;
@@ -1755,7 +2196,7 @@ void GwtsNativeEngine::renderNativeSlateHud() {
     const int hh = static_cast<int>(todH) % 24;
     const int mm = static_cast<int>((todH - std::floor(todH)) * 60.0) % 60;
 
-    // 1. Top-Left: Location, Speed, Elevation & WorldClock Badge
+    // 1. Top-Left: Location, Mode/Gear/Speed/RPM Telemetry Badge
     {
         const HudRect& b = hudLayout_.topLeftBadge;
         slateBatcher_.addRoundedRect(b.x, b.y, b.w, b.h, dp(10.0f), 0.06f, 0.09f, 0.14f, 0.86f);
@@ -1764,21 +2205,37 @@ void GwtsNativeEngine::renderNativeSlateHud() {
         const char* reg = resolveRegionName(targetX_, targetZ_, groundHit_.inTunnel, groundHit_.onBridge);
         slateBatcher_.addText(b.x + dp(14.0f), b.y + dp(6.0f), textH, reg, 0.96f, 0.98f, 1.00f, 1.0f);
 
-        char gearCh[8];
-        if (playerPowertrain_.selector == GearSelector::REVERSE) std::snprintf(gearCh, sizeof(gearCh), "R");
-        else if (playerPowertrain_.selector == GearSelector::NEUTRAL) std::snprintf(gearCh, sizeof(gearCh), "N");
-        else std::snprintf(gearCh, sizeof(gearCh), "D%d", std::max(1, playerPowertrain_.currentGear));
+        if (entryExit_.isOnFoot()) {
+            std::snprintf(buf, sizeof(buf), "ON FOOT %.1fm/s [%s]", speedMps_, fleetClassShortName(activeVehicleClass_));
+        } else if (activeVehicleClass_ == FleetVehicleClass::AIRPLANE) {
+            std::snprintf(buf, sizeof(buf), "%.0fkt ALT %.0fm FLP%d",
+                          planeCtrl_.pfd.airspeedKnots, planeCtrl_.pfd.altitudeM, planeCtrl_.pfd.flapsDeg);
+        } else if (activeVehicleClass_ == FleetVehicleClass::RAIL_TRAIN) {
+            const char* rv = (trainCtrl_.reverser == TrainReverser::FORWARD) ? "F" :
+                             (trainCtrl_.reverser == TrainReverser::REVERSE ? "R" : "N");
+            std::snprintf(buf, sizeof(buf), "%.0fkm/h %s N%d %s",
+                          speedMps_ * 3.6, rv, trainCtrl_.masterNotch,
+                          trainCtrl_.etcsPenaltyActive ? "ETCS!" : "RAIL");
+        } else if (activeVehicleClass_ == FleetVehicleClass::FERRY_SHIP) {
+            std::snprintf(buf, sizeof(buf), "%.1fkt RUD %+.0f DEP %.0fm",
+                          speedMps_ * 1.94384, ferryCtrl_.rudderAngleDeg, playerHydro_.waterDepthM);
+        } else {
+            char gearCh[8];
+            if (playerPowertrain_.selector == GearSelector::REVERSE) std::snprintf(gearCh, sizeof(gearCh), "R");
+            else if (playerPowertrain_.selector == GearSelector::NEUTRAL) std::snprintf(gearCh, sizeof(gearCh), "N");
+            else std::snprintf(gearCh, sizeof(gearCh), "D%d", std::max(1, playerPowertrain_.currentGear));
 
-        std::snprintf(buf, sizeof(buf), "%.0fkm/h %s %.0fRPM %.1fb",
-                      speedMps_ * 3.6, gearCh, playerPowertrain_.engineRpm, playerBrakes_.airPressureBar);
+            std::snprintf(buf, sizeof(buf), "%.0fkm/h %s %.0fRPM %.1fb",
+                          speedMps_ * 3.6, gearCh, playerPowertrain_.engineRpm, playerBrakes_.airPressureBar);
+        }
         slateBatcher_.addText(b.x + dp(14.0f), b.y + dp(25.0f), smallH * 0.92f, buf, 0.68f, 0.82f, 0.96f, 0.95f);
 
         const float speedRatio = static_cast<float>(std::min(1.0, (speedMps_ * 3.6) / 120.0));
         const float barW = b.w - dp(24.0f);
         slateBatcher_.addRect(b.x + dp(14.0f), b.y + b.h - dp(7.0f), barW, dp(3.5f), 0.16f, 0.22f, 0.30f, 0.75f);
         if (speedRatio > 0.01f) {
-            const float rC = playerBrakes_.absActive ? 0.98f : 0.20f;
-            const float gC = playerBrakes_.absActive ? 0.68f : 0.88f;
+            const float rC = (playerBrakes_.absActive || planeCtrl_.pfd.stallWarningActive) ? 0.98f : 0.20f;
+            const float gC = (playerBrakes_.absActive || planeCtrl_.pfd.stallWarningActive) ? 0.48f : 0.88f;
             slateBatcher_.addRect(b.x + dp(14.0f), b.y + b.h - dp(7.0f), barW * speedRatio, dp(3.5f), rC, gC, 0.48f, 0.95f);
         }
     }
@@ -1801,7 +2258,6 @@ void GwtsNativeEngine::renderNativeSlateHud() {
         slateBatcher_.addCircle(degCx, degCy, dp(2.6f), 0.35f, 0.82f, 1.00f, 1.0f, dp(1.4f));
     }
 
-    // 3. Top-Right Action Strip (all >= 48dp, pure C++ vector icons — zero text labels!)
     auto drawBtnBase = [&](const HudRect& r, bool active, float ar, float ag, float ab) {
         const float bgR = active ? ar : 0.08f;
         const float bgG = active ? ag : 0.13f;
@@ -1811,6 +2267,29 @@ void GwtsNativeEngine::renderNativeSlateHud() {
                               active ? 0.95f : 0.32f, active ? 0.98f : 0.65f, 1.00f, active ? 0.70f : 0.45f);
     };
 
+    // 2b. Upper-Left Fleet / Climb-In / Door Strip
+    {
+        const HudRect& rF = hudLayout_.fleetSwitchBtn;
+        drawBtnBase(rF, false, 0.16f, 0.34f, 0.56f);
+        slateBatcher_.addText(rF.x, rF.y + (rF.h - smallH) * 0.5f, smallH,
+                              fleetClassShortName(activeVehicleClass_), 0.96f, 0.98f, 1.00f, 1.0f, true, rF.w);
+
+        const HudRect& rE = hudLayout_.enterExitBtn;
+        drawBtnBase(rE, entryExit_.isOnFoot(), 0.22f, 0.56f, 0.42f);
+        const char* eTxt = entryExit_.isBusy() ? "..." : (entryExit_.isOnFoot() ? "ENTER" : "EXIT");
+        slateBatcher_.addText(rE.x, rE.y + (rE.h - smallH * 0.9f) * 0.5f, smallH * 0.9f,
+                              eTxt, 0.96f, 0.98f, 1.00f, 1.0f, true, rE.w);
+
+        const HudRect& rD = hudLayout_.doorToggleBtn;
+        const bool anyDoorOpen = doorAnimator_.isAnyCabDoorOpen(0.08) || doorAnimator_.isInteriorWalkable() || ferryCtrl_.rampLowered;
+        drawBtnBase(rD, anyDoorOpen, 0.68f, 0.42f, 0.16f);
+        const char* dTxt = (activeVehicleClass_ == FleetVehicleClass::MOTORCYCLE) ? "STAND" :
+                           (activeVehicleClass_ == FleetVehicleClass::FERRY_SHIP ? "RAMP" : "DOOR");
+        slateBatcher_.addText(rD.x, rD.y + (rD.h - smallH * 0.88f) * 0.5f, smallH * 0.88f,
+                              dTxt, 0.96f, 0.98f, 1.00f, 1.0f, true, rD.w);
+    }
+
+    // 3. Top-Right Action Strip (all >= 48dp, crisp vector icons)
     // Pause / Play icon
     {
         const HudRect& r = hudLayout_.pauseBtn;
@@ -1863,20 +2342,32 @@ void GwtsNativeEngine::renderNativeSlateHud() {
         }
     }
 
-    // Environment / Weather / Sky / Shader Control icon (Golden Sun + Cloud glyph)
+    // Settings Gear icon (Phase 06 Controls: Tilt / Buttons / Joystick + Pedal Swap + Curves)
+    {
+        const HudRect& r = hudLayout_.settingsBtn;
+        drawBtnBase(r, showNativeSettings_, 0.24f, 0.52f, 0.86f);
+        const float cx = r.cx(), cy = r.cy();
+        for (int t = 0; t < 6; ++t) {
+            const float a = static_cast<float>(t) * (static_cast<float>(kPi) / 3.0f);
+            slateBatcher_.addLine(cx + std::cos(a) * dp(6.0f), cy + std::sin(a) * dp(6.0f),
+                                  cx + std::cos(a) * dp(11.0f), cy + std::sin(a) * dp(11.0f),
+                                  dp(3.4f), 0.94f, 0.97f, 1.00f, 1.0f);
+        }
+        slateBatcher_.addCircle(cx, cy, dp(8.2f), 0.94f, 0.97f, 1.00f, 1.0f, dp(3.8f));
+    }
+
+    // Environment / Weather / Sky / Shader Control icon
     {
         const HudRect& r = hudLayout_.envBtn;
         drawBtnBase(r, showNativeEnvPanel_, 0.62f, 0.42f, 0.14f);
         const float cx = r.cx() - dp(3.0f), cy = r.cy() - dp(3.0f);
         slateBatcher_.addCircle(cx, cy, dp(6.2f), 0.98f, 0.82f, 0.28f, 1.0f, 0.0f);
-        // Sun rays
         for (int i = 0; i < 6; ++i) {
             const float a = static_cast<float>(i) * (static_cast<float>(kPi) / 3.0f);
             slateBatcher_.addLine(cx + std::cos(a) * dp(7.6f), cy + std::sin(a) * dp(7.6f),
                                   cx + std::cos(a) * dp(10.2f), cy + std::sin(a) * dp(10.2f),
                                   dp(1.8f), 0.98f, 0.85f, 0.36f, 0.95f);
         }
-        // Soft foreground cloud puff
         const float clx = r.cx() + dp(3.0f), cly = r.cy() + dp(4.5f);
         slateBatcher_.addCircle(clx - dp(4.2f), cly, dp(4.8f), 0.94f, 0.97f, 1.00f, 0.96f, 0.0f);
         slateBatcher_.addCircle(clx + dp(3.2f), cly + dp(0.6f), dp(4.2f), 0.94f, 0.97f, 1.00f, 0.96f, 0.0f);
@@ -1914,8 +2405,9 @@ void GwtsNativeEngine::renderNativeSlateHud() {
         slateBatcher_.addCircle(rx, ry, dp(4.5f), 1.0f, 1.0f, 1.0f, 0.42f, dp(3.2f));
     }
 
-    // 5. Large Bottom-Left Floating-Origin Thumbstick (directional vector chevrons)
-    {
+    // 5. Steering Input Mode UI (JOYSTICK or ON_FOOT stick vs BUTTONS vs TILT)
+    const SteeringInputMode steerMode = inputMapper_.settings().steeringInputMode;
+    if (entryExit_.isOnFoot() || steerMode == SteeringInputMode::JOYSTICK) {
         const float ox = touchStickOriginX_;
         const float oy = touchStickOriginY_;
         const float outerR = hudLayout_.stickOuterRadius;
@@ -1934,27 +2426,150 @@ void GwtsNativeEngine::renderNativeSlateHud() {
         slateBatcher_.addCircle(touchStickKnobX_, touchStickKnobY_, knobR, 0.20f, 0.56f, 0.94f, touchStickActive_ ? 0.95f : 0.82f, 0.0f);
         slateBatcher_.addCircle(touchStickKnobX_, touchStickKnobY_, knobR, 0.82f, 0.94f, 1.00f, 0.95f, knobR - dp(3.0f));
         slateBatcher_.addCircle(touchStickKnobX_, touchStickKnobY_, dp(6.5f), 0.92f, 0.97f, 1.00f, 0.90f, 0.0f);
-    }
-
-    // 6. Dedicated Bottom-Right Direction & Camera Zoom Icon Controls (with crisp text labels)
-    {
-        const HudRect& rL = hudLayout_.turnLeftBtn;
+    } else if (steerMode == SteeringInputMode::BUTTONS) {
+        const HudRect& rL = hudLayout_.steerLeftBtn;
         drawBtnBase(rL, turnLeftHeld_, 0.22f, 0.56f, 0.92f);
         const float lx = rL.cx(), ly = rL.cy() - dp(4.0f);
-        slateBatcher_.addTri(lx - dp(11.0f), ly, lx + dp(1.0f), ly - dp(9.0f), lx + dp(1.0f), ly + dp(9.0f),
+        slateBatcher_.addTri(lx - dp(12.0f), ly, lx + dp(2.0f), ly - dp(10.0f), lx + dp(2.0f), ly + dp(10.0f),
                              0.96f, 0.98f, 1.00f, 1.0f);
-        slateBatcher_.addRect(lx + dp(0.5f), ly - dp(3.2f), dp(10.5f), dp(6.4f), 0.96f, 0.98f, 1.00f, 1.0f);
+        slateBatcher_.addRect(lx + dp(1.5f), ly - dp(3.6f), dp(11.0f), dp(7.2f), 0.96f, 0.98f, 1.00f, 1.0f);
         slateBatcher_.addText(rL.x, rL.y + rL.h - dp(14.5f), smallH * 0.85f, "LEFT", 0.78f, 0.90f, 1.00f, 0.95f, true, rL.w);
-    }
-    {
-        const HudRect& rR = hudLayout_.turnRightBtn;
+
+        const HudRect& rR = hudLayout_.steerRightBtn;
         drawBtnBase(rR, turnRightHeld_, 0.22f, 0.56f, 0.92f);
         const float rx = rR.cx(), ry = rR.cy() - dp(4.0f);
-        slateBatcher_.addTri(rx + dp(11.0f), ry, rx - dp(1.0f), ry - dp(9.0f), rx - dp(1.0f), ry + dp(9.0f),
+        slateBatcher_.addTri(rx + dp(12.0f), ry, rx - dp(2.0f), ry - dp(10.0f), rx - dp(2.0f), ry + dp(10.0f),
                              0.96f, 0.98f, 1.00f, 1.0f);
-        slateBatcher_.addRect(rx - dp(11.0f), ry - dp(3.2f), dp(10.5f), dp(6.4f), 0.96f, 0.98f, 1.00f, 1.0f);
+        slateBatcher_.addRect(rx - dp(12.5f), ry - dp(3.6f), dp(11.0f), dp(7.2f), 0.96f, 0.98f, 1.00f, 1.0f);
         slateBatcher_.addText(rR.x, rR.y + rR.h - dp(14.5f), smallH * 0.85f, "RIGHT", 0.78f, 0.90f, 1.00f, 0.95f, true, rR.w);
+    } else if (steerMode == SteeringInputMode::TILT) {
+        const HudRect& rT = hudLayout_.tiltCalibBtn;
+        drawBtnBase(rT, std::abs(mappedInput_.steerNormalized) > 0.08, 0.20f, 0.50f, 0.78f);
+        // Live tilt balance indicator track
+        const float barX = rT.x + dp(14.0f);
+        const float barW = rT.w - dp(28.0f);
+        const float barY = rT.y + dp(12.0f);
+        slateBatcher_.addRect(barX, barY, barW, dp(4.0f), 0.16f, 0.24f, 0.34f, 0.90f);
+        const float knobX = barX + barW * 0.5f + static_cast<float>(mappedInput_.steerNormalized) * (barW * 0.45f);
+        slateBatcher_.addCircle(knobX, barY + dp(2.0f), dp(5.5f), 0.35f, 0.88f, 1.00f, 1.0f, 0.0f);
+        slateBatcher_.addText(rT.x, rT.y + rT.h - dp(18.0f), smallH * 0.88f, "TILT ZERO", 0.86f, 0.94f, 1.00f, 0.96f, true, rT.w);
     }
+
+    // 6. Driving Pedals (Accelerator, Brake/Reverse), Gear D/N/R & Context Aux Deck
+    if (!entryExit_.isOnFoot()) {
+        // Accelerator Pedal (>= 56dp, clean green throttle bar glyph)
+        {
+            const HudRect& rA = hudLayout_.accelPedalBtn;
+            drawBtnBase(rA, accelPedalHeld_, 0.14f, 0.58f, 0.30f);
+            const float treadX = rA.x + dp(14.0f);
+            const float treadW = rA.w - dp(28.0f);
+            for (int t = 0; t < 4; ++t) {
+                slateBatcher_.addRect(treadX, rA.y + dp(12.0f + t * 9.0f), treadW, dp(4.0f),
+                                      accelPedalHeld_ ? 0.52f : 0.36f, 0.95f, 0.56f, 0.92f);
+            }
+            slateBatcher_.addText(rA.x, rA.y + rA.h - dp(16.0f), smallH * 0.9f, "GAS", 0.92f, 0.99f, 0.94f, 1.0f, true, rA.w);
+        }
+        // Brake Pedal (strictly slows/stops — never reverses!)
+        {
+            const HudRect& rB = hudLayout_.brakePedalBtn;
+            drawBtnBase(rB, brakePedalHeld_, 0.78f, 0.18f, 0.18f);
+            const float treadX = rB.x + dp(12.0f);
+            const float treadW = rB.w - dp(24.0f);
+            for (int t = 0; t < 3; ++t) {
+                slateBatcher_.addRect(treadX, rB.y + dp(12.0f + t * 9.5f), treadW, dp(4.2f),
+                                      0.98f, brakePedalHeld_ ? 0.45f : 0.35f, 0.35f, 0.94f);
+            }
+            slateBatcher_.addText(rB.x, rB.y + rB.h - dp(16.0f), smallH * 0.9f, "BRK", 1.0f, 0.92f, 0.92f, 1.0f, true, rB.w);
+        }
+        // Gear D / N / R Selector
+        {
+            const HudRect& rG = hudLayout_.gearBtn;
+            const bool isRev = (playerPowertrain_.selector == GearSelector::REVERSE) ||
+                               (activeVehicleClass_ == FleetVehicleClass::RAIL_TRAIN && trainCtrl_.reverser == TrainReverser::REVERSE) ||
+                               (activeVehicleClass_ == FleetVehicleClass::FERRY_SHIP && static_cast<int>(ferryCtrl_.telegraph) < 0);
+            drawBtnBase(rG, isRev, 0.72f, 0.42f, 0.12f);
+            const char* gStr = "D";
+            if (activeVehicleClass_ == FleetVehicleClass::RAIL_TRAIN) {
+                gStr = (trainCtrl_.reverser == TrainReverser::FORWARD) ? "FWD" :
+                       (trainCtrl_.reverser == TrainReverser::REVERSE ? "REV" : "N");
+            } else if (activeVehicleClass_ == FleetVehicleClass::FERRY_SHIP) {
+                gStr = (static_cast<int>(ferryCtrl_.telegraph) > 0) ? "AHD" :
+                       (static_cast<int>(ferryCtrl_.telegraph) < 0 ? "AST" : "STP");
+            } else if (activeVehicleClass_ == FleetVehicleClass::AIRPLANE) {
+                gStr = planeCtrl_.flightState.weightOnWheels
+                    ? (planeCtrl_.controlInput.reverseThrust ? "REV" : "TO")
+                    : (planeCtrl_.flightState.gearDown ? "GDN" : "GUP");
+            } else {
+                gStr = (playerPowertrain_.selector == GearSelector::REVERSE) ? "R" :
+                       (playerPowertrain_.selector == GearSelector::NEUTRAL ? "N" : "D");
+            }
+            slateBatcher_.addText(rG.x, rG.y + (rG.h - textH) * 0.5f, textH, gStr, 0.98f, 0.98f, 1.00f, 1.0f, true, rG.w);
+        }
+        // Parking Brake
+        {
+            const HudRect& rP = hudLayout_.parkingBrakeBtn;
+            const bool parkOn = (activeVehicleClass_ == FleetVehicleClass::AIRPLANE)
+                ? planeCtrl_.parkingBrake
+                : (playerBrakes_.parkingBrake || playerBrakes_.lowAirEmergencyLock);
+            drawBtnBase(rP, parkOn, 0.78f, 0.18f, 0.16f);
+            slateBatcher_.addCircle(rP.cx(), rP.cy(), dp(11.0f), 0.96f, 0.98f, 1.00f, 0.96f, dp(8.4f));
+            slateBatcher_.addText(rP.x, rP.y + (rP.h - smallH) * 0.5f, smallH, "P", 0.98f, 0.98f, 1.00f, 1.0f, true, rP.w);
+        }
+        // Retarder / Gear / Turnout
+        {
+            const HudRect& rRet = hudLayout_.retarderBtn;
+            if (activeVehicleClass_ == FleetVehicleClass::AIRPLANE) {
+                drawBtnBase(rRet, planeCtrl_.flightState.gearDown, 0.22f, 0.56f, 0.88f);
+                slateBatcher_.addText(rRet.x, rRet.y + (rRet.h - smallH) * 0.5f, smallH * 0.88f,
+                                      planeCtrl_.flightState.gearDown ? "GR DN" : "GR UP", 0.96f, 0.98f, 1.0f, 1.0f, true, rRet.w);
+            } else if (activeVehicleClass_ == FleetVehicleClass::RAIL_TRAIN) {
+                drawBtnBase(rRet, trainCtrl_.turnoutBranchSelected, 0.28f, 0.56f, 0.84f);
+                slateBatcher_.addText(rRet.x, rRet.y + (rRet.h - smallH) * 0.5f, smallH * 0.88f, "SW", 0.96f, 0.98f, 1.0f, 1.0f, true, rRet.w);
+            } else {
+                drawBtnBase(rRet, playerBrakes_.retarderStage > 0, 0.76f, 0.46f, 0.12f);
+                slateBatcher_.addText(rRet.x, rRet.y + dp(8.0f), smallH * 0.88f, "RET", 0.96f, 0.98f, 1.00f, 1.0f, true, rRet.w);
+                for (int st = 0; st < 3; ++st) {
+                    const bool lit = (st < playerBrakes_.retarderStage);
+                    slateBatcher_.addCircle(rRet.cx() + (st - 1) * dp(6.0f), rRet.y + rRet.h - dp(11.0f), dp(2.4f),
+                                            lit ? 0.98f : 0.42f, lit ? 0.74f : 0.52f, lit ? 0.18f : 0.62f, lit ? 1.0f : 0.45f, 0.0f);
+                }
+            }
+        }
+        // Class-specific Aux Button
+        {
+            const HudRect& rAux = hudLayout_.auxContextBtn1;
+            const char* auxTxt = "AUX";
+            bool auxActive = false;
+            switch (activeVehicleClass_) {
+                case FleetVehicleClass::SEMI_TRUCK:
+                    auxTxt = "CC"; auxActive = truckCtrl_.cruiseActive; break;
+                case FleetVehicleClass::DELIVERY_VAN:
+                case FleetVehicleClass::MINIVAN:
+                    auxTxt = "REAR"; auxActive = doorAnimator_.isDoorOpen("door_rear", 0.1); break;
+                case FleetVehicleClass::EXECUTIVE_SEDAN:
+                    auxTxt = (carCtrl_.driveMode == CarDriveMode::ECO) ? "ECO" :
+                             (carCtrl_.driveMode == CarDriveMode::SPORT ? "SPT" : "NRM");
+                    auxActive = (carCtrl_.driveMode == CarDriveMode::SPORT);
+                    break;
+                case FleetVehicleClass::CITY_BUS:
+                    auxTxt = "KNEEL"; auxActive = busCtrl_.kneelEngaged; break;
+                case FleetVehicleClass::MOTORCYCLE:
+                    auxTxt = "WIPE"; auxActive = motoCtrl_.visorDroplets01 > 0.15f; break;
+                case FleetVehicleClass::RAIL_TRAIN:
+                    auxTxt = "PANTO"; auxActive = trainCtrl_.pantographRaised; break;
+                case FleetVehicleClass::FERRY_SHIP:
+                    auxTxt = "ANCHR"; auxActive = ferryCtrl_.anchorDropped; break;
+                case FleetVehicleClass::AIRPLANE:
+                    auxTxt = "FLAPS"; auxActive = planeCtrl_.flapDetentIdx > 0; break;
+                default: break;
+            }
+            drawBtnBase(rAux, auxActive, 0.22f, 0.56f, 0.46f);
+            slateBatcher_.addText(rAux.x, rAux.y + (rAux.h - smallH * 0.88f) * 0.5f, smallH * 0.88f,
+                                  auxTxt, 0.96f, 0.98f, 1.00f, 1.0f, true, rAux.w);
+        }
+    }
+
+    // Zoom button (visible both seated & on-foot)
     {
         const HudRect& rZ = hudLayout_.zoomBtn;
         drawBtnBase(rZ, orbitDistM_ < 40.0, 0.22f, 0.56f, 0.92f);
@@ -1968,25 +2583,9 @@ void GwtsNativeEngine::renderNativeSlateHud() {
         }
         slateBatcher_.addText(rZ.x, rZ.y + rZ.h - dp(14.5f), smallH * 0.85f, "ZOOM", 0.78f, 0.90f, 1.00f, 0.95f, true, rZ.w);
     }
-    // Parking Brake & 3-Stage Retarder Icon Buttons
-    {
-        const HudRect& rP = hudLayout_.parkingBrakeBtn;
-        drawBtnBase(rP, playerBrakes_.parkingBrake || playerBrakes_.lowAirEmergencyLock, 0.78f, 0.18f, 0.16f);
-        slateBatcher_.addCircle(rP.cx(), rP.cy(), dp(11.0f), 0.96f, 0.98f, 1.00f, 0.96f, dp(8.4f));
-        slateBatcher_.addText(rP.x, rP.y + (rP.h - smallH) * 0.5f, smallH, "P", 0.98f, 0.98f, 1.00f, 1.0f, true, rP.w);
-    }
-    {
-        const HudRect& rRet = hudLayout_.retarderBtn;
-        drawBtnBase(rRet, playerBrakes_.retarderStage > 0, 0.76f, 0.46f, 0.12f);
-        slateBatcher_.addText(rRet.x, rRet.y + dp(8.0f), smallH * 0.88f, "RET", 0.96f, 0.98f, 1.00f, 1.0f, true, rRet.w);
-        for (int st = 0; st < 3; ++st) {
-            const bool lit = (st < playerBrakes_.retarderStage);
-            slateBatcher_.addCircle(rRet.cx() + (st - 1) * dp(6.0f), rRet.y + rRet.h - dp(11.0f), dp(2.4f),
-                                    lit ? 0.98f : 0.42f, lit ? 0.74f : 0.52f, lit ? 0.18f : 0.62f, lit ? 1.0f : 0.45f, 0.0f);
-        }
-    }
+
     // Call Tow Recovery banner when road vehicle sank into deep water / ocean abyss
-    if (playerHydro_.needsTowRecovery) {
+    if (playerHydro_.needsTowRecovery && activeVehicleClass_ != FleetVehicleClass::FERRY_SHIP) {
         const HudRect& rT = hudLayout_.towRecoveryBtn;
         slateBatcher_.addRoundedRect(rT.x, rT.y, rT.w, rT.h, dp(12.0f), 0.78f, 0.22f, 0.14f, 0.94f);
         slateBatcher_.addText(rT.x, rT.y + (rT.h - smallH) * 0.5f, smallH, "CALL TOW RECOVERY", 1.0f, 0.96f, 0.90f, 1.0f, true, rT.w);
@@ -2010,9 +2609,9 @@ void GwtsNativeEngine::renderNativeSlateHud() {
         std::snprintf(buf, sizeof(buf), "LOD0-3: %d/%d/%d/%d | CULLED %d", snap.lod0Count, snap.lod1Count, snap.lod2Count, snap.lod3Count, snap.coneCulledCount + snap.frustumCulledCount);
         slateBatcher_.addText(p.x + dp(12.0f), p.y + dp(69.0f), smallH, buf, 0.96f, 0.78f, 0.36f, 1.0f);
 
-        std::snprintf(buf, sizeof(buf), "%02d:%02d %s | ICE %.0f%% | LTS %d",
+        std::snprintf(buf, sizeof(buf), "%02d:%02d %s | STEER %s | LTS %d",
                       hh, mm, weatherShortName(weatherPreset_),
-                      weatherEngine_.state().blackIceMask * 100.0f,
+                      steeringModeShortLabel(inputMapper_.settings().steeringInputMode),
                       lightCluster_.activeLightCount());
         slateBatcher_.addText(p.x + dp(12.0f), p.y + dp(88.0f), smallH, buf, 0.76f, 0.92f, 0.98f, 1.0f);
 
@@ -2020,7 +2619,50 @@ void GwtsNativeEngine::renderNativeSlateHud() {
         slateBatcher_.addText(p.x + dp(12.0f), p.y + dp(107.0f), smallH, buf, 0.65f, 0.75f, 0.88f, 1.0f);
     }
 
-    // 8. Environment & Live Shader Control Panel
+    // 8. Phase 06 ETS2 Control & Steering Settings Modal
+    if (showNativeSettings_) {
+        const HudRect& sp = hudLayout_.settingsPanel;
+        slateBatcher_.addRoundedRect(sp.x, sp.y, sp.w, sp.h, dp(12.0f), 0.04f, 0.07f, 0.13f, 0.96f);
+
+        auto drawPill = [&](const HudRect& r, const char* txt, float ar, float ag, float ab) {
+            slateBatcher_.addRoundedRect(r.x, r.y, r.w, r.h, dp(7.0f), ar, ag, ab, 0.94f);
+            slateBatcher_.addText(r.x, r.y + (r.h - smallH * 0.9f) * 0.5f, smallH * 0.9f, txt, 0.96f, 0.98f, 1.00f, 1.0f, true, r.w);
+        };
+
+        const ControlSettings& cs = inputMapper_.settings();
+        drawPill(hudLayout_.settingsSteerTiltBtn, "TILT",
+                 cs.steeringInputMode == SteeringInputMode::TILT ? 0.22f : 0.12f,
+                 cs.steeringInputMode == SteeringInputMode::TILT ? 0.58f : 0.18f,
+                 cs.steeringInputMode == SteeringInputMode::TILT ? 0.88f : 0.28f);
+        drawPill(hudLayout_.settingsSteerBtnsBtn, "BTN",
+                 cs.steeringInputMode == SteeringInputMode::BUTTONS ? 0.22f : 0.12f,
+                 cs.steeringInputMode == SteeringInputMode::BUTTONS ? 0.58f : 0.18f,
+                 cs.steeringInputMode == SteeringInputMode::BUTTONS ? 0.88f : 0.28f);
+        drawPill(hudLayout_.settingsSteerJoyBtn, "JOY",
+                 cs.steeringInputMode == SteeringInputMode::JOYSTICK ? 0.22f : 0.12f,
+                 cs.steeringInputMode == SteeringInputMode::JOYSTICK ? 0.58f : 0.18f,
+                 cs.steeringInputMode == SteeringInputMode::JOYSTICK ? 0.88f : 0.28f);
+
+        drawPill(hudLayout_.settingsPedalSwapBtn,
+                 cs.pedalSwapLeftRight ? "PEDALS:L" : "PEDALS:R",
+                 cs.pedalSwapLeftRight ? 0.20f : 0.14f, 0.36f, 0.56f);
+        drawPill(hudLayout_.settingsInvertYBtn,
+                 cs.invertYAxis ? "INV Y:ON" : "INV Y:OFF",
+                 cs.invertYAxis ? 0.56f : 0.14f, 0.28f, 0.28f);
+
+        const double cVals[4] = {cs.steeringSensitivity, cs.steeringNonLinearity, cs.deadzone, cs.autoCenterSpeed};
+        static const char* kSetLabels[4] = {"SENS", "NLIN", "DEAD", "CNTR"};
+        for (int k = 0; k < 4; ++k) {
+            const HudRect& mBtn = hudLayout_.settingsMinusBtn[k];
+            const HudRect& pBtn = hudLayout_.settingsPlusBtn[k];
+            std::snprintf(buf, sizeof(buf), "%s %.2f", kSetLabels[k], cVals[k]);
+            slateBatcher_.addText(sp.x + dp(10.0f), mBtn.y + (mBtn.h - smallH) * 0.5f, smallH, buf, 0.88f, 0.94f, 1.00f, 1.0f);
+            drawPill(mBtn, "-", 0.16f, 0.22f, 0.32f);
+            drawPill(pBtn, "+", 0.20f, 0.36f, 0.56f);
+        }
+    }
+
+    // 8b. Environment & Live Shader Control Panel
     if (showNativeEnvPanel_) {
         const HudRect& ep = hudLayout_.envPanel;
         slateBatcher_.addRoundedRect(ep.x, ep.y, ep.w, ep.h, dp(12.0f), 0.04f, 0.07f, 0.12f, 0.95f);
@@ -2030,7 +2672,6 @@ void GwtsNativeEngine::renderNativeSlateHud() {
             slateBatcher_.addText(r.x, r.y + (r.h - smallH) * 0.5f, smallH, txt, 0.96f, 0.98f, 1.00f, 1.0f, true, r.w);
         };
 
-        // Row 0: WorldClock time adjust
         drawPill(hudLayout_.envTimeMinusBtn, "-2H", 0.14f, 0.22f, 0.34f);
         drawPill(hudLayout_.envTimePlusBtn,  "+2H", 0.14f, 0.22f, 0.34f);
         std::snprintf(buf, sizeof(buf), "TIME %02d:%02d", hh, mm);
@@ -2039,12 +2680,10 @@ void GwtsNativeEngine::renderNativeSlateHud() {
         slateBatcher_.addText(timeMidX, hudLayout_.envTimeMinusBtn.y + (hudLayout_.envTimeMinusBtn.h - smallH) * 0.5f,
                               smallH, buf, 0.98f, 0.86f, 0.42f, 1.0f, true, timeMidW);
 
-        // Row 1: Weather & Lights
         drawPill(hudLayout_.envWeatherBtn, weatherShortName(weatherPreset_), 0.16f, 0.34f, 0.56f);
         const char* ltsTxt = !headlightsOn_ ? "LTS OFF" : (highBeamOn_ ? "HIGH BM" : "LOW BM");
         drawPill(hudLayout_.envLightsBtn, ltsTxt, headlightsOn_ ? 0.42f : 0.16f, headlightsOn_ ? 0.38f : 0.20f, 0.18f);
 
-        // Row 2: Mirrors & Wipers
         const int mq = sideMirrorRenderer_.qualityMode();
         const char* mirTxt = (mq == 0) ? "MIR OFF" : (mq == 1 ? "MIR 30" : "MIR 60");
         drawPill(hudLayout_.envMirrorBtn, mirTxt, mq > 0 ? 0.18f : 0.14f, mq > 0 ? 0.44f : 0.18f, 0.36f);
@@ -2052,7 +2691,6 @@ void GwtsNativeEngine::renderNativeSlateHud() {
         const char* wipTxt = (wm == WiperMode::OFF) ? "WIP OFF" : (wm == WiperMode::INTERMITTENT ? "WIP INT" : "WIP FST");
         drawPill(hudLayout_.envWiperBtn, wipTxt, wm != WiperMode::OFF ? 0.18f : 0.14f, 0.28f, 0.48f);
 
-        // Rows 3..6: Live PostColorParams uniforms (Exposure, Contrast, Saturation, Gamma)
         const float vals[4] = {postColorParams_.exposureEv, postColorParams_.contrast, postColorParams_.saturation, postColorParams_.gamma};
         static const char* kLabels[4] = {"EV", "CNT", "SAT", "GAM"};
         for (int g = 0; g < 4; ++g) {
@@ -2110,8 +2748,97 @@ NativeTelemetrySnapshot GwtsNativeEngine::readTelemetry() const {
 }
 
 void GwtsNativeEngine::initPlayerPhysicsAt(double x, double groundY, double z, double yawRad) {
-    playerBody_.configureBoxMass(18500.0, {4.4, 1.45, 1.25});
-    playerBody_.pos = {x, groundY + 1.45, z};
+    playerBody_ = RigidBody{};
+    double halfY = 1.45;
+    switch (activeVehicleClass_) {
+        case FleetVehicleClass::DELIVERY_VAN:
+            playerBody_.configureBoxMass(3400.0, {2.9, 1.05, 0.98});
+            halfY = 1.05;
+            playerSuspension_.configureSedan4x4(3400.0);
+            playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::VAN_DIESEL_150HP);
+            playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
+            inputMapper_.setContext(InputContextKind::CAR_VAN);
+            vanCtrl_.isMinivan = false;
+            vanCtrl_.initParcels(4, false);
+            break;
+        case FleetVehicleClass::MINIVAN:
+            playerBody_.configureBoxMass(2350.0, {2.4, 0.92, 0.92});
+            halfY = 0.92;
+            playerSuspension_.configureSedan4x4(2350.0);
+            playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::VAN_DIESEL_150HP);
+            playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
+            inputMapper_.setContext(InputContextKind::CAR_VAN);
+            vanCtrl_.isMinivan = true;
+            vanCtrl_.initParcels(3, false);
+            break;
+        case FleetVehicleClass::EXECUTIVE_SEDAN:
+            playerBody_.configureBoxMass(1850.0, {2.45, 0.72, 0.90});
+            halfY = 0.72;
+            playerSuspension_.configureSedan4x4(1850.0);
+            playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::SEDAN_TURBO_260HP);
+            playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
+            inputMapper_.setContext(InputContextKind::CAR_VAN);
+            break;
+        case FleetVehicleClass::CITY_BUS:
+            playerBody_.configureBoxMass(15800.0, {5.95, 1.55, 1.24});
+            halfY = 1.55;
+            playerSuspension_.configureSemiTruck4x2(15800.0);
+            playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::BUS_360HP);
+            playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
+            inputMapper_.setContext(InputContextKind::BUS);
+            busCtrl_.baseRestCaptured = false;
+            busCtrl_.kneelEngaged = false;
+            break;
+        case FleetVehicleClass::MOTORCYCLE:
+            playerBody_.configureBoxMass(285.0, {1.0, 0.65, 0.45});
+            halfY = 0.65;
+            playerSuspension_.configureMotorcycle(285.0);
+            playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::MOTO_140HP);
+            playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
+            inputMapper_.setContext(InputContextKind::MOTORCYCLE);
+            motoCtrl_.setMounted(true);
+            break;
+        case FleetVehicleClass::RAIL_TRAIN:
+            playerBody_.configureBoxMass(180000.0, {9.6, 1.9, 1.46});
+            halfY = 1.9;
+            playerSuspension_.configureSemiTruck4x2(180000.0);
+            playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::SCANIA_V8_730HP);
+            playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
+            inputMapper_.setContext(InputContextKind::TRAIN);
+            break;
+        case FleetVehicleClass::FERRY_SHIP:
+            playerBody_.configureBoxMass(1200000.0, {38.0, 4.5, 8.5});
+            halfY = 2.2;
+            playerSuspension_.specs.clear();
+            playerSuspension_.states.clear();
+            playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::SCANIA_V8_730HP);
+            playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::COASTAL_FERRY_RORO);
+            inputMapper_.setContext(InputContextKind::SHIP);
+            break;
+        case FleetVehicleClass::AIRPLANE:
+            playerBody_.configureBoxMass(19500.0, {11.2, 2.2, 1.5});
+            halfY = 1.35;
+            playerSuspension_.configureSedan4x4(19500.0);
+            playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::SCANIA_V8_730HP);
+            playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
+            inputMapper_.setContext(InputContextKind::AIRPLANE);
+            planeCtrl_.flightState = {};
+            planeCtrl_.flightState.weightOnWheels = true;
+            planeCtrl_.flightState.gearDown = true;
+            planeCtrl_.throttleLever01 = 0.0;
+            break;
+        case FleetVehicleClass::SEMI_TRUCK:
+        default:
+            playerBody_.configureBoxMass(18500.0, {4.4, 1.45, 1.25});
+            halfY = 1.45;
+            playerSuspension_.configureSemiTruck4x2(18500.0);
+            playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::SCANIA_V8_730HP);
+            playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
+            inputMapper_.setContext(InputContextKind::TRUCK);
+            break;
+    }
+
+    playerBody_.pos = {x, groundY + halfY, z};
     playerBody_.orientation = Quatd::fromYawPitchRoll(yawRad, 0.0, 0.0);
     playerBody_.vel = {};
     playerBody_.angVel = {};
@@ -2119,15 +2846,12 @@ void GwtsNativeEngine::initPlayerPhysicsAt(double x, double groundY, double z, d
     playerBody_.torqueAccum = {};
     playerBody_.sleeping = false;
 
-    playerSuspension_.configureSemiTruck4x2(18500.0);
-    playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::SCANIA_V8_730HP);
     playerPowertrain_ = {};
     playerPowertrain_.selector = GearSelector::DRIVE;
     playerPowertrain_.currentGear = 1;
     playerPowertrain_.engineRpm = playerPowertrainProf_.idleRpm;
 
     playerBrakes_ = {};
-    playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
     playerHydro_ = {};
     playerDamage_ = {};
     playerCrosswind_ = {};
@@ -2135,6 +2859,8 @@ void GwtsNativeEngine::initPlayerPhysicsAt(double x, double groundY, double z, d
     simWheelSnowSpray_ = 0.0f;
     lastGoodRoadX_ = x;
     lastGoodRoadZ_ = z;
+    doorAnimator_.configureForClass(activeVehicleClass_);
+    entryExit_.resetSeated(activeVehicleClass_, playerBody_);
     playerPhysicsInitialized_ = true;
 }
 
@@ -2188,79 +2914,200 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
         return d - kPi;
     };
 
-    const double turnDir = (turnRightHeld_ ? 1.0 : 0.0) - (turnLeftHeld_ ? 1.0 : 0.0);
-    if (turnDir != 0.0) {
+    auto contextForClass = [](FleetVehicleClass cls) -> InputContextKind {
+        switch (cls) {
+            case FleetVehicleClass::DELIVERY_VAN:
+            case FleetVehicleClass::MINIVAN:
+            case FleetVehicleClass::EXECUTIVE_SEDAN: return InputContextKind::CAR_VAN;
+            case FleetVehicleClass::CITY_BUS:        return InputContextKind::BUS;
+            case FleetVehicleClass::MOTORCYCLE:      return InputContextKind::MOTORCYCLE;
+            case FleetVehicleClass::RAIL_TRAIN:      return InputContextKind::TRAIN;
+            case FleetVehicleClass::FERRY_SHIP:      return InputContextKind::SHIP;
+            case FleetVehicleClass::AIRPLANE:        return InputContextKind::AIRPLANE;
+            case FleetVehicleClass::SEMI_TRUCK:
+            default:                                 return InputContextKind::TRUCK;
+        }
+    };
+
+    // Sync continuous raw channels cleanly into InputMapper
+    rawInput_.accelPedalHeld = accelPedalHeld_;
+    rawInput_.brakePedalHeld = brakePedalHeld_;
+    rawInput_.leftSteerBtnHeld = turnLeftHeld_;
+    rawInput_.rightSteerBtnHeld = turnRightHeld_;
+    rawInput_.joystickX = moveStrafe_;
+    rawInput_.joystickY = moveForward_;
+    rawInput_.tiltRollRad = latestTiltRollRad_;
+    inputMapper_.setContext(entryExit_.isOnFoot() ? InputContextKind::ON_FOOT : contextForClass(activeVehicleClass_));
+    mappedInput_ = inputMapper_.update(rawInput_, dtSec);
+
+    if (std::abs(mappedInput_.steerNormalized) > 0.02 ||
+        mappedInput_.throttle01 > 0.02 || mappedInput_.brake01 > 0.02 ||
+        std::hypot(mappedInput_.walkForward, mappedInput_.walkStrafe) > 0.02) {
         playerHasInteracted_ = true;
     }
 
+    // Handle Physical On-Foot Locomotion & Climb-In / Step-Out Sequences
+    if (entryExit_.isOnFoot() || entryExit_.isBusy()) {
+        entryExit_.update(dtSec, playerBody_, doorAnimator_);
+        doorAnimator_.update(0.0, dtSec);
+
+        if (entryExit_.isOnFoot()) {
+            const double wMag = std::hypot(mappedInput_.walkForward, mappedInput_.walkStrafe);
+            if (wMag > 0.04) {
+                const double camFwdX = -std::cos(orbitYawRad_), camFwdZ = -std::sin(orbitYawRad_);
+                const double camRightX = std::sin(orbitYawRad_), camRightZ = -std::cos(orbitYawRad_);
+                const double stepDist = 4.8 * std::min(1.0, wMag) * dtSec;
+                const double candX = std::clamp(targetX_ + (camFwdX * mappedInput_.walkForward + camRightX * mappedInput_.walkStrafe) / wMag * stepDist, -9900.0, 9900.0);
+                const double candZ = std::clamp(targetZ_ + (camFwdZ * mappedInput_.walkForward + camRightZ * mappedInput_.walkStrafe) / wMag * stepDist, -9900.0, 9900.0);
+                GroundHit gh{};
+                world_.sampleGroundSurface(candX, candZ, targetY_ + 2.5, GroundLayerMask::ALL_WITH_WATER, gh);
+                if (gh.hit && gh.waterDepthM <= 1.0 && gh.surfaceType != SurfaceType::WATER) {
+                    double px = 0.0, pz = 0.0;
+                    if (!urbanBuilder_.checkBuildingCollision(candX, gh.hitY, candZ, 0.45, px, pz)) {
+                        targetX_ = candX;
+                        targetY_ = gh.hitY;
+                        targetZ_ = candZ;
+                        playerYawRad_ = std::atan2(-(candZ - entryExit_.characterWorldPos().z), candX - entryExit_.characterWorldPos().x);
+                    }
+                }
+                speedMps_ = 4.8 * std::min(1.0, wMag);
+            } else {
+                speedMps_ = 0.0;
+            }
+            entryExit_.resetOnFoot(targetX_, targetY_, targetZ_, playerYawRad_);
+        } else {
+            const Vec3d cp = entryExit_.characterWorldPos();
+            targetX_ = cp.x;
+            targetY_ = cp.y;
+            targetZ_ = cp.z;
+            speedMps_ = 0.0;
+        }
+        return;
+    }
+
+    doorAnimator_.update(speedMps_, dtSec);
+
+    // Non-wheeled / specialized multi-modal dispatches (Train, Ferry Ship, Airplane)
+    if (activeVehicleClass_ == FleetVehicleClass::RAIL_TRAIN) {
+        if (trainCtrl_.consist.cars.empty()) {
+            trainCtrl_.configureOnWorld(world_.railNetwork, 8, 180.0);
+        }
+        trainCtrl_.stepTrain(world_.railNetwork, mappedInput_.throttle01, mappedInput_.brake01, targetX_, targetZ_, dtSec);
+        if (!trainCtrl_.consist.cars.empty()) {
+            const auto& loco = trainCtrl_.consist.cars[0];
+            playerBody_.pos = {loco.centerX, loco.centerY + playerBody_.halfExtents.y, loco.centerZ};
+            playerBody_.orientation = Quatd::fromYawPitchRoll(loco.yawRad, loco.pitchRad, 0.0);
+            targetX_ = loco.centerX;
+            targetY_ = loco.centerY;
+            targetZ_ = loco.centerZ;
+            playerYawRad_ = loco.yawRad;
+            speedMps_ = std::abs(trainCtrl_.consist.speedMps);
+            if (!touchOrbitActive_ && playerHasInteracted_ && speedMps_ > 0.8) {
+                const double camErr = wrapAngleDiff(kPi - playerYawRad_, orbitYawRad_);
+                orbitYawRad_ += camErr * std::min(1.0, 1.45 * dtSec);
+            }
+        }
+        return;
+    }
+
+    if (activeVehicleClass_ == FleetVehicleClass::FERRY_SHIP) {
+        ferryCtrl_.stepShip(
+            playerBody_, playerHydroProf_, playerHydro_, world_,
+            engineLoop_.totalSimTimeSec,
+            mappedInput_.throttle01, mappedInput_.brake01, mappedInput_.steerNormalized,
+            floatingOrigin_.cameraWorldPos.x, floatingOrigin_.cameraWorldPos.z, dtSec,
+            shipCarryingTruck_ ? &shipCarryBackupTruck_ : nullptr
+        );
+        targetX_ = playerBody_.pos.x;
+        targetY_ = playerBody_.pos.y - playerBody_.halfExtents.y;
+        targetZ_ = playerBody_.pos.z;
+        const Vec3d shipFwd = playerBody_.orientation.rotate({1.0, 0.0, 0.0});
+        playerYawRad_ = std::atan2(-shipFwd.z, shipFwd.x);
+        speedMps_ = std::hypot(playerBody_.vel.x, playerBody_.vel.z);
+        if (!touchOrbitActive_ && playerHasInteracted_ && speedMps_ > 0.5) {
+            const double camErr = wrapAngleDiff(kPi - playerYawRad_, orbitYawRad_);
+            orbitYawRad_ += camErr * std::min(1.0, 1.25 * dtSec);
+        }
+        return;
+    }
+
+    if (activeVehicleClass_ == FleetVehicleClass::AIRPLANE) {
+        double yokePitch = 0.0;
+        if (touchStickActive_) {
+            yokePitch = inputMapper_.settings().invertYAxis ? -rawInput_.joystickY : rawInput_.joystickY; // safe pitch
+        } else if (mappedInput_.throttle01 > 0.65 && planeCtrl_.flightState.airspeedKnots > 115.0) {
+            yokePitch = 0.42;
+        }
+        planeCtrl_.stepAirplane(
+            playerBody_, world_,
+            mappedInput_.throttle01, mappedInput_.brake01,
+            mappedInput_.steerNormalized, yokePitch, dtSec
+        );
+        targetX_ = playerBody_.pos.x;
+        targetY_ = playerBody_.pos.y - playerBody_.halfExtents.y;
+        targetZ_ = playerBody_.pos.z;
+        const Vec3d acFwd = playerBody_.orientation.rotate({1.0, 0.0, 0.0});
+        playerYawRad_ = std::atan2(-acFwd.z, acFwd.x);
+        speedMps_ = std::hypot(playerBody_.vel.x, playerBody_.vel.z);
+        if (!touchOrbitActive_ && playerHasInteracted_ && speedMps_ > 1.5) {
+            const double camErr = wrapAngleDiff(kPi - playerYawRad_, orbitYawRad_);
+            orbitYawRad_ += camErr * std::min(1.0, 1.65 * dtSec);
+        }
+        return;
+    }
+
+    // Wheeled Fleet Vehicles (Semi-Truck, Delivery Van, Minivan, Executive Sedan, City Bus, Motorcycle)
     const Vec3d fwdWorld = playerBody_.orientation.rotate({1.0, 0.0, 0.0});
-    const Vec3d rgtWorld = playerBody_.orientation.rotate({0.0, 0.0, 1.0});
     const double forwardSpeedMps = playerBody_.vel.x * fwdWorld.x + playerBody_.vel.z * fwdWorld.z;
     const double absSpeed = std::abs(forwardSpeedMps);
 
-    // Smooth chase-camera follow behind vehicle heading when not actively dragging orbit
     if (!touchOrbitActive_ && playerHasInteracted_) {
-        if (turnDir != 0.0 && absSpeed < 0.8) {
-            orbitYawRad_ += turnDir * 1.45 * dtSec;
+        if (std::abs(mappedInput_.steerNormalized) > 0.05 && absSpeed < 0.8) {
+            orbitYawRad_ += mappedInput_.steerNormalized * 1.45 * dtSec;
         } else if (absSpeed > 1.0) {
             const double camErr = wrapAngleDiff(kPi - playerYawRad_, orbitYawRad_);
-            const double followRate = (turnDir != 0.0) ? 2.4 : 1.55;
+            const double followRate = (std::abs(mappedInput_.steerNormalized) > 0.05) ? 2.4 : 1.55;
             orbitYawRad_ += camErr * std::min(1.0, followRate * dtSec);
         }
     }
 
-    double throttle01 = 0.0;
-    double brake01 = 0.0;
-    double steerRad = 0.0;
+    // Strict ETS2 separation: Accelerator drives throttle01, Brake pedal strictly applies brake01 (NEVER reverses!)
+    double throttle01 = mappedInput_.throttle01;
+    double brake01 = mappedInput_.brake01;
+    double steerCtrl = mappedInput_.steerNormalized; // -1 left .. +1 right
+    double escYawDampingNm = 0.0;
 
-    const double mag = std::hypot(moveStrafe_, moveForward_);
-    if (mag > 0.04) {
-        // Compute camera-relative desired travel vector so touch thumbstick steers intuitively
-        const double camFwdX = -std::cos(orbitYawRad_), camFwdZ = -std::sin(orbitYawRad_);
-        const double camRightX = std::sin(orbitYawRad_), camRightZ = -std::cos(orbitYawRad_);
-        const double dirX = (camFwdX * moveForward_ + camRightX * moveStrafe_) / mag;
-        const double dirZ = (camFwdZ * moveForward_ + camRightZ * moveStrafe_) / mag;
-
-        const double dotFwd = dirX * fwdWorld.x + dirZ * fwdWorld.z;
-        const double dotRgt = dirX * rgtWorld.x + dirZ * rgtWorld.z;
-
-        // If player pulls stick directly opposite current forward velocity while moving > 1.2 m/s, apply STRICT SERVICE BRAKE (never reverses!)
-        if (dotFwd < -0.35 && forwardSpeedMps > 1.2) {
-            brake01 = std::min(1.0, mag);
-            throttle01 = 0.0;
-            PowertrainSystem::requestSelector(playerPowertrain_, GearSelector::DRIVE, absSpeed);
-        } else if (dotFwd < -0.55 && absSpeed <= 0.35) {
-            // Only engage REVERSE from near-standstill on deliberate reverse hold; steerRad > 0 swings rear left (-Z)
-            PowertrainSystem::requestSelector(playerPowertrain_, GearSelector::REVERSE, absSpeed);
-            throttle01 = std::min(1.0, mag * 0.72);
-            brake01 = 0.0;
-            steerRad = std::clamp(-dotRgt * 0.55, -0.52, 0.52);
-        } else {
-            PowertrainSystem::requestSelector(playerPowertrain_, GearSelector::DRIVE, absSpeed);
-            throttle01 = std::min(1.0, mag);
-            brake01 = 0.0;
-            const double desiredYaw = std::atan2(-dirZ, dirX);
-            const double yawErr = wrapAngleDiff(desiredYaw, playerYawRad_);
-            // +yawErr turns LEFT (+yaw); Pacejka +steerRad steers front wheels LEFT (+yaw)
-            steerRad = std::clamp(yawErr * 0.85, -0.52, 0.52);
-        }
-        if (turnDir != 0.0) {
-            steerRad = std::clamp(-turnDir * 0.45, -0.52, 0.52);
-        }
-    } else if (turnDir != 0.0) {
-        // Dedicated Turn L / Turn R steers wheels and applies gentle crawl torque if unparked so direction changes cleanly
-        steerRad = std::clamp(-turnDir * 0.45, -0.52, 0.52);
-        if (!playerBrakes_.parkingBrake) {
-            PowertrainSystem::requestSelector(playerPowertrain_, GearSelector::DRIVE, absSpeed);
-            throttle01 = (absSpeed < 6.0) ? 0.38 : 0.18;
-            brake01 = 0.0;
-        }
+    if (activeVehicleClass_ == FleetVehicleClass::SEMI_TRUCK) {
+        throttle01 = truckCtrl_.stepSystems(
+            throttle01, brake01, steerCtrl, forwardSpeedMps,
+            playerPowertrain_, playerBrakes_, FifthWheelState{}, dtSec
+        );
+    } else if (activeVehicleClass_ == FleetVehicleClass::EXECUTIVE_SEDAN) {
+        double adjThrottle = throttle01;
+        double adjSteer = steerCtrl;
+        carCtrl_.evaluateDrivingAssist(
+            throttle01, steerCtrl, forwardSpeedMps, playerBody_.angVel.y, 0.0,
+            doorAnimator_, playerPowertrainProf_, adjThrottle, adjSteer, escYawDampingNm
+        );
+        throttle01 = adjThrottle;
+        steerCtrl = adjSteer;
+        playerBody_.torqueAccum.y += escYawDampingNm;
+    } else if (activeVehicleClass_ == FleetVehicleClass::CITY_BUS) {
+        double allowedThr = throttle01;
+        busCtrl_.stepBusSystems(throttle01, forwardSpeedMps, false, doorAnimator_, playerSuspension_, allowedThr, dtSec);
+        throttle01 = allowedThr;
+    } else if (activeVehicleClass_ == FleetVehicleClass::MOTORCYCLE) {
+        motoCtrl_.stepMoto(
+            throttle01, brake01, steerCtrl, forwardSpeedMps, playerBody_.angVel.y,
+            weatherEngine_.state().rainIntensity, groundHit_.inTunnel, dtSec
+        );
     }
+
+    const double steerRad = std::clamp(-steerCtrl * 0.52, -0.52, 0.52);
 
     // 1. Multi-wheel sphere-cast suspension & zero-sink ground alignment
     playerSuspension_.update(playerBody_, world_, dtSec, weatherEngine_.state().blackIceMask, true);
 
-    // Compute average driven wheel omega & aggregate ground contact flags
     double drivenOmegaSum = 0.0;
     int drivenCount = 0;
     bool anyOnBridge = false;
@@ -2292,8 +3139,9 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
         lastGoodRoadZ_ = playerBody_.pos.z;
     }
 
-    // 2. ETS2 Diesel Powertrain + 12-speed Auto/Manual
-    const bool engineRunning = !playerHydro_.engineHydroLocked;
+    // 2. ETS2 Powertrain + Gearbox
+    const bool engineRunning = !playerHydro_.engineHydroLocked &&
+        (activeVehicleClass_ != FleetVehicleClass::SEMI_TRUCK || truckCtrl_.ignitionStage == TruckIgnitionStage::RUNNING);
     PowertrainSystem::update(playerPowertrainProf_, playerPowertrain_,
                              engineRunning ? throttle01 : 0.0,
                              avgDrivenOmega, forwardSpeedMps, dtSec);
@@ -2302,7 +3150,7 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
         : 0.0;
     const double drivePerWheelNm = (drivenCount > 0) ? (effDriveTorqueNm / drivenCount) : 0.0;
 
-    // 3. Pacejka Tire Slip (Dry/Wet/Dirt/Snow/Black-Ice) + Strict Brake/ABS/Retarder/Parking + Wheel Dust/Snow Triggers
+    // 3. Pacejka Tire Slip + Strict Brake/ABS/Retarder/Parking + Wheel Dust/Snow Triggers
     bool frameAbs = false;
     float maxDust = 0.0f;
     float maxSnowSpray = 0.0f;
@@ -2330,13 +3178,11 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
             const double vLong = hubVel.x * wFwd.x + hubVel.z * wFwd.z;
             const double vLat  = hubVel.x * wRgt.x + hubVel.z * wRgt.z;
 
-            // Update wheel angular velocity under drive + strict opposing brake torques
             const double axleTorque = (sp.isDriven ? drivePerWheelNm : 0.0) + brakeTq;
             const double groundSyncOmega = vLong / std::max(0.25, sp.radiusM);
             const double wheelInertia = 14.0;
             double nextOmega = ws.wheelOmegaRadS + (axleTorque / wheelInertia) * dtSec;
             nextOmega = nextOmega * 0.35 + groundSyncOmega * 0.65;
-            // Strict brake hold clamp to 0 when stopped with brakes/parking brake active
             if ((brake01 > 0.05 || playerBrakes_.parkingBrake) && std::abs(vLong) < 0.12 && std::abs(drivePerWheelNm) < 50.0) {
                 nextOmega = 0.0;
             }
@@ -2349,7 +3195,6 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
             maxDust = std::max(maxDust, tf.dustIntensity);
             maxSnowSpray = std::max(maxSnowSpray, tf.snowSprayIntensity);
 
-            // Apply longitudinal propulsion + braking + Pacejka lateral cornering force capped by contact grip
             double reqLongForce = (axleTorque / std::max(0.25, sp.radiusM));
             const double maxTractionN = std::max(1.0, ws.normalForceN * static_cast<double>(ws.frictionMu) * 1.15);
             reqLongForce = std::clamp(reqLongForce, -maxTractionN, maxTractionN);
@@ -2391,11 +3236,9 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
         playerBody_.vel.y += (playerBody_.forceAccum.y * playerBody_.invMass - RigidBodyWorld::kGravityMps2) * dtSec;
         playerBody_.vel.z += (playerBody_.forceAccum.z * playerBody_.invMass) * dtSec;
 
-        // Aerodynamic drag + parking hill hold
         playerBody_.vel.x *= std::max(0.0, 1.0 - dtSec * 0.045);
         playerBody_.vel.z *= std::max(0.0, 1.0 - dtSec * 0.045);
 
-        // Brake-never-reverses and hill-hold zero snap when brakes/park held near standstill
         const double spdHoriz = std::hypot(playerBody_.vel.x, playerBody_.vel.z);
         if ((playerBrakes_.parkingBrake || brake01 > 0.15) && spdHoriz < 0.22 && throttle01 < 0.05) {
             playerBody_.vel.x = 0.0;
@@ -2408,7 +3251,6 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
         playerBody_.angVel.y += (invI[3] * playerBody_.torqueAccum.x + invI[4] * playerBody_.torqueAccum.y + invI[5] * playerBody_.torqueAccum.z) * dtSec;
         playerBody_.angVel.z += (invI[6] * playerBody_.torqueAccum.x + invI[7] * playerBody_.torqueAccum.y + invI[8] * playerBody_.torqueAccum.z) * dtSec;
 
-        // Keep chassis pitch/roll stable while preserving genuine suspension & crosswind lean
         const Vec3d upBody = playerBody_.orientation.rotate({0.0, 1.0, 0.0});
         const double corrX = upBody.z * (-3.8);
         const double corrZ = -upBody.x * (-3.8);
@@ -2423,31 +3265,37 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
         const double wx = playerBody_.angVel.x, wy = playerBody_.angVel.y, wz = playerBody_.angVel.z;
         const Quatd q = playerBody_.orientation;
         Quatd nextQ{
-            q.x + 0.5 * (q.w * wx + q.y * wz - q.z * wy) * dtSec,
-            q.y + 0.5 * (q.w * wy - q.x * wz + q.z * wx) * dtSec,
-            q.z + 0.5 * (q.w * wz + q.x * wy - q.y * wx) * dtSec,
-            q.w + 0.5 * (-q.x * wx - q.y * wy - q.z * wz) * dtSec
+            q.x + 0.5 * (wx * q.w + wy * q.z - wz * q.y) * dtSec,
+            q.y + 0.5 * (wy * q.w + wz * q.x - wx * q.z) * dtSec,
+            q.z + 0.5 * (wz * q.w + wx * q.y - wy * q.x) * dtSec,
+            q.w + 0.5 * (-wx * q.x - wy * q.y - wz * q.z) * dtSec
         };
         playerBody_.orientation = nextQ.normalized();
     }
     playerBody_.forceAccum = {};
     playerBody_.torqueAccum = {};
 
+    // Update Van loose parcel dynamics when applicable
+    if (activeVehicleClass_ == FleetVehicleClass::DELIVERY_VAN || activeVehicleClass_ == FleetVehicleClass::MINIVAN) {
+        const double longAccel = (forwardSpeedMps - prevSpeedMps_) / std::max(1e-4, dtSec);
+        vanCtrl_.stepCargoPhysics(doorAnimator_, longAccel, dtSec);
+    }
+
     // 7. Urban Building / Foliage Trunk / Interactive Barrier collisions + Mechanical Wear
     double pushX = 0.0, pushZ = 0.0;
     const double preCollSpeed = std::hypot(playerBody_.vel.x, playerBody_.vel.z);
     bool hitSolid = false;
-    if (urbanBuilder_.checkBuildingCollision(playerBody_.pos.x, playerBody_.pos.y - 1.45, playerBody_.pos.z, 2.2, pushX, pushZ)) {
+    if (urbanBuilder_.checkBuildingCollision(playerBody_.pos.x, playerBody_.pos.y - playerBody_.halfExtents.y, playerBody_.pos.z, 2.2, pushX, pushZ)) {
         playerBody_.pos.x += pushX; playerBody_.pos.z += pushZ;
         playerBody_.vel.x *= 0.25; playerBody_.vel.z *= 0.25;
         hitSolid = true;
     }
-    if (foliageSystem_.checkTrunkCollision(playerBody_.pos.x, playerBody_.pos.y - 1.45, playerBody_.pos.z, 1.4, pushX, pushZ)) {
+    if (foliageSystem_.checkTrunkCollision(playerBody_.pos.x, playerBody_.pos.y - playerBody_.halfExtents.y, playerBody_.pos.z, 1.4, pushX, pushZ)) {
         playerBody_.pos.x += pushX; playerBody_.pos.z += pushZ;
         playerBody_.vel.x *= 0.45; playerBody_.vel.z *= 0.45;
         hitSolid = true;
     }
-    if (interactiveProps_.checkBarrierCollision(playerBody_.pos.x, playerBody_.pos.y - 1.45, playerBody_.pos.z, 1.8, pushX, pushZ)) {
+    if (interactiveProps_.checkBarrierCollision(playerBody_.pos.x, playerBody_.pos.y - playerBody_.halfExtents.y, playerBody_.pos.z, 1.8, pushX, pushZ)) {
         playerBody_.pos.x += pushX; playerBody_.pos.z += pushZ;
         playerBody_.vel.x *= 0.15; playerBody_.vel.z *= 0.15;
         hitSolid = true;
@@ -2467,8 +3315,7 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
         }
     }
     if (groundedWheels > 0) {
-        const double avgTireBottom = minTireGroundY / groundedWheels;
-        targetY_ = avgTireBottom;
+        targetY_ = minTireGroundY / groundedWheels;
     } else {
         targetY_ = playerBody_.pos.y - playerBody_.halfExtents.y;
     }

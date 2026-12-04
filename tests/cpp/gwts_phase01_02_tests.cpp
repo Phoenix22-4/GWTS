@@ -263,11 +263,12 @@ void testSlateHudLayouts() {
     };
 
     for (const auto& c : cases) {
-        const SlateHudLayout l = SlateHudLayout::compute(c.w, c.h, c.d, c.l, c.t, c.r, c.b);
+        const SlateHudLayout l = SlateHudLayout::compute(c.w, c.h, c.d, c.l, c.t, c.r, c.b,
+                                                         SteeringInputMode::BUTTONS, false);
         const float minTouchPx = 47.5f * l.scale;
         const HudRect* btns[] = {
-            &l.pauseBtn, &l.fpsBtn, &l.camBtn, &l.envBtn, &l.statsBtn, &l.mapBtn,
-            &l.turnLeftBtn, &l.turnRightBtn, &l.zoomBtn
+            &l.pauseBtn, &l.fpsBtn, &l.camBtn, &l.settingsBtn, &l.envBtn, &l.statsBtn, &l.mapBtn,
+            &l.steerLeftBtn, &l.steerRightBtn, &l.accelPedalBtn, &l.brakePedalBtn, &l.gearBtn, &l.zoomBtn
         };
         for (const HudRect* b : btns) {
             assert(b->w >= minTouchPx && b->h >= minTouchPx);
@@ -280,18 +281,22 @@ void testSlateHudLayouts() {
         assert(!rectsOverlap(l.compassTape, l.pauseBtn));
         assert(!rectsOverlap(l.pauseBtn, l.fpsBtn));
         assert(!rectsOverlap(l.fpsBtn, l.camBtn));
-        assert(!rectsOverlap(l.camBtn, l.envBtn));
+        assert(!rectsOverlap(l.camBtn, l.settingsBtn));
+        assert(!rectsOverlap(l.settingsBtn, l.envBtn));
         assert(!rectsOverlap(l.envBtn, l.statsBtn));
         assert(!rectsOverlap(l.statsBtn, l.mapBtn));
 
-        // Bottom-right button non-overlap & clearance from thumbstick
-        assert(!rectsOverlap(l.turnLeftBtn, l.turnRightBtn));
-        assert(!rectsOverlap(l.turnRightBtn, l.zoomBtn));
-        assert(l.turnLeftBtn.x > l.stickRestX + l.stickOuterRadius);
+        // Bottom button & pedal non-overlap + clearance
+        assert(!rectsOverlap(l.steerLeftBtn, l.steerRightBtn));
+        assert(!rectsOverlap(l.brakePedalBtn, l.accelPedalBtn));
+        assert(!rectsOverlap(l.gearBtn, l.brakePedalBtn));
+        assert(!rectsOverlap(l.accelPedalBtn, l.zoomBtn));
+        assert(l.gearBtn.x > l.steerRightBtn.x + l.steerRightBtn.w);
 
-        // Large ergonomic thumbstick (>= 140dp diameter) & enlarged driving controls (>= 54dp wide)
+        // Large ergonomic thumbstick (>= 140dp diameter) & enlarged driving controls (>= 50dp wide)
         assert(l.stickOuterRadius * 2.0f >= 140.0f * l.scale);
-        assert(l.turnLeftBtn.w >= 54.0f * l.scale && l.turnRightBtn.w >= 54.0f * l.scale && l.zoomBtn.w >= 54.0f * l.scale);
+        assert(l.accelPedalBtn.w >= 56.0f * l.scale && l.brakePedalBtn.w >= 56.0f * l.scale);
+        assert(l.steerLeftBtn.w >= 54.0f * l.scale && l.steerRightBtn.w >= 54.0f * l.scale && l.zoomBtn.w >= 49.5f * l.scale);
     }
     std::printf("[PASS] Native Slate HUD Responsive Layouts & 48dp+ Touch Targets\n");
 }

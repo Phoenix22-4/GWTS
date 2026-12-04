@@ -805,7 +805,7 @@
 **Phase Goal:** Implement all 9 drivable transport classes with authentic animated doors/ramps, physical climb-in/step-out transitions, working dashboards/cockpits, dedicated control decks per transport mode, and full ETS2-style sensitivity/non-linearity/deadzone input mapping.
 **Dependencies:** Phase 05 Complete `[x]`.
 
-- [ ] **Task 06.01 — Unified Vehicle Door, Ramp & Hatch Animation State Machine**
+- [x] **Task 06.01 — Unified Vehicle Door, Ramp & Hatch Animation State Machine**
   - **Objective:** Animate hinged cab doors, sliding van doors, bi-fold bus doors, cargo tailgates, canopy hatches, and ferry Ro-Ro ramps smoothly.
   - **UE5.8 Reference:** Control Rig / Procedural Pivot Animation Component.
   - **Module Targets:** `app/src/main/cpp/gwts_door_animator.hpp`, `app/src/main/cpp/gwts_door_animator.cpp`.
@@ -817,7 +817,7 @@
   - **Mobile Constraint:** Runs directly in transform buffer without heavy skeletal blending overhead.
   - **Verification:** Visual & unit test exercises open/close cycle on all 9 vehicle classes confirming exact pivot alignment.
 
-- [ ] **Task 06.02 — Climb-In, Step-Up & Disembark Camera + Character Transition Sequence**
+- [x] **Task 06.02 — Climb-In, Step-Up & Disembark Camera + Character Transition Sequence**
   - **Objective:** Let the player physically walk to any vehicle door, open it, climb up the cab steps into the seat, and step back down cleanly.
   - **UE5.8 Reference:** Sequencer / Camera Blend + Character Seat Attachment.
   - **Module Targets:** `app/src/main/cpp/gwts_entry_exit.hpp`, `app/src/main/cpp/gwts_entry_exit.cpp`.
@@ -829,7 +829,7 @@
   - **Mobile Constraint:** Spamming Enter button debounces cleanly via state lock until sequence completes.
   - **Verification:** Automated Enter/Exit soak test (`50` cycles across all 9 vehicles on slopes/curbs) confirms `0` stuck states and `0` vehicle rotation glitches.
 
-- [ ] **Task 06.03 — Heavy Semi-Truck (Scania S730 V8 Class) Cockpit & ETS2 Mechanics**
+- [x] **Task 06.03 — Heavy Semi-Truck (Scania S730 V8 Class) Cockpit & ETS2 Mechanics**
   - **Objective:** Deliver full SCS Euro Truck Simulator-level semi-truck systems: ignition, air-brake release, axle lift, differential lock, retarder, cruise control, cab lights, and trailer coupling.
   - **UE5.8 Reference:** Interactive Cockpit Instrument Cluster & Truck Pawn.
   - **Module Targets:** `app/src/main/cpp/gwts_class_truck.hpp`, `app/src/main/cpp/gwts_class_truck.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
@@ -841,7 +841,7 @@
   - **Mobile Constraint:** Compact collapsible ETS2-style button strip keeps windshield visibility unobstructed.
   - **Verification:** Full cold-start -> couple trailer -> highway cruise -> retarder descent -> dock uncouple test passes cleanly.
 
-- [ ] **Task 06.04 — Delivery Van & Minivan: Walk-In Cargo Bay & Sliding Doors**
+- [x] **Task 06.04 — Delivery Van & Minivan: Walk-In Cargo Bay & Sliding Doors**
   - **Objective:** Implement commercial panel vans (`Sprinter`-class) and passenger minivans with sliding side doors, opening rear doors, and walk-in cargo loading.
   - **UE5.8 Reference:** Enterable Multi-Compartment Vehicle Pawn.
   - **Module Targets:** `app/src/main/cpp/gwts_class_van.hpp`, `app/src/main/cpp/gwts_class_van.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
@@ -853,7 +853,7 @@
   - **Mobile Constraint:** Interior rear bay culls cleanly when doors are closed.
   - **Verification:** Walk-in bay test confirms player steps onto van floor, opens/closes sliding door, and drives away cleanly.
 
-- [ ] **Task 06.05 — Executive Car / Sedan: Passenger Comfort, Trunk & Real Urban Driving**
+- [x] **Task 06.05 — Executive Car / Sedan: Passenger Comfort, Trunk & Real Urban Driving**
   - **Objective:** Implement responsive everyday sedans/executive cars with 4 doors, opening hood/trunk, sport/eco drive modes, and smooth urban steering.
   - **UE5.8 Reference:** Standard 4-Wheel Passenger Vehicle Pawn.
   - **Module Targets:** `app/src/main/cpp/gwts_class_car.hpp`, `app/src/main/cpp/gwts_class_car.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
@@ -865,7 +865,7 @@
   - **Mobile Constraint:** Shares unified PBR clear-coat shader with customizable metallic fleet paint.
   - **Verification:** City traffic loop & highway overtake test confirms smooth steering feel and trunk/door animations.
 
-- [ ] **Task 06.06 — City & Touring Bus: Pneumatic Doors, Kneeling Suspension & Passenger Boarding**
+- [x] **Task 06.06 — City & Touring Bus: Pneumatic Doors, Kneeling Suspension & Passenger Boarding**
   - **Objective:** Build articulated/coach buses with front & center pneumatic out-swing doors, curb-kneeling suspension, interior aisle, and passenger boarding.
   - **UE5.8 Reference:** Articulated/Long-Wheelbase Commercial Vehicle + Passenger Socket Grid.
   - **Module Targets:** `app/src/main/cpp/gwts_class_bus.hpp`, `app/src/main/cpp/gwts_class_bus.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
@@ -877,7 +877,7 @@
   - **Mobile Constraint:** Interior seats simplify to low-poly LODs automatically when exterior camera pulls beyond `25 m`.
   - **Verification:** Bus route stop test confirms kneeling, door opening, pedestrian boarding, interlock safety, and smooth acceleration.
 
-- [ ] **Task 06.07 — Tourer Motorcycle: Rider Mount, Visor View, Kickstand & Lean Controls**
+- [x] **Task 06.07 — Tourer Motorcycle: Rider Mount, Visor View, Kickstand & Lean Controls**
   - **Objective:** Deliver agile motorcycle riding with authentic helmet/handlebar POV, dynamic lean, kickstand toggle, and pannier cargo.
   - **UE5.8 Reference:** Two-Wheeled Vehicle Pawn with Rider IK.
   - **Module Targets:** `app/src/main/cpp/gwts_class_moto.hpp`, `app/src/main/cpp/gwts_class_moto.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
@@ -889,7 +889,7 @@
   - **Mobile Constraint:** Smooth tilt/button lean damping prevents jittery over-leaning on touchscreens.
   - **Verification:** Mountain switchback ride & dismount test confirms natural leaning and stable kickstand park on sloped pullouts.
 
-- [ ] **Task 06.08 — Heavy Freight & Passenger Train: Notch Throttle, Air Brake & Cab Controls**
+- [x] **Task 06.08 — Heavy Freight & Passenger Train: Notch Throttle, Air Brake & Cab Controls**
   - **Objective:** Allow players to walk up to docked locomotives, climb into the train cab, raise the pantograph, and operate continental freight/passenger trains.
   - **UE5.8 Reference:** Rail Locomotive Pawn with Multi-Car Consist Telemetry.
   - **Module Targets:** `app/src/main/cpp/gwts_class_train.hpp`, `app/src/main/cpp/gwts_class_train.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
@@ -901,7 +901,7 @@
   - **Mobile Constraint:** Wagons beyond `350 m` behind locomotive drop to `LOD2` smoothly.
   - **Verification:** Freight yard departure -> junction switch -> station stop test confirms smooth notch acceleration and pneumatic braking.
 
-- [ ] **Task 06.09 — Ro-Ro Ferry & Cargo Ship: Helm, Bow Thrusters, Anchor & Car-Deck Ramp**
+- [x] **Task 06.09 — Ro-Ro Ferry & Cargo Ship: Helm, Bow Thrusters, Anchor & Car-Deck Ramp**
   - **Objective:** Enable players to captain coastal Ro-Ro ferries and river cargo barges—or drive their own truck straight onto the ferry deck and sail across.
   - **UE5.8 Reference:** Maritime Vessel Pawn + Walkable Moving Deck Platform.
   - **Module Targets:** `app/src/main/cpp/gwts_class_ship.hpp`, `app/src/main/cpp/gwts_class_ship.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
@@ -913,7 +913,7 @@
   - **Mobile Constraint:** Bridge windows frame ocean/port vista cleanly via Far Camera.
   - **Verification:** End-to-end multimodal test: Drive Scania onto Ferry -> Climb to Bridge -> Sail 2 km to Calais Port -> Lower Ramp -> Drive Scania off onto motorway.
 
-- [ ] **Task 06.10 — Regional Airplane: Flight Stick, Throttle Quadrants, Flaps, Gear & Runway Ops**
+- [x] **Task 06.10 — Regional Airplane: Flight Stick, Throttle Quadrants, Flaps, Gear & Runway Ops**
   - **Objective:** Operate a regional cargo/passenger turboprop from airport terminal walk-up to flight across the 20×20 km continent and back.
   - **UE5.8 Reference:** Aircraft Pawn with Moving Surface Control Rig.
   - **Module Targets:** `app/src/main/cpp/gwts_class_plane.hpp`, `app/src/main/cpp/gwts_class_plane.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
@@ -925,7 +925,7 @@
   - **Mobile Constraint:** High-altitude flight triggers Far-Camera `LOD2/LOD3` streaming smoothly across 20×20 km without hitching.
   - **Verification:** Airport walk-up -> board airstair -> taxi -> takeoff -> 20 km overflight -> ILS landing -> park at terminal test passes cleanly.
 
-- [ ] **Task 06.11 — ETS2-Style InputMapper (Accelerator, Brake/Reverse & Selectable Tilt/Button/Joystick Steering)**
+- [x] **Task 06.11 — ETS2-Style InputMapper (Accelerator, Brake/Reverse & Selectable Tilt/Button/Joystick Steering)**
   - **Objective:** Bind all ETS2-grade driving pedals (`Accelerator`, `Brake / Reverse`, gear selector `D/N/R`) and user-selectable steering/direction modes (`Tilt`, `Left/Right Buttons`, `Virtual Joystick`, `Touch Wheel`, `Gamepad`) directly into C++ `InputMapper` & Settings, dynamically swapping HUD decks per transport mode.
   - **UE5.8 Reference:** **Enhanced Input** Subsystem (`IMappingContext` per Pawn + Analog Curve Modifiers).
   - **Module Targets:** `app/src/main/cpp/gwts_input_context.hpp`, `app/src/main/cpp/gwts_input_context.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
@@ -938,9 +938,9 @@
   - **Verification:** Unit tests verify `TILT`/`BUTTONS`/`JOYSTICK` mode switching, exact non-linearity curve, deadzone clamping, auto-center return, Accelerator + Brake/Reverse isolation, and zero HUD overlap across all 9 contexts.
 
 **Phase 06 Exit Gate:**
-- [ ] All Tasks `06.01`–`06.11` implemented, tested, and ticked `[x]`.
-- [ ] Player can walk up, open animated doors, climb inside, and authentically operate all 9 transport classes with full ETS2 input curves.
-- [ ] **Phase 06 Complete Status:** `[ ] NOT STARTED` -> Move to Phase 07 ONLY when `11/11` tasks pass.
+- [x] All Tasks `06.01`–`06.11` implemented, tested, and ticked `[x]`.
+- [x] Player can walk up, open animated doors, climb inside, and authentically operate all 9 transport classes with full ETS2 input curves.
+- [x] **Phase 06 Complete Status:** `[x] COMPLETE` — Verified (11/11 tasks verified via `gwts_phase06_tests` + `phase01_02`–`phase05` regression suites & `compile_applet`) -> Ready for Phase 07.
 
 ---
 

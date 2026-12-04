@@ -113,13 +113,16 @@ static const uint8_t kFont8x8[95][8] = {
 // SlateHudLayout — 1:1 shared geometry for draw and hit testing
 // =========================================================================
 SlateHudLayout SlateHudLayout::compute(float viewportW, float viewportH, float density,
-                                       float insetL, float insetT, float insetR, float insetB) {
+                                       float insetL, float insetT, float insetR, float insetB,
+                                       SteeringInputMode steerMode,
+                                       bool pedalSwapLeftRight) {
     SlateHudLayout l;
     l.vpW = std::max(320.0f, viewportW);
     l.vpH = std::max(240.0f, viewportH);
+    l.activeSteerMode = steerMode;
+    l.pedalSwapLeftRight = pedalSwapLeftRight;
 
     const float clampedDensity = std::clamp(density > 0.5f ? density : 2.75f, 1.0f, 4.5f);
-    // Keep UI crisp and comfortably sized without exceeding narrow viewports
     const float maxFitScale = std::min(l.vpW / 500.0f, l.vpH / 320.0f);
     const float s = std::clamp(std::min(clampedDensity, maxFitScale), 1.0f, 4.5f);
     l.scale = s;
@@ -134,128 +137,195 @@ SlateHudLayout SlateHudLayout::compute(float viewportW, float viewportH, float d
     const float mL = l.safeLeft + dp(12.0f);
     const float mT = l.safeTop + dp(10.0f);
     const float mR = l.vpW - l.safeRight - dp(12.0f);
-    const float mB = l.vpH - l.safeBottom - dp(12.0f);
+    const float mB = l.vpH - l.safeBottom - dp(10.0f);
     const float usableW = std::max(dp(300.0f), mR - mL);
 
     const float btnH = dp(48.0f);
-    const float gap = dp(7.0f);
-    const float pauseW = dp(48.0f);
-    const float fpsW   = dp(48.0f);
-    const float camW   = dp(48.0f);
-    const float envW   = dp(48.0f);
-    const float statW  = dp(48.0f);
-    const float mapW   = dp(48.0f);
-    const float totalBtnsW = pauseW + fpsW + camW + envW + statW + mapW + gap * 5.0f;
+    const float gap = dp(5.0f);
+    const float topBtnW = dp(48.0f);
+    const float totalBtnsW = topBtnW * 7.0f + gap * 6.0f;
 
-    const float badgeW = dp(188.0f);
-    const float badgeH = dp(54.0f);
-    const float compassW = dp(124.0f);
+    const float badgeW = dp(172.0f);
+    const float badgeH = dp(52.0f);
+    const float compassW = dp(108.0f);
     const float compassH = dp(44.0f);
 
-    l.topLeftBadge = {mL, mT, std::min(badgeW, usableW * 0.54f), badgeH};
+    l.topLeftBadge = {mL, mT, std::min(badgeW, usableW * 0.48f), badgeH};
 
-    const bool wideTopBar = usableW >= (badgeW + compassW + totalBtnsW + dp(20.0f));
-    const float btnRowY = wideTopBar ? mT : (mT + badgeH + dp(8.0f));
+    const bool wideTopBar = usableW >= (badgeW + compassW + totalBtnsW + dp(16.0f));
+    const float btnRowY = wideTopBar ? mT : (mT + badgeH + dp(6.0f));
 
-    // Right-aligned action strip (shared 1:1 bounds for rendering & touch hits)
+    // Top-Right Action Strip (7 icon buttons >= 48dp tall)
     float bx = mR;
-    bx -= mapW;          l.mapBtn   = {bx, btnRowY, mapW, btnH};
-    bx -= (statW + gap); l.statsBtn = {bx, btnRowY, statW, btnH};
-    bx -= (envW + gap);  l.envBtn   = {bx, btnRowY, envW, btnH};
-    bx -= (camW + gap);  l.camBtn   = {bx, btnRowY, camW, btnH};
-    bx -= (fpsW + gap);  l.fpsBtn   = {bx, btnRowY, fpsW, btnH};
-    bx -= (pauseW + gap); l.pauseBtn = {bx, btnRowY, pauseW, btnH};
+    bx -= topBtnW;          l.mapBtn      = {bx, btnRowY, topBtnW, btnH};
+    bx -= (topBtnW + gap);  l.statsBtn    = {bx, btnRowY, topBtnW, btnH};
+    bx -= (topBtnW + gap);  l.envBtn      = {bx, btnRowY, topBtnW, btnH};
+    bx -= (topBtnW + gap);  l.settingsBtn = {bx, btnRowY, topBtnW, btnH};
+    bx -= (topBtnW + gap);  l.camBtn      = {bx, btnRowY, topBtnW, btnH};
+    bx -= (topBtnW + gap);  l.fpsBtn      = {bx, btnRowY, topBtnW, btnH};
+    bx -= (topBtnW + gap);  l.pauseBtn    = {bx, btnRowY, topBtnW, btnH};
 
     if (wideTopBar) {
-        const float minCx = l.topLeftBadge.x + l.topLeftBadge.w + dp(10.0f);
-        const float maxCx = l.pauseBtn.x - dp(10.0f) - compassW;
+        const float minCx = l.topLeftBadge.x + l.topLeftBadge.w + dp(8.0f);
+        const float maxCx = l.pauseBtn.x - dp(8.0f) - compassW;
         const float centeredX = mL + (usableW - compassW) * 0.5f;
         const float compX = std::clamp(centeredX, minCx, std::max(minCx, maxCx));
         l.compassTape = {compX, mT, compassW, compassH};
     } else {
-        const float remW = std::max(dp(96.0f), usableW - l.topLeftBadge.w - dp(8.0f));
+        const float remW = std::max(dp(92.0f), usableW - l.topLeftBadge.w - dp(8.0f));
         l.compassTape = {l.topLeftBadge.x + l.topLeftBadge.w + dp(8.0f), mT, remW, compassH};
     }
 
-    // Bottom-left large ergonomic virtual thumbstick (156 dp ring, 68 dp knob)
-    l.stickOuterRadius = dp(78.0f);
-    l.stickKnobRadius = dp(34.0f);
-    l.stickTravelRadius = dp(64.0f);
-    l.stickRestX = mL + l.stickOuterRadius + dp(12.0f);
-    l.stickRestY = mB - l.stickOuterRadius - dp(8.0f);
-    l.stickCaptureMaxX = std::min(l.vpW * 0.44f, mL + dp(280.0f));
+    // Upper-left Fleet / Climb-In / Door action row (sits cleanly below topLeftBadge)
+    const float fleetRowY = wideTopBar ? (mT + badgeH + dp(8.0f)) : (btnRowY + btnH + dp(8.0f));
+    const float fGap = dp(6.0f);
+    l.fleetSwitchBtn = {mL, fleetRowY, dp(104.0f), dp(48.0f)};
+    l.enterExitBtn   = {l.fleetSwitchBtn.x + l.fleetSwitchBtn.w + fGap, fleetRowY, dp(56.0f), dp(48.0f)};
+    l.doorToggleBtn  = {l.enterExitBtn.x + l.enterExitBtn.w + fGap, fleetRowY, dp(52.0f), dp(48.0f)};
 
-    // Bottom-right dedicated directional Turn Left / Turn Right / Zoom controls (58x54 dp)
-    const float ctrlW = dp(58.0f);
-    const float ctrlH = dp(54.0f);
-    const float ctrlGap = dp(10.0f);
-    const float ctrlY = mB - ctrlH - dp(6.0f);
-    l.zoomBtn      = {mR - ctrlW, ctrlY, ctrlW, ctrlH};
-    l.turnRightBtn = {l.zoomBtn.x - ctrlGap - ctrlW, ctrlY, ctrlW, ctrlH};
-    l.turnLeftBtn  = {l.turnRightBtn.x - ctrlGap - ctrlW, ctrlY, ctrlW, ctrlH};
+    // Bottom Steering vs Pedal sides (swaps cleanly when pedalSwapLeftRight == true)
+    const float pedalW = dp(62.0f);
+    const float accelH = dp(82.0f);
+    const float brakeH = dp(72.0f);
+    const float gearW  = dp(54.0f);
+    const float auxW   = dp(54.0f);
+    const float auxH   = dp(48.0f);
+    const float cGap   = dp(8.0f);
 
-    const float auxCtrlY = ctrlY - ctrlGap - dp(50.0f);
-    l.parkingBrakeBtn = {l.zoomBtn.x, auxCtrlY, ctrlW, dp(50.0f)};
-    l.retarderBtn     = {l.turnRightBtn.x, auxCtrlY, ctrlW, dp(50.0f)};
+    if (!pedalSwapLeftRight) {
+        // Pedals on Right, Steering on Left
+        l.accelPedalBtn = {mR - pedalW, mB - accelH, pedalW, accelH};
+        l.brakePedalBtn = {l.accelPedalBtn.x - cGap - pedalW, mB - brakeH, pedalW, brakeH};
+        l.gearBtn       = {l.brakePedalBtn.x - cGap - gearW, mB - dp(54.0f), gearW, dp(52.0f)};
+
+        const float auxY = l.accelPedalBtn.y - cGap - auxH;
+        l.parkingBrakeBtn = {mR - auxW, auxY, auxW, auxH};
+        l.retarderBtn     = {l.parkingBrakeBtn.x - cGap - auxW, auxY, auxW, auxH};
+        l.auxContextBtn1  = {l.retarderBtn.x - cGap - auxW, auxY, auxW, auxH};
+        l.zoomBtn         = {l.auxContextBtn1.x - cGap - dp(50.0f), auxY, dp(50.0f), auxH};
+
+        l.stickOuterRadius  = dp(72.0f);
+        l.stickKnobRadius   = dp(32.0f);
+        l.stickTravelRadius = dp(58.0f);
+        l.stickRestX = mL + l.stickOuterRadius + dp(10.0f);
+        l.stickRestY = mB - l.stickOuterRadius - dp(6.0f);
+        l.stickCaptureMinX = mL;
+        l.stickCaptureMaxX = std::min(l.gearBtn.x - dp(14.0f), mL + dp(256.0f));
+
+        const float sbW = dp(66.0f), sbH = dp(62.0f);
+        l.steerLeftBtn  = {mL + dp(4.0f), mB - sbH - dp(8.0f), sbW, sbH};
+        l.steerRightBtn = {l.steerLeftBtn.x + sbW + dp(12.0f), mB - sbH - dp(8.0f), sbW, sbH};
+        l.tiltCalibBtn  = {mL + dp(4.0f), mB - dp(52.0f) - dp(8.0f), dp(136.0f), dp(52.0f)};
+    } else {
+        // Swapped: Pedals on Left, Steering on Right
+        l.brakePedalBtn = {mL, mB - brakeH, pedalW, brakeH};
+        l.accelPedalBtn = {l.brakePedalBtn.x + pedalW + cGap, mB - accelH, pedalW, accelH};
+        l.gearBtn       = {l.accelPedalBtn.x + pedalW + cGap, mB - dp(54.0f), gearW, dp(52.0f)};
+
+        const float auxY = l.accelPedalBtn.y - cGap - auxH;
+        l.parkingBrakeBtn = {mL, auxY, auxW, auxH};
+        l.retarderBtn     = {l.parkingBrakeBtn.x + auxW + cGap, auxY, auxW, auxH};
+        l.auxContextBtn1  = {l.retarderBtn.x + auxW + cGap, auxY, auxW, auxH};
+        l.zoomBtn         = {l.auxContextBtn1.x + auxW + cGap, auxY, dp(50.0f), auxH};
+
+        l.stickOuterRadius  = dp(72.0f);
+        l.stickKnobRadius   = dp(32.0f);
+        l.stickTravelRadius = dp(58.0f);
+        l.stickRestX = mR - l.stickOuterRadius - dp(10.0f);
+        l.stickRestY = mB - l.stickOuterRadius - dp(6.0f);
+        l.stickCaptureMinX = std::max(l.gearBtn.x + l.gearBtn.w + dp(14.0f), mR - dp(256.0f));
+        l.stickCaptureMaxX = mR;
+
+        const float sbW = dp(66.0f), sbH = dp(62.0f);
+        l.steerRightBtn = {mR - dp(4.0f) - sbW, mB - sbH - dp(8.0f), sbW, sbH};
+        l.steerLeftBtn  = {l.steerRightBtn.x - dp(12.0f) - sbW, mB - sbH - dp(8.0f), sbW, sbH};
+        l.tiltCalibBtn  = {mR - dp(4.0f) - dp(136.0f), mB - dp(52.0f) - dp(8.0f), dp(136.0f), dp(52.0f)};
+    }
 
     const float towW = std::min(dp(236.0f), usableW * 0.65f);
     const float towH = dp(48.0f);
     l.towRecoveryBtn = {mL + (usableW - towW) * 0.5f, l.compassTape.y + l.compassTape.h + dp(14.0f), towW, towH};
 
-    // Profiler card below top-left badge
-    const float profTop = wideTopBar ? (mT + badgeH + dp(10.0f)) : (btnRowY + btnH + dp(10.0f));
+    // Profiler card below top-left fleet row
+    const float profTop = fleetRowY + dp(54.0f);
     const float profW = std::min(dp(304.0f), usableW);
-    const float profH = std::min(dp(232.0f), std::max(dp(140.0f), mB - profTop - dp(16.0f)));
+    const float profH = std::min(dp(210.0f), std::max(dp(130.0f), mB - profTop - dp(16.0f)));
     l.profilerCard = {mL, profTop, profW, profH};
 
     // Fast travel drawer below action strip
     const float ftTop = btnRowY + btnH + dp(8.0f);
     const float ftW = std::min(dp(248.0f), usableW);
     const float ftX = mR - ftW;
-    const float availH = std::max(dp(210.0f), ctrlY - ftTop - dp(12.0f));
-    const float rowStride = std::min(dp(49.0f), availH / static_cast<float>(kFastTravelCount));
-    const float rowH = std::max(dp(36.0f), rowStride - dp(4.0f));
-    const float ftH = rowStride * static_cast<float>(kFastTravelCount) + dp(12.0f);
+    const float ftCtrlLimitY = l.parkingBrakeBtn.y - dp(8.0f);
+    const float availH = std::max(dp(190.0f), ftCtrlLimitY - ftTop);
+    const float rowStride = std::min(dp(46.0f), availH / static_cast<float>(kFastTravelCount));
+    const float rowH = std::max(dp(26.0f), rowStride - dp(4.0f));
+    const float ftH = rowStride * static_cast<float>(kFastTravelCount) + dp(10.0f);
     l.fastTravelPanel = {ftX, ftTop, ftW, ftH};
 
     for (int i = 0; i < kFastTravelCount; ++i) {
         l.fastTravelItems[i] = {
             ftX + dp(6.0f),
-            ftTop + dp(6.0f) + i * rowStride,
+            ftTop + dp(5.0f) + i * rowStride,
             ftW - dp(12.0f),
             rowH
         };
     }
 
-    // Environment & Live Shader Control Panel (time, weather, mirrors, lights, wipers, EV/Cont/Sat/Gamma)
+    // Environment & Live Shader Control Panel
     const float epW = std::min(dp(282.0f), usableW);
     const float epX = mR - epW;
     const float epTop = btnRowY + btnH + dp(8.0f);
-    const float epAvailH = std::max(dp(240.0f), ctrlY - epTop - dp(10.0f));
-    const float epH = std::min(dp(312.0f), epAvailH);
+    const float epAvailH = std::max(dp(210.0f), mB - epTop - dp(8.0f));
+    const float epH = std::min(dp(298.0f), epAvailH);
     l.envPanel = {epX, epTop, epW, epH};
 
     const float pad = dp(8.0f);
     const float rowUnit = (epH - pad * 2.0f) / 7.0f;
-    const float pillH = std::max(dp(28.0f), rowUnit - dp(5.0f));
+    const float pillH = std::max(dp(26.0f), rowUnit - dp(5.0f));
     const float innerW = epW - pad * 2.0f;
     const float halfW = (innerW - dp(6.0f)) * 0.5f;
 
-    // Row 0: Time [-2h] and [+2h]
     l.envTimeMinusBtn = {epX + pad, epTop + pad, dp(42.0f), pillH};
     l.envTimePlusBtn  = {epX + epW - pad - dp(42.0f), epTop + pad, dp(42.0f), pillH};
-    // Row 1: Weather preset & Lights toggle
     l.envWeatherBtn = {epX + pad, epTop + pad + rowUnit * 1.0f, halfW, pillH};
     l.envLightsBtn  = {epX + pad + halfW + dp(6.0f), epTop + pad + rowUnit * 1.0f, halfW, pillH};
-    // Row 2: Side Mirrors & Wipers toggle
     l.envMirrorBtn = {epX + pad, epTop + pad + rowUnit * 2.0f, halfW, pillH};
     l.envWiperBtn  = {epX + pad + halfW + dp(6.0f), epTop + pad + rowUnit * 2.0f, halfW, pillH};
-    // Rows 3..6: Exposure, Contrast, Saturation, Gamma [- / +]
     const float stepBtnW = dp(38.0f);
     for (int g = 0; g < 4; ++g) {
         const float ry = epTop + pad + rowUnit * static_cast<float>(3 + g);
         l.envGradeMinusBtn[g] = {epX + epW - pad - stepBtnW * 2.0f - dp(4.0f), ry, stepBtnW, pillH};
         l.envGradePlusBtn[g]  = {epX + epW - pad - stepBtnW, ry, stepBtnW, pillH};
+    }
+
+    // Centered ETS2 Control & Steering Settings Modal (Tilt / Buttons / Joystick + Curves)
+    const float spW = std::min(dp(320.0f), usableW);
+    const float spX = mL + (usableW - spW) * 0.5f;
+    const float spTop = btnRowY + btnH + dp(8.0f);
+    const float spH = std::min(dp(276.0f), std::max(dp(200.0f), mB - spTop - dp(8.0f)));
+    l.settingsPanel = {spX, spTop, spW, spH};
+
+    const float sRowUnit = (spH - pad * 2.0f) / 6.0f;
+    const float sPillH = std::max(dp(28.0f), sRowUnit - dp(5.0f));
+    const float sInnerW = spW - pad * 2.0f;
+    const float thirdW = (sInnerW - dp(10.0f)) / 3.0f;
+    const float sHalfW = (sInnerW - dp(6.0f)) * 0.5f;
+
+    // Row 0: Steering Mode Selector [TILT] [BUTTONS] [JOYSTICK]
+    l.settingsSteerTiltBtn = {spX + pad, spTop + pad, thirdW, sPillH};
+    l.settingsSteerBtnsBtn = {spX + pad + thirdW + dp(5.0f), spTop + pad, thirdW, sPillH};
+    l.settingsSteerJoyBtn  = {spX + pad + (thirdW + dp(5.0f)) * 2.0f, spTop + pad, thirdW, sPillH};
+
+    // Row 1: Pedal Side Swap & Invert Y
+    l.settingsPedalSwapBtn = {spX + pad, spTop + pad + sRowUnit, sHalfW, sPillH};
+    l.settingsInvertYBtn   = {spX + pad + sHalfW + dp(6.0f), spTop + pad + sRowUnit, sHalfW, sPillH};
+
+    // Rows 2..5: Sensitivity, Non-Linearity, Deadzone, Auto-Center
+    for (int k = 0; k < 4; ++k) {
+        const float ry = spTop + pad + sRowUnit * static_cast<float>(2 + k);
+        l.settingsMinusBtn[k] = {spX + spW - pad - stepBtnW * 2.0f - dp(4.0f), ry, stepBtnW, sPillH};
+        l.settingsPlusBtn[k]  = {spX + spW - pad - stepBtnW, ry, stepBtnW, sPillH};
     }
 
     return l;

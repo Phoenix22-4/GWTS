@@ -1,6 +1,12 @@
 package com.example
 
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Bundle
+import android.view.Surface
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
@@ -11,15 +17,25 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.example.gwts.bridge.InputActionType
 import com.example.gwts.render.GwtsSurfaceView
 import com.example.gwts.ui.GwtsViewModel
+import kotlin.math.atan2
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), SensorEventListener {
 
     private val viewModel: GwtsViewModel by viewModels()
     private var glSurfaceView: GwtsSurfaceView? = null
+    private var sensorManager: SensorManager? = null
+    private var tiltSensor: Sensor? = null
+    private val rotationMatrix = FloatArray(9)
+    private val orientationAngles = FloatArray(3)
+    private var lastTiltPushNs: Long = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        tiltSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+            ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
         val surfaceView = GwtsSurfaceView(this, viewModel.bridge).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -62,13 +78,43 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event == null) return
+        val nowNs = event.timestamp
+        if (nowNs - lastTiltPushNs < 16_000_000L) return
+        lastTiltPushNs = nowNs
+
+        val rollRad: Double = if (event.sensor.type == Sensor.TYPE_GAME_ROTATION_VECTOR ||
+            event.sensor.type == Sensor.TYPE_ROTATION_VECTOR
+        ) {
+            SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+            SensorManager.getOrientation(rotationMatrix, orientationAngles)
+            // In landscape orientation, pitch (index 1) reflects left/right steering wheel tilt
+            val rot = windowManager.defaultDisplay?.rotation ?: Surface.ROTATION_90
+            if (rot == Surface.ROTATION_270) orientationAngles[1].toDouble() else -orientationAngles[1].toDouble()
+        } else {
+            val ax = event.values[0].toDouble()
+            val ay = event.values[1].toDouble()
+            val az = event.values[2].toDouble()
+            atan2(ay, kotlin.math.sqrt(ax * ax + az * az))
+        }
+
+        viewModel.bridge.inputRing.tryPush(InputActionType.TILT_STEER_INPUT, arg0 = rollRad)
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
     override fun onPause() {
+        sensorManager?.unregisterListener(this)
         glSurfaceView?.onPause()
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
+        tiltSensor?.let { sensor ->
+            sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
+        }
         glSurfaceView?.onResume()
     }
 

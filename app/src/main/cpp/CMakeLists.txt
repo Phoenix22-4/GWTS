@@ -52,6 +52,17 @@ add_library(
     gwts_train_dynamics.cpp
     gwts_moto_damage.cpp
     gwts_crosswind.cpp
+    gwts_door_animator.cpp
+    gwts_entry_exit.cpp
+    gwts_input_context.cpp
+    gwts_class_truck.cpp
+    gwts_class_van.cpp
+    gwts_class_car.cpp
+    gwts_class_bus.cpp
+    gwts_class_moto.cpp
+    gwts_class_train.cpp
+    gwts_class_ship.cpp
+    gwts_class_plane.cpp
 )
 
 target_compile_options(

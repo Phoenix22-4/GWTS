@@ -4,12 +4,23 @@
 #include "gwts_atmosphere.hpp"
 #include "gwts_braking.hpp"
 #include "gwts_buoyancy.hpp"
+#include "gwts_class_bus.hpp"
+#include "gwts_class_car.hpp"
+#include "gwts_class_moto.hpp"
+#include "gwts_class_plane.hpp"
+#include "gwts_class_ship.hpp"
+#include "gwts_class_train.hpp"
+#include "gwts_class_truck.hpp"
+#include "gwts_class_van.hpp"
 #include "gwts_cloud_layer.hpp"
 #include "gwts_crosswind.hpp"
 #include "gwts_decals.hpp"
+#include "gwts_door_animator.hpp"
+#include "gwts_entry_exit.hpp"
 #include "gwts_flight_dynamics.hpp"
 #include "gwts_foliage.hpp"
 #include "gwts_gltf_loader.hpp"
+#include "gwts_input_context.hpp"
 #include "gwts_interactive_props.hpp"
 #include "gwts_ktx2_loader.hpp"
 #include "gwts_light_cluster.hpp"
@@ -82,6 +93,7 @@ constexpr int32_t TOUCH_MOVE = 9;
 constexpr int32_t TOUCH_UP = 10;
 constexpr int32_t SET_DISPLAY_METRICS = 11; // arg0=density, arg1=safeLeft, arg2=safeTop
 constexpr int32_t SET_SAFE_INSETS = 12;     // arg0=safeRight, arg1=safeBottom
+constexpr int32_t TILT_STEER_INPUT = 13;    // arg0=tiltRollRad
 } // namespace InputActionType
 
 struct NativeInputEvent {
@@ -340,6 +352,25 @@ private:
     double lastGoodRoadZ_ = 140.0;
     bool playerPhysicsInitialized_ = false;
 
+    // Phase 06: Multi-Modal Fleet Controllers, Door Animator, Climb-In Transition & ETS2 InputMapper
+    FleetVehicleClass activeVehicleClass_ = FleetVehicleClass::SEMI_TRUCK;
+    VehicleDoorAnimator doorAnimator_;
+    VehicleEntryExitController entryExit_;
+    InputMapper inputMapper_;
+    RawInputFrame rawInput_{};
+    MappedControlOutput mappedInput_{};
+    double latestTiltRollRad_ = 0.0;
+    ScaniaTruckController truckCtrl_;
+    DeliveryVanController vanCtrl_;
+    ExecutiveCarController carCtrl_;
+    CityBusController busCtrl_;
+    TourerMotoController motoCtrl_;
+    FreightTrainController trainCtrl_;
+    FerryShipController ferryCtrl_;
+    RegionalPlaneController planeCtrl_;
+    RigidBody shipCarryBackupTruck_{};
+    bool shipCarryingTruck_ = false;
+
     float dynamicPropsRefreshTimer_ = 0.0f;
     size_t lastSkidCount_ = 0;
     double prevSkidX_ = 0.0;
@@ -437,12 +468,19 @@ private:
     int32_t turnLeftPtrId_ = -1;
     bool turnRightHeld_ = false;
     int32_t turnRightPtrId_ = -1;
+    bool accelPedalHeld_ = false;
+    int32_t accelPedalPtrId_ = -1;
+    bool brakePedalHeld_ = false;
+    int32_t brakePedalPtrId_ = -1;
 
     bool showNativeProfiler_ = false;
     bool showNativeFastTravel_ = false;
     bool showNativeEnvPanel_ = false;
+    bool showNativeSettings_ = false;
 
     void buildPropUnitMeshes();
+    void rebuildPlayerVehicleMesh(FleetVehicleClass cls);
+    void switchFleetClass(FleetVehicleClass cls, bool repositionToHubIfNeeded = true);
     void refreshHudLayout();
     void updateActiveCellsAndUpload(double camX, double camZ, int64_t frameStamp, int maxUploads);
     void buildAndUploadCell(CellGpuBundle& bundle, int cx, int cz, int64_t key, int64_t frameStamp);
@@ -469,6 +507,7 @@ private:
     void renderNativeSlateHud();
     void publishTelemetry(float physMs, float cullMs, float renderCpuMs, float streamMs, float totalMs, int32_t draws, int32_t tris);
     static const char* resolveRegionName(double x, double z, bool inTunnel, bool onBridge);
+    static const char* fleetClassShortName(FleetVehicleClass cls);
 };
 
 } // namespace gwts

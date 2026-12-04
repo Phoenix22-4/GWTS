@@ -917,27 +917,82 @@ GLuint NativeShaderCache::compileFromSource(int32_t featureMask) {
     return prog;
 }
 
-void NativeShaderCache::precacheAll() {
-    glGenBuffers(1, &perFrameUboId_);
-    glBindBuffer(GL_UNIFORM_BUFFER, perFrameUboId_);
-    glBufferData(GL_UNIFORM_BUFFER, kPerFrameUboFloats * sizeof(float), nullptr, GL_DYNAMIC_DRAW);
-    glBindBufferBase(GL_UNIFORM_BUFFER, kPerFrameUboBinding, perFrameUboId_);
-
-    glGenBuffers(1, &lightingPbrUboId_);
-    glBindBuffer(GL_UNIFORM_BUFFER, lightingPbrUboId_);
-    glBufferData(GL_UNIFORM_BUFFER, sizeof(LightingPbrUboData), nullptr, GL_DYNAMIC_DRAW);
-    glBindBufferBase(GL_UNIFORM_BUFFER, kLightingPbrUboBinding, lightingPbrUboId_);
+void NativeShaderCache::ensureUniformBuffers() {
+    if (perFrameUboId_ == 0) {
+        glGenBuffers(1, &perFrameUboId_);
+        glBindBuffer(GL_UNIFORM_BUFFER, perFrameUboId_);
+        glBufferData(GL_UNIFORM_BUFFER, kPerFrameUboFloats * sizeof(float), nullptr, GL_DYNAMIC_DRAW);
+        glBindBufferBase(GL_UNIFORM_BUFFER, kPerFrameUboBinding, perFrameUboId_);
+    }
+    if (lightingPbrUboId_ == 0) {
+        glGenBuffers(1, &lightingPbrUboId_);
+        glBindBuffer(GL_UNIFORM_BUFFER, lightingPbrUboId_);
+        glBufferData(GL_UNIFORM_BUFFER, sizeof(LightingPbrUboData), nullptr, GL_DYNAMIC_DRAW);
+        glBindBufferBase(GL_UNIFORM_BUFFER, kLightingPbrUboBinding, lightingPbrUboId_);
+    }
     glBindBuffer(GL_UNIFORM_BUFFER, 0);
+}
 
-    const int32_t masks[] = {
+void NativeShaderCache::precacheCoreFrame1() {
+    ensureUniformBuffers();
+
+    const int32_t coreMasks[] = {
         ShaderFeatures::INSTANCING,
-        ShaderFeatures::TERRAIN_TRIPLANAR | ShaderFeatures::FAR_HORIZON_HAZE,
+        ShaderFeatures::TERRAIN_TRIPLANAR,
         ShaderFeatures::ROAD_OR_RAIL,
         ShaderFeatures::SKY_DOME,
         ShaderFeatures::POST_ACES_BLIT,
         ShaderFeatures::NATIVE_SLATE_UI
     };
+    for (int32_t m : coreMasks) getOrCompile(m);
+
+    secondaryPrewarmQueue_ = {
+        ShaderFeatures::MIRROR_BLIT,
+        ShaderFeatures::WATERFALL_FX,
+        ShaderFeatures::WEATHER_PARTICLES,
+        ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::FOLIAGE_WIND,
+        ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::INSTANCING,
+        ShaderFeatures::SHADOW_DEPTH,
+        ShaderFeatures::DECAL_OVERLAY,
+        ShaderFeatures::FOLIAGE_WIND,
+        ShaderFeatures::SINGLE_LAYER_WATER,
+        ShaderFeatures::INSTANCING | ShaderFeatures::FAR_HORIZON_HAZE,
+        ShaderFeatures::TERRAIN_TRIPLANAR | ShaderFeatures::FAR_HORIZON_HAZE
+    };
+}
+
+bool NativeShaderCache::prewarmOneSecondary() {
+    if (secondaryPrewarmQueue_.empty()) return false;
+    const int32_t mask = secondaryPrewarmQueue_.back();
+    secondaryPrewarmQueue_.pop_back();
+    getOrCompile(mask);
+    return true;
+}
+
+void NativeShaderCache::precacheAll() {
+    ensureUniformBuffers();
+
+    const int32_t masks[] = {
+        ShaderFeatures::INSTANCING,
+        ShaderFeatures::INSTANCING | ShaderFeatures::FAR_HORIZON_HAZE,
+        ShaderFeatures::TERRAIN_TRIPLANAR,
+        ShaderFeatures::TERRAIN_TRIPLANAR | ShaderFeatures::FAR_HORIZON_HAZE,
+        ShaderFeatures::SINGLE_LAYER_WATER,
+        ShaderFeatures::ROAD_OR_RAIL,
+        ShaderFeatures::SKY_DOME,
+        ShaderFeatures::POST_ACES_BLIT,
+        ShaderFeatures::NATIVE_SLATE_UI,
+        ShaderFeatures::SHADOW_DEPTH,
+        ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::INSTANCING,
+        ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::FOLIAGE_WIND,
+        ShaderFeatures::FOLIAGE_WIND,
+        ShaderFeatures::DECAL_OVERLAY,
+        ShaderFeatures::WEATHER_PARTICLES,
+        ShaderFeatures::WATERFALL_FX,
+        ShaderFeatures::MIRROR_BLIT
+    };
     for (int32_t m : masks) getOrCompile(m);
+    secondaryPrewarmQueue_.clear();
 }
 
 GLuint NativeShaderCache::getOrCompile(int32_t featureMask) {
@@ -998,6 +1053,7 @@ void NativeShaderCache::release() {
         if (kv.second) glDeleteProgram(kv.second);
     }
     programs_.clear();
+    secondaryPrewarmQueue_.clear();
     if (perFrameUboId_) { glDeleteBuffers(1, &perFrameUboId_); perFrameUboId_ = 0; }
     if (lightingPbrUboId_) { glDeleteBuffers(1, &lightingPbrUboId_); lightingPbrUboId_ = 0; }
 }

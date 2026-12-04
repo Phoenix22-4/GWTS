@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gwts_input_context.hpp"
 #include <GLES3/gl3.h>
 #include <cstdint>
 #include <vector>
@@ -21,10 +22,16 @@ struct HudRect {
     float h = 0.0f;
 
     bool contains(float px, float py) const {
-        return px >= x && px <= (x + w) && py >= y && py <= (y + h);
+        return w > 0.0f && h > 0.0f && px >= x && px <= (x + w) && py >= y && py <= (y + h);
     }
     float cx() const { return x + w * 0.5f; }
     float cy() const { return y + h * 0.5f; }
+
+    bool overlaps(const HudRect& o, float marginPx = 0.0f) const {
+        if (w <= 0.0f || h <= 0.0f || o.w <= 0.0f || o.h <= 0.0f) return false;
+        return (x + marginPx) < (o.x + o.w) && (x + w - marginPx) > o.x &&
+               (y + marginPx) < (o.y + o.h) && (y + h - marginPx) > o.y;
+    }
 };
 
 struct SlateHudLayout {
@@ -37,15 +44,25 @@ struct SlateHudLayout {
     float safeRight = 0.0f;
     float safeBottom = 0.0f;
 
+    SteeringInputMode activeSteerMode = SteeringInputMode::JOYSTICK;
+    bool pedalSwapLeftRight = false;
+
     HudRect topLeftBadge;
     HudRect compassTape;
 
+    // Top-Right Action Strip (all >= 48dp touch height)
     HudRect pauseBtn;
     HudRect fpsBtn;
     HudRect camBtn;
+    HudRect settingsBtn;
     HudRect envBtn;
     HudRect statsBtn;
     HudRect mapBtn;
+
+    // Top-Left Fleet / Climb-In / Door strip
+    HudRect fleetSwitchBtn;
+    HudRect enterExitBtn;
+    HudRect doorToggleBtn;
 
     HudRect profilerCard;
     HudRect fastTravelPanel;
@@ -62,27 +79,48 @@ struct SlateHudLayout {
     HudRect envGradeMinusBtn[4];
     HudRect envGradePlusBtn[4];
 
+    // Phase 06 Controls & Steering Settings Modal (centered unobstructed canvas)
+    HudRect settingsPanel;
+    HudRect settingsSteerTiltBtn;
+    HudRect settingsSteerBtnsBtn;
+    HudRect settingsSteerJoyBtn;
+    HudRect settingsPedalSwapBtn;
+    HudRect settingsInvertYBtn;
+    HudRect settingsMinusBtn[4]; // Sens, NonLin, Deadzone, AutoCenter
+    HudRect settingsPlusBtn[4];
+
+    // Active Steering Zone (Joystick OR Left/Right Buttons OR Tilt Calibration Bar)
     float stickRestX = 240.0f;
     float stickRestY = 840.0f;
     float stickOuterRadius = 180.0f;
     float stickKnobRadius = 76.0f;
     float stickTravelRadius = 150.0f;
+    float stickCaptureMinX = 0.0f;
     float stickCaptureMaxX = 960.0f;
 
-    HudRect turnLeftBtn;
-    HudRect turnRightBtn;
-    HudRect zoomBtn;
+    HudRect steerLeftBtn;
+    HudRect steerRightBtn;
+    HudRect tiltCalibBtn;
+
+    // Primary Driving Pedals (>= 56 dp!) & Gear / Aux Deck
+    HudRect accelPedalBtn;
+    HudRect brakePedalBtn;
+    HudRect gearBtn;
     HudRect parkingBrakeBtn;
     HudRect retarderBtn;
+    HudRect auxContextBtn1;
+    HudRect zoomBtn;
     HudRect towRecoveryBtn;
 
     static SlateHudLayout compute(float viewportW, float viewportH, float density,
-                                  float insetL, float insetT, float insetR, float insetB);
+                                  float insetL, float insetT, float insetR, float insetB,
+                                  SteeringInputMode steerMode = SteeringInputMode::JOYSTICK,
+                                  bool pedalSwapLeftRight = false);
 };
 
 class NativeSlateBatcher {
 public:
-    static constexpr int kMaxVertices = 16384;
+    static constexpr int kMaxVertices = 24576;
 
     NativeSlateBatcher();
     ~NativeSlateBatcher();
