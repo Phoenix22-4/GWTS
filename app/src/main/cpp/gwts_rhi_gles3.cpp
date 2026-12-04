@@ -288,6 +288,9 @@ GwtsNativeEngine::GwtsNativeEngine() {
 }
 
 GwtsNativeEngine::~GwtsNativeEngine() {
+    if (worldInitThread_.joinable()) {
+        worldInitThread_.join();
+    }
     for (auto& c : cellBundles_) c.release();
     for (auto& m : propMeshes_) m.release();
     playerRigMesh_.release();
@@ -304,6 +307,49 @@ GwtsNativeEngine::~GwtsNativeEngine() {
     waterfallFx_.release();
     shaderCache_.release();
     slateBatcher_.release();
+}
+
+void GwtsNativeEngine::beginAsyncWorldInit(int64_t totalRamMb, std::vector<uint8_t> demBytes) {
+    if (worldInitStarted_.exchange(true, std::memory_order_acq_rel)) return;
+    totalRamMb_ = totalRamMb;
+    worldInitThread_ = std::thread([this, dem = std::move(demBytes)]() mutable {
+        const bool demOk = (!dem.empty() && world_.loadDemFromMemory(dem.data(), dem.size()));
+        if (!demOk && world_.roadNetwork.segments.empty()) {
+            world_.buildNetworks();
+        }
+        if (worldProps_.empty()) {
+            world_.populateGroundedWorldProps(worldProps_);
+            urbanBuilder_.buildCityParcels(world_);
+            foliageSystem_.populateWorldFoliage(world_);
+            powerGrid_.buildGridCorridors(world_);
+            streetFurniture_.populateFurniture(world_);
+            interactiveProps_.populateWorldProps(world_);
+            decalSystem_.populateStaticRoadDecals(world_);
+
+            spatialGrid_.clear();
+            for (const auto& p : worldProps_) {
+                const double px = p.transform.position.x, py = p.transform.position.y, pz = p.transform.position.z;
+                const double hx = p.transform.scaleX * 0.5, hy = p.transform.scaleY * 0.5, hz = p.transform.scaleZ * 0.5;
+                spatialGrid_.addCollider(px - hx, py - hy, pz - hz, px + hx, py + hy, pz + hz, CollisionLayer::BUILDING, 1);
+            }
+            for (const auto& bld : urbanBuilder_.buildings) {
+                const double hx = bld.widthX * 0.5, hz = bld.lengthZ * 0.5;
+                spatialGrid_.addCollider(bld.originX - hx, bld.foundationY, bld.originZ - hz,
+                                         bld.originX + hx, bld.foundationY + bld.heightY, bld.originZ + hz,
+                                         CollisionLayer::BUILDING, 2);
+            }
+
+            lightCluster_.buildStaticWorldLights(world_);
+            world_.buildFarContinentalTerrainMesh(farContinentCpuMesh_);
+            GWTS_LOGI("Async European DEM (%dx%d), %.1f km roads, %.1f km rail | Phase 04: %zu bldgs, %zu foliage, %zu pylons, %zu furn, %zu props, %zu decals",
+                      world_.europeDem.width(), world_.europeDem.height(),
+                      world_.roadNetwork.totalLaneKm, world_.railNetwork.totalTrackKm,
+                      urbanBuilder_.buildings.size(), foliageSystem_.instances.size(),
+                      powerGrid_.pylons.size(), streetFurniture_.items.size(),
+                      interactiveProps_.props.size(), decalSystem_.staticDecals.size());
+        }
+        worldInitDone_.store(true, std::memory_order_release);
+    });
 }
 
 void GwtsNativeEngine::buildPropUnitMeshes() {
@@ -508,6 +554,7 @@ void GwtsNativeEngine::rebuildPlayerVehicleMesh(FleetVehicleClass cls) {
 }
 
 void GwtsNativeEngine::switchFleetClass(FleetVehicleClass cls, bool repositionToHubIfNeeded) {
+    if (!worldPostInitApplied_) return;
     activeVehicleClass_ = cls;
     speedMps_ = 0.0;
     doorAnimator_.configureForClass(cls);
@@ -559,46 +606,40 @@ void GwtsNativeEngine::refreshHudLayout() {
 void GwtsNativeEngine::onSurfaceCreated(const std::string& gpuRendererName, int64_t totalRamMb,
                                         const uint8_t* demData, size_t demSize) {
     for (auto& b : cellBundles_) b.release();
+    for (auto& m : propMeshes_) m.release();
+    playerRigMesh_.release();
+    fullscreenQuadMesh_.release();
+    farContinentMesh_.release();
+    tbdrTarget_.release();
+    skyLut_.release();
+    cloudLayer_.release();
+    shadowCsm_.release();
+    skyBounceGi_.release();
+    weatherEngine_.release();
+    wetnessFx_.release();
+    sideMirrorRenderer_.release();
+    waterfallFx_.release();
     shaderCache_.release();
+    slateBatcher_.release();
 
-    const bool demOk = (demData != nullptr && demSize > 0 && world_.loadDemFromMemory(demData, demSize));
-    if (!demOk && world_.roadNetwork.segments.empty()) {
-        world_.buildNetworks();
-    }
-    if (worldProps_.empty()) {
-        world_.populateGroundedWorldProps(worldProps_);
-        urbanBuilder_.buildCityParcels(world_);
-        foliageSystem_.populateWorldFoliage(world_);
-        powerGrid_.buildGridCorridors(world_);
-        streetFurniture_.populateFurniture(world_);
-        interactiveProps_.populateWorldProps(world_);
-        decalSystem_.populateStaticRoadDecals(world_);
+    locPostSceneTex_ = -1;
+    locSkyRight_ = locSkyUp_ = locSkyFwd_ = -1;
+    locFarModel_ = locTerrainModel_ = locRoadModel_ = locWaterModel_ = -1;
+    locShadowModel_ = locShadowMeshVP_ = locShadowInstVP_ = -1;
+    locFoliageModel_ = locWindParams_ = locDecalModel_ = -1;
+    locShadowFoliageModel_ = locShadowFoliageVP_ = locShadowFoliageWind_ = -1;
+    locMirrorTex_ = locMirrorRect_ = -1;
+    locSlateViewport_ = locSlateFontTex_ = -1;
 
-        spatialGrid_.clear();
-        for (const auto& p : worldProps_) {
-            const double px = p.transform.position.x, py = p.transform.position.y, pz = p.transform.position.z;
-            const double hx = p.transform.scaleX * 0.5, hy = p.transform.scaleY * 0.5, hz = p.transform.scaleZ * 0.5;
-            spatialGrid_.addCollider(px - hx, py - hy, pz - hz, px + hx, py + hy, pz + hz, CollisionLayer::BUILDING, 1);
+    if (!hasStartedAsyncWorldInit()) {
+        std::vector<uint8_t> demCopy;
+        if (demData != nullptr && demSize > 0) {
+            demCopy.assign(demData, demData + demSize);
         }
-        for (const auto& bld : urbanBuilder_.buildings) {
-            const double hx = bld.widthX * 0.5, hz = bld.lengthZ * 0.5;
-            spatialGrid_.addCollider(bld.originX - hx, bld.foundationY, bld.originZ - hz,
-                                     bld.originX + hx, bld.foundationY + bld.heightY, bld.originZ + hz,
-                                     CollisionLayer::BUILDING, 2);
-        }
-
-        world_.sampleGroundSurface(targetX_, targetZ_, ContinentalTerrainWorld::kNoRefY, GroundLayerMask::ALL_WITH_WATER, groundHit_);
-        targetY_ = std::isfinite(groundHit_.hitY) ? groundHit_.hitY : 14.0;
-        initPlayerPhysicsAt(targetX_, targetY_, targetZ_, playerYawRad_);
-        lightCluster_.buildStaticWorldLights(world_);
-        GWTS_LOGI("Loaded European DEM (%dx%d), %.1f km roads, %.1f km rail | Phase 04: %zu bldgs, %zu foliage, %zu pylons, %zu furn, %zu props, %zu decals",
-                  world_.europeDem.width(), world_.europeDem.height(),
-                  world_.roadNetwork.totalLaneKm, world_.railNetwork.totalTrackKm,
-                  urbanBuilder_.buildings.size(), foliageSystem_.instances.size(),
-                  powerGrid_.pylons.size(), streetFurniture_.items.size(),
-                  interactiveProps_.props.size(), decalSystem_.staticDecals.size());
+        beginAsyncWorldInit(totalRamMb, std::move(demCopy));
     }
 
+    totalRamMb_ = totalRamMb;
     if (totalRamMb >= 7500) {
         worldPartition_.configure(12, 56);
         lodBias_ = 1.15f;
@@ -616,46 +657,33 @@ void GwtsNativeEngine::onSurfaceCreated(const std::string& gpuRendererName, int6
     }
 
     worldPartition_.teleportAndBarrier(targetX_, targetZ_, frameCounter_);
-    shaderCache_.precacheCoreFrame1();
 
-    locPostSceneTex_ = glGetUniformLocation(shaderCache_.getOrCompile(ShaderFeatures::POST_ACES_BLIT), "uSceneTex");
-    const GLuint skyProg = shaderCache_.getOrCompile(ShaderFeatures::SKY_DOME);
-    locSkyRight_ = glGetUniformLocation(skyProg, "uSkyRight");
-    locSkyUp_    = glGetUniformLocation(skyProg, "uSkyUp");
-    locSkyFwd_   = glGetUniformLocation(skyProg, "uSkyFwd");
+    // Frame 1 Boot Fast-Path (< 15ms): compile ONLY POST_ACES_BLIT + NATIVE_SLATE_UI, init SDF UI atlas & fullscreen quad.
+    // All 3D shaders and heavy Phase 03 textures warm progressively across Frames 2..4 so SurfaceSyncGroup never times out.
+    shaderCache_.precacheBootFrame1();
 
-    locTerrainModel_ = glGetUniformLocation(shaderCache_.getOrCompile(ShaderFeatures::TERRAIN_TRIPLANAR), "uModel");
-    locRoadModel_    = glGetUniformLocation(shaderCache_.getOrCompile(ShaderFeatures::ROAD_OR_RAIL), "uModel");
-    locFarModel_ = locWaterModel_ = -1;
-    locShadowModel_ = locShadowMeshVP_ = locShadowInstVP_ = -1;
-    locFoliageModel_ = locWindParams_ = locDecalModel_ = -1;
-    locShadowFoliageModel_ = locShadowFoliageVP_ = locShadowFoliageWind_ = -1;
-    locMirrorTex_ = locMirrorRect_ = -1;
+    const GLuint postProg = shaderCache_.getIfCompiled(ShaderFeatures::POST_ACES_BLIT);
+    if (postProg) locPostSceneTex_ = glGetUniformLocation(postProg, "uSceneTex");
 
     slateBatcher_.init();
-    const GLuint slateProg = shaderCache_.getOrCompile(ShaderFeatures::NATIVE_SLATE_UI);
-    locSlateViewport_ = glGetUniformLocation(slateProg, "uViewportSize");
-    locSlateFontTex_  = glGetUniformLocation(slateProg, "uFontTex");
+    const GLuint slateProg = shaderCache_.getIfCompiled(ShaderFeatures::NATIVE_SLATE_UI);
+    if (slateProg) {
+        locSlateViewport_ = glGetUniformLocation(slateProg, "uViewportSize");
+        locSlateFontTex_  = glGetUniformLocation(slateProg, "uFontTex");
+    }
 
-    // Initialize Phase 03 GPU systems
-    skyLut_.init();
-    cloudLayer_.init();
-    shadowCsm_.init();
-    skyBounceGi_.init();
-    weatherEngine_.init();
-    wetnessFx_.init();
-    sideMirrorRenderer_.init();
-    waterfallFx_.init(world_);
+    const float fsVerts[] = {
+        -1.0f,-1.0f,0.0f, 0.0f,0.0f,1.0f,
+         1.0f,-1.0f,0.0f, 1.0f,0.0f,1.0f,
+         1.0f, 1.0f,0.0f, 1.0f,1.0f,1.0f,
+        -1.0f, 1.0f,0.0f, 0.0f,1.0f,1.0f
+    };
+    const uint16_t fsInds[] = {0, 1, 2, 0, 2, 3};
+    fullscreenQuadMesh_.uploadIndexedUnitMesh(fsVerts, 4, fsInds, 6, 0);
+
     autoExposure_.reset(1.0f);
-
-    buildPropUnitMeshes();
-
-    RichMeshData farMesh;
-    world_.buildFarContinentalTerrainMesh(farMesh);
-    farContinentMesh_.uploadRichMesh(farMesh);
-
-    // Upload center cell immediately so Frame 1 completes within Android's 1000ms SurfaceSyncGroup deadline
-    updateActiveCellsAndUpload(targetX_, targetZ_, frameCounter_, 1);
+    gpuWarmupStage_ = 0;
+    farContinentUploaded_ = false;
     refreshHudLayout();
 
     glEnable(GL_DEPTH_TEST);
@@ -890,10 +918,10 @@ void GwtsNativeEngine::updateLightingAndEnvironment(double dtSec, double camX, d
 }
 
 void GwtsNativeEngine::renderShadowCsmPass(int32_t* outStats) {
-    if (shadowCsm_.shadowStrength() <= 0.02f || groundHit_.inTunnel) return;
+    if (gpuWarmupStage_ < 3 || shadowCsm_.shadowStrength() <= 0.02f || groundHit_.inTunnel) return;
 
-    const GLuint shMeshProg = shaderCache_.getOrCompile(ShaderFeatures::SHADOW_DEPTH);
-    const GLuint shInstProg = shaderCache_.getOrCompile(ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::INSTANCING);
+    const GLuint shMeshProg = shaderCache_.getIfCompiled(ShaderFeatures::SHADOW_DEPTH);
+    const GLuint shInstProg = shaderCache_.getIfCompiled(ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::INSTANCING);
     if (!shMeshProg || !shInstProg) return;
     if (locShadowModel_ < 0) {
         locShadowModel_  = glGetUniformLocation(shMeshProg, "uModel");
@@ -952,7 +980,7 @@ void GwtsNativeEngine::renderShadowCsmPass(int32_t* outStats) {
         }
 
         // 2. Wind-animated foliage shadow casters (double-sided crowns)
-        const GLuint shFolProg = shaderCache_.getOrCompile(ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::FOLIAGE_WIND);
+        const GLuint shFolProg = shaderCache_.getIfCompiled(ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::FOLIAGE_WIND);
         if (shFolProg) {
             if (locShadowFoliageModel_ < 0) {
                 locShadowFoliageModel_ = glGetUniformLocation(shFolProg, "uModel");
@@ -981,7 +1009,7 @@ void GwtsNativeEngine::renderShadowCsmPass(int32_t* outStats) {
         glUseProgram(shInstProg);
         glUniformMatrix4fv(locShadowInstVP_, 1, GL_FALSE, vp);
         for (size_t k = 0; k < 4; ++k) {
-            if (nearBatchers_[k].instanceCount() > 0) {
+            if (nearBatchers_[k].instanceCount() > 0 && propMeshes_[k].vaoId != 0) {
                 propMeshes_[k].updateInstancesAndDraw(nearBatchers_[k]);
                 outStats[0]++;
                 outStats[1] += propMeshes_[k].triangleCount * nearBatchers_[k].instanceCount();
@@ -994,6 +1022,7 @@ void GwtsNativeEngine::renderShadowCsmPass(int32_t* outStats) {
 void GwtsNativeEngine::renderMirrorCapturePass(double camX, double camY, double camZ,
                                                const EphemerisState& ephem, const HeightFogProfile& fogProf,
                                                int32_t* outStats) {
+    if (gpuWarmupStage_ < 3) return;
     const int side = sideMirrorRenderer_.selectMirrorSideForFrame(frameCounter_);
     if (side < 0) return;
 
@@ -1027,8 +1056,13 @@ void GwtsNativeEngine::renderMirrorCapturePass(double camX, double camY, double 
                                    fogProf.baseDensity * 0.55f, offX, offY, offZ, 2.0f);
 
     // Render sky + terrain/roads relative to wing mirror eye
-    const GLuint skyProg = shaderCache_.getOrCompile(ShaderFeatures::SKY_DOME);
+    const GLuint skyProg = shaderCache_.getIfCompiled(ShaderFeatures::SKY_DOME);
     if (skyProg) {
+        if (locSkyRight_ < 0) {
+            locSkyRight_ = glGetUniformLocation(skyProg, "uSkyRight");
+            locSkyUp_    = glGetUniformLocation(skyProg, "uSkyUp");
+            locSkyFwd_   = glGetUniformLocation(skyProg, "uSkyFwd");
+        }
         glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDepthMask(GL_FALSE);
         glUseProgram(skyProg);
         const float lookX = static_cast<float>(-fwdX * 0.96 + rightX * (sgn * 0.24));
@@ -1050,26 +1084,34 @@ void GwtsNativeEngine::renderMirrorCapturePass(double camX, double camY, double 
         modelM[14] = static_cast<float>(oz - offZ);
     };
 
-    glUseProgram(shaderCache_.getOrCompile(ShaderFeatures::TERRAIN_TRIPLANAR));
-    for (auto& b : cellBundles_) {
-        if (b.cellKey < 0 || !b.hasTerrain || frameCounter_ - b.lastUsedFrame > 16) continue;
-        setRelModel(b.cellOriginX, b.cellOriginZ);
-        glUniformMatrix4fv(locTerrainModel_, 1, GL_FALSE, modelM);
-        b.terrainMesh.drawSingle();
-        outStats[0]++;
+    const GLuint terProg = shaderCache_.getIfCompiled(ShaderFeatures::TERRAIN_TRIPLANAR);
+    if (terProg) {
+        if (locTerrainModel_ < 0) locTerrainModel_ = glGetUniformLocation(terProg, "uModel");
+        glUseProgram(terProg);
+        for (auto& b : cellBundles_) {
+            if (b.cellKey < 0 || !b.hasTerrain || frameCounter_ - b.lastUsedFrame > 16) continue;
+            setRelModel(b.cellOriginX, b.cellOriginZ);
+            glUniformMatrix4fv(locTerrainModel_, 1, GL_FALSE, modelM);
+            b.terrainMesh.drawSingle();
+            outStats[0]++;
+        }
     }
 
-    glUseProgram(shaderCache_.getOrCompile(ShaderFeatures::ROAD_OR_RAIL));
-    for (auto& b : cellBundles_) {
-        if (b.cellKey < 0 || frameCounter_ - b.lastUsedFrame > 16) continue;
-        setRelModel(b.cellOriginX, b.cellOriginZ);
-        glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
-        if (b.hasRoad)     { b.roadMesh.drawSingle();     outStats[0]++; }
-        if (b.hasStruct)   { b.structMesh.drawSingle();   outStats[0]++; }
-        if (b.hasBuilding) { b.buildingMesh.drawSingle(); outStats[0]++; }
+    const GLuint roadProg = shaderCache_.getIfCompiled(ShaderFeatures::ROAD_OR_RAIL);
+    if (roadProg) {
+        if (locRoadModel_ < 0) locRoadModel_ = glGetUniformLocation(roadProg, "uModel");
+        glUseProgram(roadProg);
+        for (auto& b : cellBundles_) {
+            if (b.cellKey < 0 || frameCounter_ - b.lastUsedFrame > 16) continue;
+            setRelModel(b.cellOriginX, b.cellOriginZ);
+            glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+            if (b.hasRoad)     { b.roadMesh.drawSingle();     outStats[0]++; }
+            if (b.hasStruct)   { b.structMesh.drawSingle();   outStats[0]++; }
+            if (b.hasBuilding) { b.buildingMesh.drawSingle(); outStats[0]++; }
+        }
     }
 
-    const GLuint folProg = shaderCache_.getOrCompile(ShaderFeatures::FOLIAGE_WIND);
+    const GLuint folProg = shaderCache_.getIfCompiled(ShaderFeatures::FOLIAGE_WIND);
     if (folProg) {
         if (locFoliageModel_ < 0) {
             locFoliageModel_ = glGetUniformLocation(folProg, "uModel");
@@ -1093,8 +1135,9 @@ void GwtsNativeEngine::renderMirrorCapturePass(double camX, double camY, double 
 }
 
 void GwtsNativeEngine::renderWingMirrorOverlays() {
-    if (!sideMirrorRenderer_.isActive() || showNativeProfiler_ || showNativeFastTravel_ || showNativeEnvPanel_) return;
-    const GLuint mirProg = shaderCache_.getOrCompile(ShaderFeatures::MIRROR_BLIT);
+    if (gpuWarmupStage_ < 3 || !worldPostInitApplied_ || !sideMirrorRenderer_.isActive() ||
+        showNativeProfiler_ || showNativeFastTravel_ || showNativeEnvPanel_ || showNativeSettings_) return;
+    const GLuint mirProg = shaderCache_.getIfCompiled(ShaderFeatures::MIRROR_BLIT);
     if (!mirProg) return;
     if (locMirrorTex_ < 0) {
         locMirrorTex_  = glGetUniformLocation(mirProg, "uMirrorTex");
@@ -1127,7 +1170,8 @@ void GwtsNativeEngine::renderWingMirrorOverlays() {
 }
 
 void GwtsNativeEngine::renderFarPass(int32_t* outStats) {
-    const GLuint prog = shaderCache_.getOrCompile(ShaderFeatures::TERRAIN_TRIPLANAR | ShaderFeatures::FAR_HORIZON_HAZE);
+    if (!farContinentUploaded_ || farContinentMesh_.indexCount <= 0) return;
+    const GLuint prog = shaderCache_.getIfCompiled(ShaderFeatures::TERRAIN_TRIPLANAR | ShaderFeatures::FAR_HORIZON_HAZE);
     if (!prog) return;
     if (locFarModel_ < 0) {
         locFarModel_ = glGetUniformLocation(prog, "uModel");
@@ -1153,42 +1197,59 @@ void GwtsNativeEngine::renderNearPass(int64_t frameStamp, float offX, float offY
         modelM[14] = static_cast<float>(oz - offZ);
     };
 
-    glUseProgram(shaderCache_.getOrCompile(ShaderFeatures::TERRAIN_TRIPLANAR));
-    for (auto& b : cellBundles_) {
-        if (b.cellKey < 0 || !b.hasTerrain || frameStamp - b.lastUsedFrame > 16) continue;
-        setCellModel(b.cellOriginX, b.cellOriginZ);
-        glUniformMatrix4fv(locTerrainModel_, 1, GL_FALSE, modelM);
-        b.terrainMesh.drawSingle();
-        outStats[0] += 1; outStats[1] += b.terrainMesh.triangleCount;
+    const GLuint terProg = shaderCache_.getIfCompiled(ShaderFeatures::TERRAIN_TRIPLANAR);
+    if (terProg) {
+        if (locTerrainModel_ < 0) locTerrainModel_ = glGetUniformLocation(terProg, "uModel");
+        glUseProgram(terProg);
+        for (auto& b : cellBundles_) {
+            if (b.cellKey < 0 || !b.hasTerrain || frameStamp - b.lastUsedFrame > 16) continue;
+            setCellModel(b.cellOriginX, b.cellOriginZ);
+            glUniformMatrix4fv(locTerrainModel_, 1, GL_FALSE, modelM);
+            b.terrainMesh.drawSingle();
+            outStats[0] += 1; outStats[1] += b.terrainMesh.triangleCount;
+        }
     }
 
-    glUseProgram(shaderCache_.getOrCompile(ShaderFeatures::ROAD_OR_RAIL));
-    for (auto& b : cellBundles_) {
-        if (b.cellKey < 0 || frameStamp - b.lastUsedFrame > 16) continue;
-        setCellModel(b.cellOriginX, b.cellOriginZ);
-        glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
-        if (b.hasRoad)        { b.roadMesh.drawSingle();        outStats[0]++; outStats[1] += b.roadMesh.triangleCount; }
-        if (b.hasRail)        { b.railMesh.drawSingle();        outStats[0]++; outStats[1] += b.railMesh.triangleCount; }
-        if (b.hasStruct)      { b.structMesh.drawSingle();      outStats[0]++; outStats[1] += b.structMesh.triangleCount; }
-        if (b.hasAirport)     { b.airportMesh.drawSingle();     outStats[0]++; outStats[1] += b.airportMesh.triangleCount; }
-        if (b.hasSeaport)     { b.seaportMesh.drawSingle();     outStats[0]++; outStats[1] += b.seaportMesh.triangleCount; }
-        if (b.hasBuilding)    { b.buildingMesh.drawSingle();    outStats[0]++; outStats[1] += b.buildingMesh.triangleCount; }
-    }
+    const GLuint roadProg = shaderCache_.getIfCompiled(ShaderFeatures::ROAD_OR_RAIL);
+    if (roadProg) {
+        if (locRoadModel_ < 0) locRoadModel_ = glGetUniformLocation(roadProg, "uModel");
+        glUseProgram(roadProg);
+        for (auto& b : cellBundles_) {
+            if (b.cellKey < 0 || frameStamp - b.lastUsedFrame > 16) continue;
+            setCellModel(b.cellOriginX, b.cellOriginZ);
+            glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+            if (b.hasRoad)        { b.roadMesh.drawSingle();        outStats[0]++; outStats[1] += b.roadMesh.triangleCount; }
+            if (b.hasRail)        { b.railMesh.drawSingle();        outStats[0]++; outStats[1] += b.railMesh.triangleCount; }
+            if (b.hasStruct)      { b.structMesh.drawSingle();      outStats[0]++; outStats[1] += b.structMesh.triangleCount; }
+            if (b.hasAirport)     { b.airportMesh.drawSingle();     outStats[0]++; outStats[1] += b.airportMesh.triangleCount; }
+            if (b.hasSeaport)     { b.seaportMesh.drawSingle();     outStats[0]++; outStats[1] += b.seaportMesh.triangleCount; }
+            if (b.hasBuilding)    { b.buildingMesh.drawSingle();    outStats[0]++; outStats[1] += b.buildingMesh.triangleCount; }
+        }
 
-    // Thin double-sided poles, catenary conductors, signs, and interactive barriers
-    glDisable(GL_CULL_FACE);
-    for (auto& b : cellBundles_) {
-        if (b.cellKey < 0 || frameStamp - b.lastUsedFrame > 16) continue;
-        setCellModel(b.cellOriginX, b.cellOriginZ);
-        glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
-        if (b.hasPowerGrid)   { b.powerGridMesh.drawSingle();   outStats[0]++; outStats[1] += b.powerGridMesh.triangleCount; }
-        if (b.hasFurniture)   { b.furnitureMesh.drawSingle();   outStats[0]++; outStats[1] += b.furnitureMesh.triangleCount; }
-        if (b.hasInteractive) { b.interactiveMesh.drawSingle(); outStats[0]++; outStats[1] += b.interactiveMesh.triangleCount; }
+        // Thin double-sided poles, catenary conductors, signs, and interactive barriers
+        glDisable(GL_CULL_FACE);
+        for (auto& b : cellBundles_) {
+            if (b.cellKey < 0 || frameStamp - b.lastUsedFrame > 16) continue;
+            setCellModel(b.cellOriginX, b.cellOriginZ);
+            glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+            if (b.hasPowerGrid)   { b.powerGridMesh.drawSingle();   outStats[0]++; outStats[1] += b.powerGridMesh.triangleCount; }
+            if (b.hasFurniture)   { b.furnitureMesh.drawSingle();   outStats[0]++; outStats[1] += b.furnitureMesh.triangleCount; }
+            if (b.hasInteractive) { b.interactiveMesh.drawSingle(); outStats[0]++; outStats[1] += b.interactiveMesh.triangleCount; }
+        }
+        glEnable(GL_CULL_FACE);
+
+        // Draw visible 3D Player Transit Rig oriented by Phase 05 6-DOF quaternion & zero-sink wheel contacts
+        if (playerRigMesh_.indexCount > 0) {
+            buildPlayerRigModelMatrix(offX, offY, offZ, modelM);
+            glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+            playerRigMesh_.drawSingle();
+            outStats[0]++;
+            outStats[1] += playerRigMesh_.triangleCount;
+        }
     }
-    glEnable(GL_CULL_FACE);
 
     // Wind-swaying 3D trees & meadow grass
-    const GLuint folProg = shaderCache_.getOrCompile(ShaderFeatures::FOLIAGE_WIND);
+    const GLuint folProg = shaderCache_.getIfCompiled(ShaderFeatures::FOLIAGE_WIND);
     if (folProg) {
         if (locFoliageModel_ < 0) {
             locFoliageModel_ = glGetUniformLocation(folProg, "uModel");
@@ -1207,18 +1268,8 @@ void GwtsNativeEngine::renderNearPass(int64_t frameStamp, float offX, float offY
         glEnable(GL_CULL_FACE);
     }
 
-    // Draw visible 3D Player Transit Rig oriented by Phase 05 6-DOF quaternion & zero-sink wheel contacts
-    glUseProgram(shaderCache_.getOrCompile(ShaderFeatures::ROAD_OR_RAIL));
-    if (playerRigMesh_.indexCount > 0) {
-        buildPlayerRigModelMatrix(offX, offY, offZ, modelM);
-        glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
-        playerRigMesh_.drawSingle();
-        outStats[0]++;
-        outStats[1] += playerRigMesh_.triangleCount;
-    }
-
     // Surface road decals (crosswalks, stop lines, arrows, oil stains, ABS tire skids)
-    const GLuint decalProg = shaderCache_.getOrCompile(ShaderFeatures::DECAL_OVERLAY);
+    const GLuint decalProg = shaderCache_.getIfCompiled(ShaderFeatures::DECAL_OVERLAY);
     if (decalProg) {
         if (locDecalModel_ < 0) {
             locDecalModel_ = glGetUniformLocation(decalProg, "uModel");
@@ -1241,7 +1292,7 @@ void GwtsNativeEngine::renderNearPass(int64_t frameStamp, float offX, float offY
         glDisable(GL_BLEND);
     }
 
-    const GLuint waterProg = shaderCache_.getOrCompile(ShaderFeatures::SINGLE_LAYER_WATER);
+    const GLuint waterProg = shaderCache_.getIfCompiled(ShaderFeatures::SINGLE_LAYER_WATER);
     if (waterProg) {
         if (locWaterModel_ < 0) {
             locWaterModel_ = glGetUniformLocation(waterProg, "uModel");
@@ -1321,14 +1372,18 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
                     const double headingRad = (static_cast<double>((ev.intArg - 1) % 360)) * (kPi / 180.0);
                     orbitYawRad_ = headingRad + kPi * 0.5;
                 }
-                const double refHint = (ev.arg1 > -999.0 && std::isfinite(ev.arg1)) ? (ev.arg1 + 2.0) : ContinentalTerrainWorld::kNoRefY;
-                world_.sampleGroundSurface(targetX_, targetZ_, refHint, GroundLayerMask::ALL_WITH_WATER, groundHit_);
-                targetY_ = std::isfinite(groundHit_.hitY) ? groundHit_.hitY : 14.0;
                 speedMps_ = 0.0;
                 playerYawRad_ = std::atan2(std::sin(orbitYawRad_), -std::cos(orbitYawRad_));
-                initPlayerPhysicsAt(targetX_, targetY_, targetZ_, playerYawRad_);
-                worldPartition_.teleportAndBarrier(targetX_, targetZ_, frameCounter_);
-                didTeleport = true;
+                if (worldPostInitApplied_) {
+                    const double refHint = (ev.arg1 > -999.0 && std::isfinite(ev.arg1)) ? (ev.arg1 + 2.0) : ContinentalTerrainWorld::kNoRefY;
+                    world_.sampleGroundSurface(targetX_, targetZ_, refHint, GroundLayerMask::ALL_WITH_WATER, groundHit_);
+                    targetY_ = std::isfinite(groundHit_.hitY) ? groundHit_.hitY : 14.0;
+                    initPlayerPhysicsAt(targetX_, targetY_, targetZ_, playerYawRad_);
+                    worldPartition_.teleportAndBarrier(targetX_, targetZ_, frameCounter_);
+                    didTeleport = true;
+                } else {
+                    targetY_ = (ev.arg1 > -999.0 && std::isfinite(ev.arg1)) ? ev.arg1 : 14.0;
+                }
                 break;
             }
             case InputActionType::TOGGLE_PAUSE:
@@ -1361,6 +1416,91 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
                 break;
         }
     });
+
+    // Progressive shader & GPU resource warmup after Frame 1 swaps cleanly (< 15ms)
+    if (frameCounter_ > 1) {
+        shaderCache_.prewarmOneSecondary();
+        if (gpuWarmupStage_ == 0) {
+            skyLut_.init();
+            skyBounceGi_.init();
+            weatherEngine_.init();
+            buildPropUnitMeshes();
+            gpuWarmupStage_ = 1;
+        } else if (gpuWarmupStage_ == 1) {
+            cloudLayer_.init();
+            gpuWarmupStage_ = 2;
+        } else if (gpuWarmupStage_ == 2) {
+            wetnessFx_.init();
+            shadowCsm_.init();
+            sideMirrorRenderer_.init();
+            gpuWarmupStage_ = 3;
+        }
+    }
+
+    // Check async CPU world completion and finalize GPU uploads on GLThread
+    if (!worldPostInitApplied_ && worldInitDone_.load(std::memory_order_acquire)) {
+        if (worldInitThread_.joinable()) {
+            worldInitThread_.join();
+        }
+        world_.sampleGroundSurface(targetX_, targetZ_, ContinentalTerrainWorld::kNoRefY, GroundLayerMask::ALL_WITH_WATER, groundHit_);
+        targetY_ = std::isfinite(groundHit_.hitY) ? groundHit_.hitY : 14.0;
+        initPlayerPhysicsAt(targetX_, targetY_, targetZ_, playerYawRad_);
+        worldPartition_.teleportAndBarrier(targetX_, targetZ_, frameCounter_);
+        waterfallFx_.init(world_);
+        if (!farContinentCpuMesh_.empty()) {
+            farContinentMesh_.uploadRichMesh(farContinentCpuMesh_);
+            farContinentCpuMesh_.vertices10.clear();
+            farContinentCpuMesh_.vertices10.shrink_to_fit();
+            farContinentCpuMesh_.indices.clear();
+            farContinentCpuMesh_.indices.shrink_to_fit();
+            farContinentUploaded_ = true;
+        }
+        worldPostInitApplied_ = true;
+    }
+
+    const float minS = (effectiveFpsMode_ == 0) ? 0.50f : ((effectiveFpsMode_ == 1) ? 0.72f : 0.85f);
+    const float maxS = (effectiveFpsMode_ == 0) ? 0.67f : ((effectiveFpsMode_ == 1) ? 0.92f : 1.00f);
+    renderScale_ = std::clamp(renderScale_, minS, maxS);
+
+    // Fast Boot Splash / Frame 1 Path while async world thread initializes DEM & road networks
+    if (!worldPostInitApplied_) {
+        const int64_t renderStartNs = nowNanos();
+        int32_t stats[2] = {0, 0};
+
+        tbdrTarget_.ensureSize(static_cast<int32_t>(viewportWidth_ * renderScale_), static_cast<int32_t>(viewportHeight_ * renderScale_));
+        tbdrTarget_.bindForScene();
+        glEnable(GL_DEPTH_TEST);
+        glClearColor(0.055f, 0.088f, 0.145f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        tbdrTarget_.invalidateDepthAndUnbind();
+
+        glViewport(0, 0, viewportWidth_, viewportHeight_);
+        glDisable(GL_DEPTH_TEST);
+        const GLuint postProg = shaderCache_.getIfCompiled(ShaderFeatures::POST_ACES_BLIT);
+        if (postProg) {
+            if (locPostSceneTex_ < 0) locPostSceneTex_ = glGetUniformLocation(postProg, "uSceneTex");
+            glUseProgram(postProg);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, tbdrTarget_.colorTexId);
+            glUniform1i(locPostSceneTex_, 0);
+            fullscreenQuadMesh_.drawSingle();
+            stats[0]++; stats[1] += fullscreenQuadMesh_.triangleCount;
+        }
+
+        renderNativeSlateHud();
+        glEnable(GL_DEPTH_TEST);
+
+        const float renderCpuMs = static_cast<float>(nowNanos() - renderStartNs) * 1e-6f;
+        prevPaceEndNs_ = nowNanos();
+        const float totalMs = std::clamp(static_cast<float>(prevPaceEndNs_ - frameStartNs) * 1e-6f, 0.5f, 200.0f);
+        frameTimesMs_[frameTimeCursor_] = totalMs;
+        frameTimeCursor_ = (frameTimeCursor_ + 1) % 120;
+        if (frameTimeCount_ < 120) frameTimeCount_++;
+        if (frameCounter_ == 1 || frameCounter_ % 4 == 0) {
+            publishTelemetry(0.0f, 0.0f, renderCpuMs, 0.0f, totalMs, stats[0], stats[1]);
+        }
+        return;
+    }
 
     const int64_t physStartNs = nowNanos();
 
@@ -1401,9 +1541,7 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
 
     const int64_t streamStartNs = nowNanos();
     worldPartition_.updateStreaming(targetX_, targetZ_, frameCounter_, 4);
-    if (frameCounter_ > 1 || didTeleport) {
-        updateActiveCellsAndUpload(targetX_, targetZ_, frameCounter_, didTeleport ? 4 : 2);
-    }
+    updateActiveCellsAndUpload(targetX_, targetZ_, frameCounter_, didTeleport ? 4 : 2);
     const float streamMs = static_cast<float>(nowNanos() - streamStartNs) * 1e-6f;
 
     spatialGrid_.raycast(camX, camY, camZ, lookX, lookY, lookZ, 500.0, CollisionLayer::ALL, raycastHit_);
@@ -1488,26 +1626,19 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
             effectiveFpsMode_ = targetFpsMode_;
         }
     }
-    const float minS = (effectiveFpsMode_ == 0) ? 0.50f : ((effectiveFpsMode_ == 1) ? 0.72f : 0.85f);
-    const float maxS = (effectiveFpsMode_ == 0) ? 0.67f : ((effectiveFpsMode_ == 1) ? 0.92f : 1.00f);
     renderScale_ = std::clamp(renderScale_, minS, maxS);
 
     const int64_t renderStartNs = nowNanos();
     int32_t stats[2] = {0, 0};
 
-    // Progressive shader prewarming after Frame 1 swaps cleanly within Android's 1000ms SurfaceSyncGroup window
-    if (frameCounter_ > 1) {
-        shaderCache_.prewarmOneSecondary();
-    }
-
-    // Pass A: Dual-Cascaded Shadow Map Atlas (deferred past Frame 1 for instant first buffer swap)
+    // Pass A: Dual-Cascaded Shadow Map Atlas (only once staggered warmup stage >= 3)
     bindSceneLightingTextures();
-    if (frameCounter_ >= 3) {
+    if (gpuWarmupStage_ >= 3) {
         renderShadowCsmPass(stats);
     }
 
-    // Pass B: Real-time alternate-frame Wing Mirror capture (deferred past Frame 1)
-    if (frameCounter_ >= 4) {
+    // Pass B: Real-time alternate-frame Wing Mirror capture
+    if (gpuWarmupStage_ >= 3) {
         renderMirrorCapturePass(camX, camY, camZ, ephem, fogProf, stats);
     }
 
@@ -1527,8 +1658,13 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
     const float effFog = HeightFogSolver::effectiveDensityAtAltitude(camY, fogProf.baseDensity, fogProf.heightFalloff);
 
     // Sky Dome (SkyAtmosphereLut + Stars + Moon + 2-layer Worley-Perlin Clouds)
-    const GLuint skyProg = shaderCache_.getOrCompile(ShaderFeatures::SKY_DOME);
+    const GLuint skyProg = shaderCache_.getIfCompiled(ShaderFeatures::SKY_DOME);
     if (skyProg) {
+        if (locSkyRight_ < 0) {
+            locSkyRight_ = glGetUniformLocation(skyProg, "uSkyRight");
+            locSkyUp_    = glGetUniformLocation(skyProg, "uSkyUp");
+            locSkyFwd_   = glGetUniformLocation(skyProg, "uSkyFwd");
+        }
         shaderCache_.updatePerFrameUbo(dualCam_.viewProjFar,
                                        ephem.sunDir[0], ephem.sunDir[1], ephem.sunDir[2], simTime,
                                        fogProf.fogColor[0], fogProf.fogColor[1], fogProf.fogColor[2], effFog,
@@ -1552,11 +1688,14 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
                                        fogProf.fogColor[0], fogProf.fogColor[1], fogProf.fogColor[2], effFog,
                                        offX, offY, offZ, 1.0f);
         renderFarPass(stats);
-        glUseProgram(shaderCache_.getOrCompile(ShaderFeatures::INSTANCING | ShaderFeatures::FAR_HORIZON_HAZE));
-        for (size_t k = 0; k < 4; ++k) {
-            if (farBatchers_[k].instanceCount() > 0) {
-                propMeshes_[k].updateInstancesAndDraw(farBatchers_[k]);
-                stats[0]++; stats[1] += propMeshes_[k].triangleCount * farBatchers_[k].instanceCount();
+        const GLuint farInstProg = shaderCache_.getIfCompiled(ShaderFeatures::INSTANCING | ShaderFeatures::FAR_HORIZON_HAZE);
+        if (farInstProg) {
+            glUseProgram(farInstProg);
+            for (size_t k = 0; k < 4; ++k) {
+                if (farBatchers_[k].instanceCount() > 0 && propMeshes_[k].vaoId != 0) {
+                    propMeshes_[k].updateInstancesAndDraw(farBatchers_[k]);
+                    stats[0]++; stats[1] += propMeshes_[k].triangleCount * farBatchers_[k].instanceCount();
+                }
             }
         }
     }
@@ -1569,28 +1708,33 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
                                        fogProf.fogColor[0], fogProf.fogColor[1], fogProf.fogColor[2], effFog,
                                        offX, offY, offZ, 0.0f);
         renderNearPass(frameCounter_, offX, offY, offZ, stats);
-        glUseProgram(shaderCache_.getOrCompile(ShaderFeatures::INSTANCING));
-        for (size_t k = 0; k < 4; ++k) {
-            if (nearBatchers_[k].instanceCount() > 0) {
-                propMeshes_[k].updateInstancesAndDraw(nearBatchers_[k]);
-                stats[0]++; stats[1] += propMeshes_[k].triangleCount * nearBatchers_[k].instanceCount();
+        const GLuint nearInstProg = shaderCache_.getIfCompiled(ShaderFeatures::INSTANCING);
+        if (nearInstProg) {
+            glUseProgram(nearInstProg);
+            for (size_t k = 0; k < 4; ++k) {
+                if (nearBatchers_[k].instanceCount() > 0 && propMeshes_[k].vaoId != 0) {
+                    propMeshes_[k].updateInstancesAndDraw(nearBatchers_[k]);
+                    stats[0]++; stats[1] += propMeshes_[k].triangleCount * nearBatchers_[k].instanceCount();
+                }
             }
         }
 
         // Task 03.12: Waterfall foam ribbon & plunge pool spray when within 750m of Gorge
+        const GLuint wfProg = shaderCache_.getIfCompiled(ShaderFeatures::WATERFALL_FX);
         const double wfDx = 4100.0 - camX;
         const double wfDz = 4100.0 - camZ;
-        if (wfDx * wfDx + wfDz * wfDz < 750.0 * 750.0) {
-            waterfallFx_.drawWaterfallRibbon(shaderCache_.getOrCompile(ShaderFeatures::WATERFALL_FX), offX, offY, offZ);
+        if (wfProg && (wfDx * wfDx + wfDz * wfDz < 750.0 * 750.0)) {
+            waterfallFx_.drawWaterfallRibbon(wfProg, offX, offY, offZ);
             stats[0]++; stats[1] += waterfallFx_.triangleCount();
         }
 
         // Task 03.08: GPU-Instanced Rain/Snow/Dust/Mist particles
-        if (weatherEngine_.activeParticleCount() > 0) {
+        const GLuint ptProg = shaderCache_.getIfCompiled(ShaderFeatures::WEATHER_PARTICLES);
+        if (ptProg && weatherEngine_.activeParticleCount() > 0) {
             const float* vm = dualCam_.viewMatrix;
             const float vRight[3] = {vm[0], vm[4], vm[8]};
             const float vUp[3]    = {vm[1], vm[5], vm[9]};
-            weatherEngine_.drawParticles(shaderCache_.getOrCompile(ShaderFeatures::WEATHER_PARTICLES), vRight, vUp);
+            weatherEngine_.drawParticles(ptProg, vRight, vUp);
             stats[0]++; stats[1] += weatherEngine_.activeParticleCount() * 2;
         }
     }
@@ -1598,15 +1742,20 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
     tbdrTarget_.invalidateDepthAndUnbind();
     glViewport(0, 0, viewportWidth_, viewportHeight_);
     glDisable(GL_DEPTH_TEST);
-    glUseProgram(shaderCache_.getOrCompile(ShaderFeatures::POST_ACES_BLIT));
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, tbdrTarget_.colorTexId);
-    glUniform1i(locPostSceneTex_, 0);
-    fullscreenQuadMesh_.drawSingle();
-    stats[0]++; stats[1] += fullscreenQuadMesh_.triangleCount;
+
+    const GLuint postProg = shaderCache_.getIfCompiled(ShaderFeatures::POST_ACES_BLIT);
+    if (postProg) {
+        if (locPostSceneTex_ < 0) locPostSceneTex_ = glGetUniformLocation(postProg, "uSceneTex");
+        glUseProgram(postProg);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, tbdrTarget_.colorTexId);
+        glUniform1i(locPostSceneTex_, 0);
+        fullscreenQuadMesh_.drawSingle();
+        stats[0]++; stats[1] += fullscreenQuadMesh_.triangleCount;
+    }
 
     // Wing Mirror Picture-in-Picture Overlays (when enabled & driving, after warmup)
-    if (frameCounter_ >= 4) {
+    if (gpuWarmupStage_ >= 3) {
         renderWingMirrorOverlays();
     }
 
@@ -1764,6 +1913,7 @@ void GwtsNativeEngine::handleTouchDown(int32_t pointerId, float x, float y) {
 
     // 1b. Upper-Left Fleet Switcher / Enter-Exit / Door Strip
     if (hudLayout_.fleetSwitchBtn.contains(x, y)) {
+        if (!worldPostInitApplied_) return;
         static constexpr FleetVehicleClass kDrivable[9] = {
             FleetVehicleClass::SEMI_TRUCK,
             FleetVehicleClass::DELIVERY_VAN,
@@ -1784,6 +1934,7 @@ void GwtsNativeEngine::handleTouchDown(int32_t pointerId, float x, float y) {
         return;
     }
     if (hudLayout_.enterExitBtn.contains(x, y)) {
+        if (!worldPostInitApplied_) return;
         if (entryExit_.isSeated()) {
             if (activeVehicleClass_ == FleetVehicleClass::MOTORCYCLE) {
                 motoCtrl_.setMounted(false);
@@ -2004,7 +2155,7 @@ void GwtsNativeEngine::handleTouchDown(int32_t pointerId, float x, float y) {
             if (activeVehicleClass_ == FleetVehicleClass::AIRPLANE) {
                 planeCtrl_.toggleGear();
             } else if (activeVehicleClass_ == FleetVehicleClass::RAIL_TRAIN) {
-                trainCtrl_.toggleTurnoutSwitch(world_.railNetwork);
+                if (worldPostInitApplied_) trainCtrl_.toggleTurnoutSwitch(world_.railNetwork);
             } else {
                 BrakingSystem::setRetarderStage(playerBrakes_, (playerBrakes_.retarderStage + 1) % 4);
             }
@@ -2188,232 +2339,386 @@ void GwtsNativeEngine::renderNativeSlateHud() {
     const float s = hudLayout_.scale;
     auto dp = [s](float v) { return v * s; };
 
-    const float textH  = dp(11.5f);
-    const float smallH = dp(9.5f);
+    const float textH  = dp(11.0f);
+    const float smallH = dp(9.0f);
+    const float microH = dp(7.2f);
     char buf[96];
 
     const double todH = worldClock_.timeOfDayHours();
     const int hh = static_cast<int>(todH) % 24;
     const int mm = static_cast<int>((todH - std::floor(todH)) * 60.0) % 60;
 
-    // 1. Top-Left: Location, Mode/Gear/Speed/RPM Telemetry Badge
+    // 1. Top-Left ETS2 1.58 Modular Route Advisor / Speed & Dashboard Widget
     {
         const HudRect& b = hudLayout_.topLeftBadge;
-        slateBatcher_.addRoundedRect(b.x, b.y, b.w, b.h, dp(10.0f), 0.06f, 0.09f, 0.14f, 0.86f);
-        slateBatcher_.addRect(b.x + dp(3.0f), b.y + dp(6.0f), dp(4.0f), b.h - dp(12.0f), 0.22f, 0.68f, 1.00f, 0.95f);
+        slateBatcher_.addEtsCard(b.x, b.y, b.w, b.h, dp(10.0f), false, 0.22f, 0.68f, 1.00f);
 
-        const char* reg = resolveRegionName(targetX_, targetZ_, groundHit_.inTunnel, groundHit_.onBridge);
-        slateBatcher_.addText(b.x + dp(14.0f), b.y + dp(6.0f), textH, reg, 0.96f, 0.98f, 1.00f, 1.0f);
-
-        if (entryExit_.isOnFoot()) {
-            std::snprintf(buf, sizeof(buf), "ON FOOT %.1fm/s [%s]", speedMps_, fleetClassShortName(activeVehicleClass_));
-        } else if (activeVehicleClass_ == FleetVehicleClass::AIRPLANE) {
-            std::snprintf(buf, sizeof(buf), "%.0fkt ALT %.0fm FLP%d",
-                          planeCtrl_.pfd.airspeedKnots, planeCtrl_.pfd.altitudeM, planeCtrl_.pfd.flapsDeg);
-        } else if (activeVehicleClass_ == FleetVehicleClass::RAIL_TRAIN) {
-            const char* rv = (trainCtrl_.reverser == TrainReverser::FORWARD) ? "F" :
-                             (trainCtrl_.reverser == TrainReverser::REVERSE ? "R" : "N");
-            std::snprintf(buf, sizeof(buf), "%.0fkm/h %s N%d %s",
-                          speedMps_ * 3.6, rv, trainCtrl_.masterNotch,
-                          trainCtrl_.etcsPenaltyActive ? "ETCS!" : "RAIL");
-        } else if (activeVehicleClass_ == FleetVehicleClass::FERRY_SHIP) {
-            std::snprintf(buf, sizeof(buf), "%.1fkt RUD %+.0f DEP %.0fm",
-                          speedMps_ * 1.94384, ferryCtrl_.rudderAngleDeg, playerHydro_.waterDepthM);
+        if (!worldPostInitApplied_) {
+            slateBatcher_.addText(b.x + dp(12.0f), b.y + dp(9.0f), smallH, "GWTS EUROPE 1.58", 0.96f, 0.98f, 1.00f, 1.0f);
+            slateBatcher_.addText(b.x + dp(12.0f), b.y + dp(24.0f), microH, "LOADING EU DEM...", 0.35f, 0.84f, 1.00f, 0.95f);
+            const float barW = b.w - dp(24.0f);
+            const float phase = 0.5f + 0.5f * std::sin(static_cast<float>(frameCounter_) * 0.16f);
+            slateBatcher_.addRoundedRect(b.x + dp(12.0f), b.y + b.h - dp(10.0f), barW, dp(4.0f), dp(2.0f), 0.14f, 0.20f, 0.28f, 0.85f);
+            slateBatcher_.addRoundedRect(b.x + dp(12.0f), b.y + b.h - dp(10.0f), barW * (0.28f + 0.68f * phase), dp(4.0f), dp(2.0f), 0.24f, 0.78f, 1.00f, 0.96f);
         } else {
-            char gearCh[8];
-            if (playerPowertrain_.selector == GearSelector::REVERSE) std::snprintf(gearCh, sizeof(gearCh), "R");
-            else if (playerPowertrain_.selector == GearSelector::NEUTRAL) std::snprintf(gearCh, sizeof(gearCh), "N");
-            else std::snprintf(gearCh, sizeof(gearCh), "D%d", std::max(1, playerPowertrain_.currentGear));
+            RoadContextInfo rinfo{};
+            world_.roadNetwork.findNearestRoadInfo(targetX_, targetZ_, rinfo, 85.0);
+            const int kmhInt = static_cast<int>(std::round(speedMps_ * 3.6));
+            const bool overLimit = rinfo.found && (kmhInt > rinfo.speedLimitKmh + 5);
 
-            std::snprintf(buf, sizeof(buf), "%.0fkm/h %s %.0fRPM %.1fb",
-                          speedMps_ * 3.6, gearCh, playerPowertrain_.engineRpm, playerBrakes_.airPressureBar);
-        }
-        slateBatcher_.addText(b.x + dp(14.0f), b.y + dp(25.0f), smallH * 0.92f, buf, 0.68f, 0.82f, 0.96f, 0.95f);
+            // European Circular Speed Limit Sign on left side of Route Advisor widget
+            const float signCx = b.x + dp(21.0f);
+            const float signCy = b.y + dp(19.5f);
+            const float signR  = dp(13.5f);
+            slateBatcher_.addCircle(signCx, signCy, signR, 0.86f, overLimit ? 0.30f : 0.14f, 0.14f, 0.98f, 0.0f);
+            slateBatcher_.addCircle(signCx, signCy, signR - dp(2.8f), 0.96f, 0.97f, 0.99f, 1.0f, 0.0f);
+            std::snprintf(buf, sizeof(buf), "%d", rinfo.speedLimitKmh);
+            const float limH = (rinfo.speedLimitKmh >= 100) ? dp(7.6f) : dp(9.0f);
+            slateBatcher_.addText(signCx - signR, signCy - limH * 0.5f, limH, buf, 0.06f, 0.08f, 0.11f, 1.0f, true, signR * 2.0f);
 
-        const float speedRatio = static_cast<float>(std::min(1.0, (speedMps_ * 3.6) / 120.0));
-        const float barW = b.w - dp(24.0f);
-        slateBatcher_.addRect(b.x + dp(14.0f), b.y + b.h - dp(7.0f), barW, dp(3.5f), 0.16f, 0.22f, 0.30f, 0.75f);
-        if (speedRatio > 0.01f) {
-            const float rC = (playerBrakes_.absActive || planeCtrl_.pfd.stallWarningActive) ? 0.98f : 0.20f;
-            const float gC = (playerBrakes_.absActive || planeCtrl_.pfd.stallWarningActive) ? 0.48f : 0.88f;
-            slateBatcher_.addRect(b.x + dp(14.0f), b.y + b.h - dp(7.0f), barW * speedRatio, dp(3.5f), rC, gC, 0.48f, 0.95f);
+            // Active Route Code Pill underneath speed sign
+            const char* rte = rinfo.found ? rinfo.routeShort : "OFF";
+            slateBatcher_.addRoundedRect(b.x + dp(6.0f), b.y + b.h - dp(15.5f), dp(30.0f), dp(11.5f), dp(3.0f),
+                                         rinfo.found ? 0.14f : 0.16f, rinfo.found ? 0.42f : 0.22f, rinfo.found ? 0.72f : 0.30f, 0.92f);
+            slateBatcher_.addText(b.x + dp(6.0f), b.y + b.h - dp(13.3f), microH * 0.92f, rte, 0.96f, 0.98f, 1.00f, 1.0f, true, dp(30.0f));
+
+            // Right Cluster: Speedometer, Gear Pill, Segmented RPM & Telltales
+            const float rx = b.x + dp(41.0f);
+            const float rw = std::max(dp(40.0f), b.w - dp(48.0f));
+            if (entryExit_.isOnFoot()) {
+                slateBatcher_.addText(rx, b.y + dp(8.0f), smallH, "WALKING", 0.95f, 0.98f, 1.00f, 1.0f);
+                std::snprintf(buf, sizeof(buf), "%.1f m/s", speedMps_);
+                slateBatcher_.addText(rx, b.y + dp(23.0f), smallH, buf, 0.42f, 0.88f, 0.98f, 0.98f);
+            } else if (activeVehicleClass_ == FleetVehicleClass::AIRPLANE) {
+                std::snprintf(buf, sizeof(buf), "%.0f KT", planeCtrl_.pfd.airspeedKnots);
+                slateBatcher_.addText(rx, b.y + dp(7.0f), dp(13.0f), buf, 0.96f, 0.98f, 1.00f, 1.0f);
+                std::snprintf(buf, sizeof(buf), "ALT %.0fm FLP%d", planeCtrl_.pfd.altitudeM, planeCtrl_.pfd.flapsDeg);
+                slateBatcher_.addText(rx, b.y + dp(25.0f), microH, buf, 0.56f, 0.86f, 1.00f, 0.96f);
+            } else if (activeVehicleClass_ == FleetVehicleClass::RAIL_TRAIN) {
+                std::snprintf(buf, sizeof(buf), "%d KMH", kmhInt);
+                slateBatcher_.addText(rx, b.y + dp(7.0f), dp(13.0f), buf, 0.96f, 0.98f, 1.00f, 1.0f);
+                const char* rv = (trainCtrl_.reverser == TrainReverser::FORWARD) ? "F" :
+                                 (trainCtrl_.reverser == TrainReverser::REVERSE ? "R" : "N");
+                std::snprintf(buf, sizeof(buf), "%s N%d %s", rv, trainCtrl_.masterNotch,
+                              trainCtrl_.etcsPenaltyActive ? "ETCS!" : "RAIL");
+                slateBatcher_.addText(rx, b.y + dp(25.0f), microH, buf, trainCtrl_.etcsPenaltyActive ? 0.98f : 0.62f,
+                                      trainCtrl_.etcsPenaltyActive ? 0.34f : 0.88f, trainCtrl_.etcsPenaltyActive ? 0.28f : 1.00f, 0.96f);
+            } else if (activeVehicleClass_ == FleetVehicleClass::FERRY_SHIP) {
+                std::snprintf(buf, sizeof(buf), "%.1f KT", speedMps_ * 1.94384);
+                slateBatcher_.addText(rx, b.y + dp(7.0f), dp(13.0f), buf, 0.96f, 0.98f, 1.00f, 1.0f);
+                std::snprintf(buf, sizeof(buf), "RUD %+.0f DEP %.0fm", ferryCtrl_.rudderAngleDeg, playerHydro_.waterDepthM);
+                slateBatcher_.addText(rx, b.y + dp(25.0f), microH, buf, 0.56f, 0.86f, 1.00f, 0.96f);
+            } else {
+                // Big Digital Speed + KM/H
+                std::snprintf(buf, sizeof(buf), "%3d", kmhInt);
+                slateBatcher_.addText(rx, b.y + dp(6.0f), dp(14.5f), buf,
+                                      overLimit ? 1.00f : 0.97f, overLimit ? 0.56f : 0.99f, overLimit ? 0.30f : 1.00f, 1.0f);
+                slateBatcher_.addText(rx + dp(40.0f), b.y + dp(12.0f), microH * 0.90f, "KMH", 0.62f, 0.76f, 0.90f, 0.90f);
+
+                // Gear Pill on top-right
+                char gearCh[8];
+                const bool revGear = (playerPowertrain_.selector == GearSelector::REVERSE);
+                if (revGear) std::snprintf(gearCh, sizeof(gearCh), "R");
+                else if (playerPowertrain_.selector == GearSelector::NEUTRAL) std::snprintf(gearCh, sizeof(gearCh), "N");
+                else std::snprintf(gearCh, sizeof(gearCh), "A%d", std::max(1, playerPowertrain_.currentGear));
+
+                const float gpW = dp(32.0f), gpH = dp(15.5f);
+                const float gpX = rx + rw - gpW;
+                slateBatcher_.addRoundedRect(gpX, b.y + dp(5.5f), gpW, gpH, dp(4.0f),
+                                             revGear ? 0.68f : 0.14f, revGear ? 0.28f : 0.24f, revGear ? 0.12f : 0.36f, 0.94f);
+                slateBatcher_.addRoundedRectOutline(gpX, b.y + dp(5.5f), gpW, gpH, dp(4.0f), 1.0f,
+                                                    0.38f, 0.68f, 0.95f, 0.70f);
+                slateBatcher_.addText(gpX, b.y + dp(8.2f), smallH * 0.95f, gearCh, 0.98f, 0.98f, 1.00f, 1.0f, true, gpW);
+
+                // 12-Segment ETS2 RPM Bar
+                constexpr int kRpmSegs = 12;
+                const float rpmNorm = std::clamp(static_cast<float>((playerPowertrain_.engineRpm - 550.0) / 1850.0), 0.0f, 1.0f);
+                const float segGap = dp(1.8f);
+                const float segW = (rw - segGap * (kRpmSegs - 1)) / static_cast<float>(kRpmSegs);
+                const float barY = b.y + dp(25.0f);
+                for (int sg = 0; sg < kRpmSegs; ++sg) {
+                    const float frac = static_cast<float>(sg + 1) / static_cast<float>(kRpmSegs);
+                    const bool lit = (rpmNorm >= frac - 0.06f);
+                    float sr = 0.20f, sgC = 0.28f, sb = 0.38f;
+                    if (lit) {
+                        if (sg >= 9) { sr = 0.96f; sgC = 0.28f; sb = 0.24f; }
+                        else if (sg >= 3 && sg <= 6) { sr = 0.22f; sgC = 0.88f; sb = 0.48f; }
+                        else { sr = 0.32f; sgC = 0.78f; sb = 0.98f; }
+                    }
+                    slateBatcher_.addRect(rx + sg * (segW + segGap), barY, segW, dp(4.5f), sr, sgC, sb, lit ? 0.96f : 0.45f);
+                }
+
+                // Micro Telltale Strip: Air Bar + CC / P / RET / ABS LEDs
+                std::snprintf(buf, sizeof(buf), "%.1fb", playerBrakes_.airPressureBar);
+                slateBatcher_.addText(rx, b.y + dp(34.5f), microH * 0.92f, buf,
+                                      playerBrakes_.airPressureBar < 5.2f ? 0.98f : 0.72f,
+                                      playerBrakes_.airPressureBar < 5.2f ? 0.34f : 0.84f,
+                                      playerBrakes_.airPressureBar < 5.2f ? 0.28f : 0.96f, 0.95f);
+
+                auto drawLed = [&](float lx, const char* lbl, bool on, float lr, float lg, float lb) {
+                    slateBatcher_.addRoundedRect(lx, b.y + dp(33.5f), dp(20.0f), dp(10.5f), dp(2.5f),
+                                                 on ? lr * 0.38f : 0.10f, on ? lg * 0.38f : 0.14f, on ? lb * 0.38f : 0.20f, 0.92f);
+                    slateBatcher_.addText(lx, b.y + dp(35.2f), microH * 0.82f, lbl,
+                                          on ? lr : 0.42f, on ? lg : 0.50f, on ? lb : 0.60f, on ? 1.0f : 0.75f, true, dp(20.0f));
+                };
+                drawLed(rx + rw - dp(66.0f), "CC",  truckCtrl_.cruiseActive, 0.28f, 0.94f, 0.52f);
+                drawLed(rx + rw - dp(44.0f), "RET", playerBrakes_.retarderStage > 0, 0.98f, 0.72f, 0.20f);
+                drawLed(rx + rw - dp(22.0f), "(P)", playerBrakes_.parkingBrake, 0.98f, 0.30f, 0.26f);
+            }
         }
     }
 
-    // 2. Center Top: Compass Heading Pill
+    // 2. Center Top: ETS2 1.58 Compass Tape Ribbon
     {
         const HudRect& c = hudLayout_.compassTape;
-        slateBatcher_.addRoundedRect(c.x, c.y, c.w, c.h, dp(10.0f), 0.06f, 0.09f, 0.14f, 0.88f);
+        slateBatcher_.addEtsCard(c.x, c.y, c.w, c.h, dp(10.0f), false, 0.30f, 0.80f, 1.00f);
         const double lookX = -std::cos(orbitYawRad_);
         const double lookZ = -std::sin(orbitYawRad_);
         const float deg = static_cast<float>(std::fmod(std::atan2(lookX, -lookZ) * (180.0 / kPi) + 360.0, 360.0));
         static const char* kDirs[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
         const int dirIdx = static_cast<int>(std::floor((deg + 22.5f) / 45.0f)) % 8;
+
+        // Top compass ruler ticks + center cyan caret
+        const float rulerY = c.y + dp(5.5f);
+        const float tickStep = dp(12.0f);
+        const float shiftPx = std::fmod(deg, 15.0f) / 15.0f * tickStep;
+        const float cx = c.cx();
+        for (int k = -3; k <= 3; ++k) {
+            const float tx = cx + k * tickStep - shiftPx;
+            if (tx > c.x + dp(10.0f) && tx < c.x + c.w - dp(10.0f)) {
+                const float th = (k == 0) ? dp(5.0f) : dp(3.0f);
+                slateBatcher_.addRect(tx - 0.8f, rulerY, 1.6f, th, 0.48f, 0.70f, 0.90f, 0.68f);
+            }
+        }
+        slateBatcher_.addTri(cx - dp(3.5f), c.y + dp(2.0f), cx + dp(3.5f), c.y + dp(2.0f), cx, c.y + dp(6.5f),
+                             0.35f, 0.86f, 1.00f, 1.0f);
+
         std::snprintf(buf, sizeof(buf), "%s %03.0f", kDirs[dirIdx], deg);
-        slateBatcher_.addText(c.x - dp(3.0f), c.y + (c.h - textH) * 0.5f, textH, buf, 0.35f, 0.82f, 1.00f, 1.0f, true, c.w);
+        slateBatcher_.addText(c.x - dp(3.0f), c.y + dp(13.5f), textH, buf, 0.94f, 0.98f, 1.00f, 1.0f, true, c.w);
         const size_t txtLen = std::strlen(buf);
-        const float txtW = (txtLen > 0) ? (static_cast<float>(txtLen - 1) * textH * 0.88f + textH) : 0.0f;
+        const float txtW = (txtLen > 0) ? (static_cast<float>(txtLen - 1) * textH * 0.84f + textH) : 0.0f;
         const float degCx = (c.x - dp(3.0f)) + (c.w + txtW) * 0.5f + dp(3.0f);
-        const float degCy = c.y + (c.h - textH) * 0.5f + dp(2.2f);
-        slateBatcher_.addCircle(degCx, degCy, dp(2.6f), 0.35f, 0.82f, 1.00f, 1.0f, dp(1.4f));
+        const float degCy = c.y + dp(15.2f);
+        slateBatcher_.addCircle(degCx, degCy, dp(2.4f), 0.35f, 0.86f, 1.00f, 1.0f, dp(1.2f));
+
+        std::snprintf(buf, sizeof(buf), "%02d:%02d  %s", hh, mm, weatherShortName(weatherPreset_));
+        slateBatcher_.addText(c.x, c.y + c.h - dp(12.0f), microH * 0.90f, buf, 0.60f, 0.78f, 0.94f, 0.90f, true, c.w);
     }
 
     auto drawBtnBase = [&](const HudRect& r, bool active, float ar, float ag, float ab) {
-        const float bgR = active ? ar : 0.08f;
-        const float bgG = active ? ag : 0.13f;
-        const float bgB = active ? ab : 0.21f;
-        slateBatcher_.addRoundedRect(r.x, r.y, r.w, r.h, dp(11.0f), bgR, bgG, bgB, 0.92f);
-        slateBatcher_.addRect(r.x + dp(9.0f), r.y + dp(2.0f), r.w - dp(18.0f), dp(2.0f),
-                              active ? 0.95f : 0.32f, active ? 0.98f : 0.65f, 1.00f, active ? 0.70f : 0.45f);
+        slateBatcher_.addEtsCard(r.x, r.y, r.w, r.h, dp(10.0f), active, ar, ag, ab);
     };
 
-    // 2b. Upper-Left Fleet / Climb-In / Door Strip
+    // 2b. Upper-Left Fleet / Climb-In / Door Strip with crisp silhouettes
     {
         const HudRect& rF = hudLayout_.fleetSwitchBtn;
-        drawBtnBase(rF, false, 0.16f, 0.34f, 0.56f);
-        slateBatcher_.addText(rF.x, rF.y + (rF.h - smallH) * 0.5f, smallH,
-                              fleetClassShortName(activeVehicleClass_), 0.96f, 0.98f, 1.00f, 1.0f, true, rF.w);
+        drawBtnBase(rF, false, 0.22f, 0.62f, 0.96f);
+        // Compact vector truck/vehicle silhouette on left side
+        const float vx = rF.x + dp(10.0f), vy = rF.cy();
+        slateBatcher_.addRoundedRect(vx, vy - dp(7.0f), dp(14.0f), dp(10.5f), dp(1.8f), 0.72f, 0.86f, 0.98f, 0.92f);
+        slateBatcher_.addRoundedRect(vx + dp(14.5f), vy - dp(5.5f), dp(7.0f), dp(9.0f), dp(1.8f), 0.35f, 0.82f, 1.00f, 0.95f);
+        slateBatcher_.addCircle(vx + dp(4.5f),  vy + dp(5.2f), dp(2.8f), 0.14f, 0.18f, 0.24f, 1.0f, 0.0f);
+        slateBatcher_.addCircle(vx + dp(18.0f), vy + dp(5.2f), dp(2.8f), 0.14f, 0.18f, 0.24f, 1.0f, 0.0f);
+        slateBatcher_.addText(rF.x + dp(34.0f), rF.y + (rF.h - smallH) * 0.5f, smallH,
+                              fleetClassShortName(activeVehicleClass_), 0.96f, 0.98f, 1.00f, 1.0f, true, rF.w - dp(38.0f));
 
         const HudRect& rE = hudLayout_.enterExitBtn;
-        drawBtnBase(rE, entryExit_.isOnFoot(), 0.22f, 0.56f, 0.42f);
+        drawBtnBase(rE, entryExit_.isOnFoot(), 0.22f, 0.74f, 0.52f);
         const char* eTxt = entryExit_.isBusy() ? "..." : (entryExit_.isOnFoot() ? "ENTER" : "EXIT");
-        slateBatcher_.addText(rE.x, rE.y + (rE.h - smallH * 0.9f) * 0.5f, smallH * 0.9f,
+        slateBatcher_.addText(rE.x, rE.y + (rE.h - smallH * 0.90f) * 0.5f, smallH * 0.90f,
                               eTxt, 0.96f, 0.98f, 1.00f, 1.0f, true, rE.w);
 
         const HudRect& rD = hudLayout_.doorToggleBtn;
         const bool anyDoorOpen = doorAnimator_.isAnyCabDoorOpen(0.08) || doorAnimator_.isInteriorWalkable() || ferryCtrl_.rampLowered;
-        drawBtnBase(rD, anyDoorOpen, 0.68f, 0.42f, 0.16f);
+        drawBtnBase(rD, anyDoorOpen, 0.90f, 0.58f, 0.18f);
         const char* dTxt = (activeVehicleClass_ == FleetVehicleClass::MOTORCYCLE) ? "STAND" :
                            (activeVehicleClass_ == FleetVehicleClass::FERRY_SHIP ? "RAMP" : "DOOR");
         slateBatcher_.addText(rD.x, rD.y + (rD.h - smallH * 0.88f) * 0.5f, smallH * 0.88f,
                               dTxt, 0.96f, 0.98f, 1.00f, 1.0f, true, rD.w);
     }
 
-    // 3. Top-Right Action Strip (all >= 48dp, crisp vector icons)
+    // 3. Top-Right Action Strip (ETS2 1.58 modular toolbar icons)
     // Pause / Play icon
     {
         const HudRect& r = hudLayout_.pauseBtn;
-        drawBtnBase(r, engineLoop_.isPaused, 0.76f, 0.34f, 0.14f);
+        drawBtnBase(r, engineLoop_.isPaused, 0.92f, 0.44f, 0.16f);
         const float cx = r.cx(), cy = r.cy();
         if (engineLoop_.isPaused) {
-            slateBatcher_.addTri(cx - dp(6.0f), cy - dp(8.5f),
-                                 cx + dp(9.0f), cy,
-                                 cx - dp(6.0f), cy + dp(8.5f),
+            slateBatcher_.addTri(cx - dp(5.5f), cy - dp(8.0f),
+                                 cx + dp(8.5f), cy,
+                                 cx - dp(5.5f), cy + dp(8.0f),
                                  0.96f, 0.98f, 1.00f, 1.0f);
         } else {
-            slateBatcher_.addRect(cx - dp(6.8f), cy - dp(8.5f), dp(4.6f), dp(17.0f), 0.96f, 0.98f, 1.00f, 1.0f);
-            slateBatcher_.addRect(cx + dp(2.2f), cy - dp(8.5f), dp(4.6f), dp(17.0f), 0.96f, 0.98f, 1.00f, 1.0f);
+            slateBatcher_.addRoundedRect(cx - dp(6.5f), cy - dp(8.0f), dp(4.4f), dp(16.0f), dp(1.5f), 0.94f, 0.97f, 1.00f, 1.0f);
+            slateBatcher_.addRoundedRect(cx + dp(2.1f), cy - dp(8.0f), dp(4.4f), dp(16.0f), dp(1.5f), 0.94f, 0.97f, 1.00f, 1.0f);
         }
     }
 
-    // Target FPS Gauge icon
+    // Target FPS Gauge icon (clean arc dial + needle + 3 LEDs)
     {
         const HudRect& r = hudLayout_.fpsBtn;
-        drawBtnBase(r, thermalThrottled_, 0.68f, 0.20f, 0.20f);
-        const float cx = r.cx(), cy = r.cy() - dp(2.0f);
-        slateBatcher_.addCircle(cx, cy, dp(10.0f), 0.85f, 0.94f, 1.00f, 0.95f, dp(7.4f));
+        drawBtnBase(r, thermalThrottled_, 0.88f, 0.24f, 0.24f);
+        const float cx = r.cx(), cy = r.cy() - dp(1.0f);
+        slateBatcher_.addArc(cx, cy, dp(9.5f), dp(2.4f), -3.65f, 0.52f, 14, 0.78f, 0.90f, 1.00f, 0.92f);
         const float ang = (effectiveFpsMode_ == 0) ? -2.35f : ((effectiveFpsMode_ == 1) ? -1.57f : -0.78f);
         slateBatcher_.addLine(cx, cy, cx + std::cos(ang) * dp(7.6f), cy + std::sin(ang) * dp(7.6f),
-                              dp(2.5f), 0.35f, 0.85f, 1.00f, 1.0f);
+                              dp(2.3f), 0.35f, 0.86f, 1.00f, 1.0f);
         slateBatcher_.addCircle(cx, cy, dp(2.1f), 0.96f, 0.98f, 1.00f, 1.0f, 0.0f);
         for (int p = 0; p < 3; ++p) {
             const bool lit = (p <= effectiveFpsMode_);
-            slateBatcher_.addCircle(cx + (p - 1) * dp(5.5f), r.y + r.h - dp(8.0f), dp(1.9f),
-                                    0.35f, lit ? 0.88f : 0.44f, lit ? 1.00f : 0.56f, lit ? 1.0f : 0.45f, 0.0f);
+            slateBatcher_.addCircle(cx + (p - 1) * dp(5.5f), r.y + r.h - dp(7.5f), dp(1.8f),
+                                    0.35f, lit ? 0.90f : 0.44f, lit ? 1.00f : 0.56f, lit ? 1.0f : 0.45f, 0.0f);
         }
     }
 
     // Camera Pass Mode icon
     {
         const HudRect& r = hudLayout_.camBtn;
-        drawBtnBase(r, cameraPassMode_ != 0, 0.18f, 0.44f, 0.70f);
+        drawBtnBase(r, cameraPassMode_ != 0, 0.22f, 0.58f, 0.94f);
         const float cx = r.cx(), cy = r.cy() + dp(1.0f);
-        slateBatcher_.addRect(cx - dp(5.5f), cy - dp(10.0f), dp(11.0f), dp(3.8f), 0.92f, 0.96f, 1.00f, 0.95f);
-        slateBatcher_.addRoundedRect(cx - dp(11.0f), cy - dp(6.8f), dp(22.0f), dp(15.0f), dp(3.2f), 0.92f, 0.96f, 1.00f, 0.95f);
-        slateBatcher_.addCircle(cx, cy + dp(0.8f), dp(5.2f), 0.10f, 0.18f, 0.30f, 1.0f, 0.0f);
-        if (cameraPassMode_ == 0) {
-            slateBatcher_.addCircle(cx - dp(2.0f), cy + dp(0.8f), dp(2.0f), 0.35f, 0.86f, 1.00f, 1.0f, 0.0f);
-            slateBatcher_.addCircle(cx + dp(2.0f), cy + dp(0.8f), dp(2.0f), 0.96f, 0.98f, 1.00f, 0.95f, 0.0f);
-        } else if (cameraPassMode_ == 1) {
-            slateBatcher_.addCircle(cx, cy + dp(0.8f), dp(2.6f), 0.35f, 0.90f, 1.00f, 1.0f, 0.0f);
-        } else {
-            slateBatcher_.addTri(cx - dp(3.6f), cy + dp(3.6f), cx + dp(3.6f), cy + dp(3.6f), cx, cy - dp(2.2f),
-                                 0.98f, 0.84f, 0.36f, 1.0f);
-        }
+        slateBatcher_.addRoundedRect(cx - dp(5.5f), cy - dp(10.0f), dp(11.0f), dp(4.2f), dp(1.5f), 0.90f, 0.95f, 1.00f, 0.95f);
+        slateBatcher_.addRoundedRect(cx - dp(11.0f), cy - dp(6.5f), dp(22.0f), dp(14.5f), dp(3.2f), 0.90f, 0.95f, 1.00f, 0.95f);
+        slateBatcher_.addCircle(cx, cy + dp(0.8f), dp(5.0f), 0.08f, 0.14f, 0.22f, 1.0f, 0.0f);
+        slateBatcher_.addCircle(cx, cy + dp(0.8f), dp(3.0f), 0.35f, 0.86f, 1.00f, 0.95f, dp(1.6f));
     }
 
-    // Settings Gear icon (Phase 06 Controls: Tilt / Buttons / Joystick + Pedal Swap + Curves)
+    // Settings 8-Tooth Symmetrical Cog icon
     {
         const HudRect& r = hudLayout_.settingsBtn;
-        drawBtnBase(r, showNativeSettings_, 0.24f, 0.52f, 0.86f);
+        drawBtnBase(r, showNativeSettings_, 0.26f, 0.62f, 0.98f);
         const float cx = r.cx(), cy = r.cy();
-        for (int t = 0; t < 6; ++t) {
-            const float a = static_cast<float>(t) * (static_cast<float>(kPi) / 3.0f);
-            slateBatcher_.addLine(cx + std::cos(a) * dp(6.0f), cy + std::sin(a) * dp(6.0f),
-                                  cx + std::cos(a) * dp(11.0f), cy + std::sin(a) * dp(11.0f),
-                                  dp(3.4f), 0.94f, 0.97f, 1.00f, 1.0f);
+        for (int t = 0; t < 8; ++t) {
+            const float a = static_cast<float>(t) * (static_cast<float>(kPi) / 4.0f);
+            slateBatcher_.addLine(cx + std::cos(a) * dp(6.2f), cy + std::sin(a) * dp(6.2f),
+                                  cx + std::cos(a) * dp(10.8f), cy + std::sin(a) * dp(10.8f),
+                                  dp(2.8f), 0.92f, 0.96f, 1.00f, 1.0f);
         }
-        slateBatcher_.addCircle(cx, cy, dp(8.2f), 0.94f, 0.97f, 1.00f, 1.0f, dp(3.8f));
+        slateBatcher_.addCircle(cx, cy, dp(8.0f), 0.92f, 0.96f, 1.00f, 1.0f, dp(3.8f));
     }
 
-    // Environment / Weather / Sky / Shader Control icon
+    // Environment / Weather / Sky icon
     {
         const HudRect& r = hudLayout_.envBtn;
-        drawBtnBase(r, showNativeEnvPanel_, 0.62f, 0.42f, 0.14f);
-        const float cx = r.cx() - dp(3.0f), cy = r.cy() - dp(3.0f);
-        slateBatcher_.addCircle(cx, cy, dp(6.2f), 0.98f, 0.82f, 0.28f, 1.0f, 0.0f);
+        drawBtnBase(r, showNativeEnvPanel_, 0.86f, 0.56f, 0.18f);
+        const float cx = r.cx() - dp(3.0f), cy = r.cy() - dp(3.2f);
+        slateBatcher_.addCircle(cx, cy, dp(5.6f), 0.98f, 0.82f, 0.28f, 1.0f, 0.0f);
         for (int i = 0; i < 6; ++i) {
             const float a = static_cast<float>(i) * (static_cast<float>(kPi) / 3.0f);
-            slateBatcher_.addLine(cx + std::cos(a) * dp(7.6f), cy + std::sin(a) * dp(7.6f),
-                                  cx + std::cos(a) * dp(10.2f), cy + std::sin(a) * dp(10.2f),
-                                  dp(1.8f), 0.98f, 0.85f, 0.36f, 0.95f);
+            slateBatcher_.addLine(cx + std::cos(a) * dp(7.0f), cy + std::sin(a) * dp(7.0f),
+                                  cx + std::cos(a) * dp(9.4f), cy + std::sin(a) * dp(9.4f),
+                                  dp(1.6f), 0.98f, 0.85f, 0.36f, 0.95f);
         }
-        const float clx = r.cx() + dp(3.0f), cly = r.cy() + dp(4.5f);
-        slateBatcher_.addCircle(clx - dp(4.2f), cly, dp(4.8f), 0.94f, 0.97f, 1.00f, 0.96f, 0.0f);
-        slateBatcher_.addCircle(clx + dp(3.2f), cly + dp(0.6f), dp(4.2f), 0.94f, 0.97f, 1.00f, 0.96f, 0.0f);
-        slateBatcher_.addRoundedRect(clx - dp(8.5f), cly, dp(16.0f), dp(5.2f), dp(2.4f), 0.94f, 0.97f, 1.00f, 0.96f);
+        const float clx = r.cx() + dp(2.8f), cly = r.cy() + dp(4.2f);
+        slateBatcher_.addCircle(clx - dp(4.0f), cly, dp(4.5f), 0.94f, 0.97f, 1.00f, 0.96f, 0.0f);
+        slateBatcher_.addCircle(clx + dp(3.0f), cly + dp(0.6f), dp(3.9f), 0.94f, 0.97f, 1.00f, 0.96f, 0.0f);
+        slateBatcher_.addRoundedRect(clx - dp(8.2f), cly, dp(15.4f), dp(4.8f), dp(2.2f), 0.94f, 0.97f, 1.00f, 0.96f);
     }
 
     // Profiler / Stats icon
     {
         const HudRect& r = hudLayout_.statsBtn;
-        drawBtnBase(r, showNativeProfiler_, 0.18f, 0.52f, 0.38f);
-        const float cx = r.cx(), base = r.cy() + dp(9.5f);
-        slateBatcher_.addRect(cx - dp(10.2f), base - dp(7.5f),  dp(4.8f), dp(7.5f),  0.55f, 0.86f, 1.00f, 1.0f);
-        slateBatcher_.addRect(cx - dp(2.4f),  base - dp(13.5f), dp(4.8f), dp(13.5f), 0.96f, 0.98f, 1.00f, 1.0f);
-        slateBatcher_.addRect(cx + dp(5.4f),  base - dp(18.5f), dp(4.8f), dp(18.5f), 0.36f, 0.92f, 0.58f, 1.0f);
-        slateBatcher_.addRect(cx - dp(11.5f), base + dp(1.5f),  dp(23.0f), dp(2.0f), 0.80f, 0.88f, 0.96f, 0.70f);
+        drawBtnBase(r, showNativeProfiler_, 0.22f, 0.72f, 0.52f);
+        const float cx = r.cx(), base = r.cy() + dp(9.0f);
+        slateBatcher_.addRoundedRect(cx - dp(10.0f), base - dp(7.5f),  dp(4.6f), dp(7.5f),  dp(1.2f), 0.45f, 0.84f, 1.00f, 1.0f);
+        slateBatcher_.addRoundedRect(cx - dp(2.3f),  base - dp(13.5f), dp(4.6f), dp(13.5f), dp(1.2f), 0.94f, 0.97f, 1.00f, 1.0f);
+        slateBatcher_.addRoundedRect(cx + dp(5.4f),  base - dp(18.0f), dp(4.6f), dp(18.0f), dp(1.2f), 0.32f, 0.92f, 0.56f, 1.0f);
+        slateBatcher_.addRect(cx - dp(11.5f), base + dp(1.2f),  dp(23.0f), dp(1.8f), 0.74f, 0.84f, 0.94f, 0.72f);
     }
 
-    // Fast-Travel / Location Pin icon
+    // Fast-Travel / GPS Navigation Pin icon
     {
         const HudRect& r = hudLayout_.mapBtn;
-        drawBtnBase(r, showNativeFastTravel_, 0.28f, 0.38f, 0.72f);
+        drawBtnBase(r, showNativeFastTravel_, 0.34f, 0.52f, 0.92f);
         const float cx = r.cx(), cy = r.cy();
-        slateBatcher_.addTri(cx - dp(7.2f), cy - dp(1.5f),
-                             cx + dp(7.2f), cy - dp(1.5f),
-                             cx,            cy + dp(11.0f),
-                             0.96f, 0.98f, 1.00f, 1.0f);
-        slateBatcher_.addCircle(cx, cy - dp(3.5f), dp(7.8f), 0.96f, 0.98f, 1.00f, 1.0f, 0.0f);
-        slateBatcher_.addCircle(cx, cy - dp(3.5f), dp(3.0f), 0.12f, 0.24f, 0.42f, 1.0f, 0.0f);
+        slateBatcher_.addTri(cx - dp(7.0f), cy - dp(1.5f),
+                             cx + dp(7.0f), cy - dp(1.5f),
+                             cx,            cy + dp(10.5f),
+                             0.94f, 0.97f, 1.00f, 1.0f);
+        slateBatcher_.addCircle(cx, cy - dp(3.5f), dp(7.4f), 0.94f, 0.97f, 1.00f, 1.0f, 0.0f);
+        slateBatcher_.addCircle(cx, cy - dp(3.5f), dp(2.9f), 0.14f, 0.26f, 0.46f, 1.0f, 0.0f);
+    }
+
+    // 3b. Aerodynamic ETS2 Wing Mirror Bezels when Mirror PiP overlays are active
+    if (gpuWarmupStage_ >= 3 && worldPostInitApplied_ && sideMirrorRenderer_.isActive() &&
+        !showNativeProfiler_ && !showNativeFastTravel_ && !showNativeEnvPanel_ && !showNativeSettings_) {
+        const float vpW = std::max(320.0f, static_cast<float>(viewportWidth_));
+        const float vpH = std::max(240.0f, static_cast<float>(viewportHeight_));
+        const float wPx = 128.0f;
+        const float hPx = 180.0f;
+        const float yNdc = 0.08f;
+        const float hNdc = (hPx / vpH) * 2.0f;
+        const float mTop = (1.0f - ((yNdc + hNdc) * 0.5f + 0.5f)) * vpH;
+        const float mLeftX  = (-0.985f * 0.5f + 0.5f) * vpW;
+        const float mRightX = (0.985f * 0.5f + 0.5f) * vpW - wPx;
+        slateBatcher_.addRoundedRectOutline(mLeftX, mTop, wPx, hPx, dp(7.0f), dp(2.0f), 0.24f, 0.36f, 0.50f, 0.88f);
+        slateBatcher_.addRoundedRectOutline(mRightX, mTop, wPx, hPx, dp(7.0f), dp(2.0f), 0.24f, 0.36f, 0.50f, 0.88f);
     }
 
     // 4. Subtle Center Reticle
     {
         const float rx = hudLayout_.vpW * 0.5f;
         const float ry = hudLayout_.vpH * 0.5f;
-        slateBatcher_.addCircle(rx, ry, dp(4.5f), 1.0f, 1.0f, 1.0f, 0.42f, dp(3.2f));
+        slateBatcher_.addCircle(rx, ry, dp(4.2f), 1.0f, 1.0f, 1.0f, 0.38f, dp(3.0f));
     }
 
-    // 5. Steering Input Mode UI (JOYSTICK or ON_FOOT stick vs BUTTONS vs TILT)
+    // 5. Steering Input Mode UI (ETS2 3-Spoke Wheel for driving JOYSTICK vs ON_FOOT stick vs BUTTONS vs TILT)
     const SteeringInputMode steerMode = inputMapper_.settings().steeringInputMode;
-    if (entryExit_.isOnFoot() || steerMode == SteeringInputMode::JOYSTICK) {
+    if (!entryExit_.isOnFoot() && steerMode == SteeringInputMode::JOYSTICK) {
+        const float ox = touchStickOriginX_;
+        const float oy = touchStickOriginY_;
+        const float outerR = hudLayout_.stickOuterRadius;
+        const float rimR = outerR * 0.86f;
+        const float rimThick = dp(11.5f);
+        const float wheelAng = static_cast<float>(mappedInput_.steerNormalized * 1.65);
+
+        // Translucent dark steering housing & outer guide ring
+        slateBatcher_.addCircle(ox, oy, outerR, 0.26f, 0.54f, 0.84f, 0.48f, outerR - dp(2.0f));
+        slateBatcher_.addCircle(ox, oy, outerR - dp(2.0f), 0.04f, 0.06f, 0.10f, 0.36f, 0.0f);
+
+        // 3 Sculpted ETS2 Truck Steering Wheel Spokes (Left, Right, Bottom rotated by wheelAng)
+        const float spokeAngs[3] = {
+            wheelAng + 3.14159265f,      // Left spoke
+            wheelAng,                    // Right spoke
+            wheelAng + 1.57079633f       // Bottom vertical spoke
+        };
+        for (int k = 0; k < 3; ++k) {
+            const float ca = std::cos(spokeAngs[k]);
+            const float sa = std::sin(spokeAngs[k]);
+            slateBatcher_.addLine(ox + ca * dp(14.0f), oy + sa * dp(14.0f),
+                                  ox + ca * (rimR - rimThick * 0.35f), oy + sa * (rimR - rimThick * 0.35f),
+                                  dp(10.5f), 0.18f, 0.24f, 0.32f, 0.92f);
+            slateBatcher_.addLine(ox + ca * dp(15.0f), oy + sa * dp(15.0f),
+                                  ox + ca * (rimR - rimThick * 0.45f), oy + sa * (rimR - rimThick * 0.45f),
+                                  dp(3.0f), 0.44f, 0.56f, 0.70f, 0.72f);
+        }
+
+        // Contoured outer steering rim + subtle inner highlight
+        slateBatcher_.addArc(ox, oy, rimR, rimThick, 0.0f, 6.2831853f, 36, 0.11f, 0.14f, 0.19f, 0.94f);
+        slateBatcher_.addArc(ox, oy, rimR, dp(2.2f), 0.0f, 6.2831853f, 36, 0.34f, 0.46f, 0.62f, 0.52f);
+
+        // 12-o'clock top-dead-center amber centering stripe rotated with wheel
+        const float topCenterAng = wheelAng - 1.57079633f;
+        slateBatcher_.addArc(ox, oy, rimR, rimThick * 0.95f,
+                             topCenterAng - 0.14f, topCenterAng + 0.14f, 4,
+                             0.98f, 0.62f, 0.14f, 0.96f);
+
+        // Center Horn Hub Badge
+        slateBatcher_.addCircle(ox, oy, dp(19.0f), 0.14f, 0.19f, 0.26f, 0.96f, 0.0f);
+        slateBatcher_.addCircle(ox, oy, dp(19.0f), 0.40f, 0.66f, 0.92f, 0.85f, dp(16.5f));
+        slateBatcher_.addCircle(ox, oy, dp(6.0f), 0.24f, 0.68f, 0.98f, 0.92f, 0.0f);
+
+        // Active finger thumb-knob feedback when dragging
+        if (touchStickActive_) {
+            slateBatcher_.addCircle(touchStickKnobX_, touchStickKnobY_, dp(18.0f), 0.25f, 0.72f, 1.00f, 0.55f, 0.0f);
+            slateBatcher_.addCircle(touchStickKnobX_, touchStickKnobY_, dp(18.0f), 0.82f, 0.94f, 1.00f, 0.92f, dp(15.0f));
+        }
+    } else if (entryExit_.isOnFoot()) {
         const float ox = touchStickOriginX_;
         const float oy = touchStickOriginY_;
         const float outerR = hudLayout_.stickOuterRadius;
         const float knobR = hudLayout_.stickKnobRadius;
-        slateBatcher_.addCircle(ox, oy, outerR, 0.24f, 0.52f, 0.85f, 0.62f, outerR - dp(3.5f));
-        slateBatcher_.addCircle(ox, oy, outerR - dp(3.5f), 0.05f, 0.08f, 0.14f, 0.42f, 0.0f);
+        slateBatcher_.addCircle(ox, oy, outerR, 0.24f, 0.52f, 0.85f, 0.62f, outerR - dp(3.0f));
+        slateBatcher_.addCircle(ox, oy, outerR - dp(3.0f), 0.05f, 0.08f, 0.14f, 0.42f, 0.0f);
 
         const float tipR = outerR * 0.82f;
         const float baseR = outerR * 0.65f;
@@ -2425,61 +2730,63 @@ void GwtsNativeEngine::renderNativeSlateHud() {
 
         slateBatcher_.addCircle(touchStickKnobX_, touchStickKnobY_, knobR, 0.20f, 0.56f, 0.94f, touchStickActive_ ? 0.95f : 0.82f, 0.0f);
         slateBatcher_.addCircle(touchStickKnobX_, touchStickKnobY_, knobR, 0.82f, 0.94f, 1.00f, 0.95f, knobR - dp(3.0f));
-        slateBatcher_.addCircle(touchStickKnobX_, touchStickKnobY_, dp(6.5f), 0.92f, 0.97f, 1.00f, 0.90f, 0.0f);
+        slateBatcher_.addCircle(touchStickKnobX_, touchStickKnobY_, dp(6.0f), 0.92f, 0.97f, 1.00f, 0.90f, 0.0f);
     } else if (steerMode == SteeringInputMode::BUTTONS) {
         const HudRect& rL = hudLayout_.steerLeftBtn;
-        drawBtnBase(rL, turnLeftHeld_, 0.22f, 0.56f, 0.92f);
-        const float lx = rL.cx(), ly = rL.cy() - dp(4.0f);
-        slateBatcher_.addTri(lx - dp(12.0f), ly, lx + dp(2.0f), ly - dp(10.0f), lx + dp(2.0f), ly + dp(10.0f),
+        drawBtnBase(rL, turnLeftHeld_, 0.24f, 0.62f, 0.96f);
+        const float lx = rL.cx(), ly = rL.cy() - dp(3.0f);
+        slateBatcher_.addArc(lx + dp(4.0f), ly + dp(5.0f), dp(14.0f), dp(4.0f), -2.55f, -0.65f, 10, 0.92f, 0.96f, 1.00f, 0.96f);
+        slateBatcher_.addTri(lx - dp(12.0f), ly + dp(2.0f), lx - dp(2.5f), ly - dp(9.5f), lx + dp(1.0f), ly + dp(3.0f),
                              0.96f, 0.98f, 1.00f, 1.0f);
-        slateBatcher_.addRect(lx + dp(1.5f), ly - dp(3.6f), dp(11.0f), dp(7.2f), 0.96f, 0.98f, 1.00f, 1.0f);
-        slateBatcher_.addText(rL.x, rL.y + rL.h - dp(14.5f), smallH * 0.85f, "LEFT", 0.78f, 0.90f, 1.00f, 0.95f, true, rL.w);
+        slateBatcher_.addText(rL.x, rL.y + rL.h - dp(13.5f), microH * 0.95f, "LEFT", 0.78f, 0.90f, 1.00f, 0.95f, true, rL.w);
 
         const HudRect& rR = hudLayout_.steerRightBtn;
-        drawBtnBase(rR, turnRightHeld_, 0.22f, 0.56f, 0.92f);
-        const float rx = rR.cx(), ry = rR.cy() - dp(4.0f);
-        slateBatcher_.addTri(rx + dp(12.0f), ry, rx - dp(2.0f), ry - dp(10.0f), rx - dp(2.0f), ry + dp(10.0f),
+        drawBtnBase(rR, turnRightHeld_, 0.24f, 0.62f, 0.96f);
+        const float rx = rR.cx(), ry = rR.cy() - dp(3.0f);
+        slateBatcher_.addArc(rx - dp(4.0f), ry + dp(5.0f), dp(14.0f), dp(4.0f), -2.49f, -0.59f, 10, 0.92f, 0.96f, 1.00f, 0.96f);
+        slateBatcher_.addTri(rx + dp(12.0f), ry + dp(2.0f), rx + dp(2.5f), ry - dp(9.5f), rx - dp(1.0f), ry + dp(3.0f),
                              0.96f, 0.98f, 1.00f, 1.0f);
-        slateBatcher_.addRect(rx - dp(12.5f), ry - dp(3.6f), dp(11.0f), dp(7.2f), 0.96f, 0.98f, 1.00f, 1.0f);
-        slateBatcher_.addText(rR.x, rR.y + rR.h - dp(14.5f), smallH * 0.85f, "RIGHT", 0.78f, 0.90f, 1.00f, 0.95f, true, rR.w);
+        slateBatcher_.addText(rR.x, rR.y + rR.h - dp(13.5f), microH * 0.95f, "RIGHT", 0.78f, 0.90f, 1.00f, 0.95f, true, rR.w);
     } else if (steerMode == SteeringInputMode::TILT) {
         const HudRect& rT = hudLayout_.tiltCalibBtn;
-        drawBtnBase(rT, std::abs(mappedInput_.steerNormalized) > 0.08, 0.20f, 0.50f, 0.78f);
-        // Live tilt balance indicator track
+        drawBtnBase(rT, std::abs(mappedInput_.steerNormalized) > 0.08, 0.22f, 0.58f, 0.92f);
         const float barX = rT.x + dp(14.0f);
         const float barW = rT.w - dp(28.0f);
-        const float barY = rT.y + dp(12.0f);
-        slateBatcher_.addRect(barX, barY, barW, dp(4.0f), 0.16f, 0.24f, 0.34f, 0.90f);
+        const float barY = rT.y + dp(13.0f);
+        slateBatcher_.addRoundedRect(barX, barY, barW, dp(4.5f), dp(2.0f), 0.14f, 0.22f, 0.32f, 0.92f);
+        slateBatcher_.addRect(barX + barW * 0.5f - 1.0f, barY - dp(3.0f), 2.0f, dp(10.5f), 0.62f, 0.78f, 0.94f, 0.80f);
         const float knobX = barX + barW * 0.5f + static_cast<float>(mappedInput_.steerNormalized) * (barW * 0.45f);
-        slateBatcher_.addCircle(knobX, barY + dp(2.0f), dp(5.5f), 0.35f, 0.88f, 1.00f, 1.0f, 0.0f);
-        slateBatcher_.addText(rT.x, rT.y + rT.h - dp(18.0f), smallH * 0.88f, "TILT ZERO", 0.86f, 0.94f, 1.00f, 0.96f, true, rT.w);
+        slateBatcher_.addCircle(knobX, barY + dp(2.2f), dp(5.8f), 0.35f, 0.88f, 1.00f, 1.0f, 0.0f);
+        slateBatcher_.addText(rT.x, rT.y + rT.h - dp(16.0f), microH, "TILT ZERO", 0.86f, 0.94f, 1.00f, 0.96f, true, rT.w);
     }
 
-    // 6. Driving Pedals (Accelerator, Brake/Reverse), Gear D/N/R & Context Aux Deck
+    // 6. Sculpted Automotive Pedals & ISO Cab Switch Deck
     if (!entryExit_.isOnFoot()) {
-        // Accelerator Pedal (>= 56dp, clean green throttle bar glyph)
+        // Accelerator Pedal (>= 56dp, organ-throttle metallic tread + emerald glow)
         {
             const HudRect& rA = hudLayout_.accelPedalBtn;
-            drawBtnBase(rA, accelPedalHeld_, 0.14f, 0.58f, 0.30f);
+            slateBatcher_.addBevelPedal(rA.x, rA.y, rA.w, rA.h, dp(10.0f), accelPedalHeld_, true);
+            const float shiftY = accelPedalHeld_ ? dp(2.0f) : 0.0f;
             const float treadX = rA.x + dp(14.0f);
             const float treadW = rA.w - dp(28.0f);
-            for (int t = 0; t < 4; ++t) {
-                slateBatcher_.addRect(treadX, rA.y + dp(12.0f + t * 9.0f), treadW, dp(4.0f),
-                                      accelPedalHeld_ ? 0.52f : 0.36f, 0.95f, 0.56f, 0.92f);
+            for (int t = 0; t < 5; ++t) {
+                slateBatcher_.addRoundedRect(treadX, rA.y + shiftY + dp(11.0f + t * 8.2f), treadW, dp(3.6f), dp(1.5f),
+                                             accelPedalHeld_ ? 0.38f : 0.28f, accelPedalHeld_ ? 0.96f : 0.78f, 0.50f, 0.92f);
             }
-            slateBatcher_.addText(rA.x, rA.y + rA.h - dp(16.0f), smallH * 0.9f, "GAS", 0.92f, 0.99f, 0.94f, 1.0f, true, rA.w);
+            slateBatcher_.addText(rA.x, rA.y + rA.h - dp(14.5f), microH, "GAS", 0.88f, 0.99f, 0.92f, 1.0f, true, rA.w);
         }
-        // Brake Pedal (strictly slows/stops — never reverses!)
+        // Brake Pedal (suspended ribbed brake pad, never reverses!)
         {
             const HudRect& rB = hudLayout_.brakePedalBtn;
-            drawBtnBase(rB, brakePedalHeld_, 0.78f, 0.18f, 0.18f);
+            slateBatcher_.addBevelPedal(rB.x, rB.y, rB.w, rB.h, dp(10.0f), brakePedalHeld_, false);
+            const float shiftY = brakePedalHeld_ ? dp(2.0f) : 0.0f;
             const float treadX = rB.x + dp(12.0f);
             const float treadW = rB.w - dp(24.0f);
             for (int t = 0; t < 3; ++t) {
-                slateBatcher_.addRect(treadX, rB.y + dp(12.0f + t * 9.5f), treadW, dp(4.2f),
-                                      0.98f, brakePedalHeld_ ? 0.45f : 0.35f, 0.35f, 0.94f);
+                slateBatcher_.addRoundedRect(treadX, rB.y + shiftY + dp(12.0f + t * 10.0f), treadW, dp(4.5f), dp(1.6f),
+                                             0.98f, brakePedalHeld_ ? 0.42f : 0.30f, 0.30f, 0.94f);
             }
-            slateBatcher_.addText(rB.x, rB.y + rB.h - dp(16.0f), smallH * 0.9f, "BRK", 1.0f, 0.92f, 0.92f, 1.0f, true, rB.w);
+            slateBatcher_.addText(rB.x, rB.y + rB.h - dp(14.5f), microH, "BRK", 1.0f, 0.90f, 0.90f, 1.0f, true, rB.w);
         }
         // Gear D / N / R Selector
         {
@@ -2487,7 +2794,7 @@ void GwtsNativeEngine::renderNativeSlateHud() {
             const bool isRev = (playerPowertrain_.selector == GearSelector::REVERSE) ||
                                (activeVehicleClass_ == FleetVehicleClass::RAIL_TRAIN && trainCtrl_.reverser == TrainReverser::REVERSE) ||
                                (activeVehicleClass_ == FleetVehicleClass::FERRY_SHIP && static_cast<int>(ferryCtrl_.telegraph) < 0);
-            drawBtnBase(rG, isRev, 0.72f, 0.42f, 0.12f);
+            drawBtnBase(rG, isRev, 0.86f, 0.46f, 0.14f);
             const char* gStr = "D";
             if (activeVehicleClass_ == FleetVehicleClass::RAIL_TRAIN) {
                 gStr = (trainCtrl_.reverser == TrainReverser::FORWARD) ? "FWD" :
@@ -2503,16 +2810,19 @@ void GwtsNativeEngine::renderNativeSlateHud() {
                 gStr = (playerPowertrain_.selector == GearSelector::REVERSE) ? "R" :
                        (playerPowertrain_.selector == GearSelector::NEUTRAL ? "N" : "D");
             }
-            slateBatcher_.addText(rG.x, rG.y + (rG.h - textH) * 0.5f, textH, gStr, 0.98f, 0.98f, 1.00f, 1.0f, true, rG.w);
+            slateBatcher_.addText(rG.x, rG.y + (rG.h - dp(13.0f)) * 0.5f, dp(13.0f), gStr, 0.98f, 0.98f, 1.00f, 1.0f, true, rG.w);
         }
-        // Parking Brake
+        // Parking Brake ISO ( P ) Switch
         {
             const HudRect& rP = hudLayout_.parkingBrakeBtn;
             const bool parkOn = (activeVehicleClass_ == FleetVehicleClass::AIRPLANE)
                 ? planeCtrl_.parkingBrake
                 : (playerBrakes_.parkingBrake || playerBrakes_.lowAirEmergencyLock);
-            drawBtnBase(rP, parkOn, 0.78f, 0.18f, 0.16f);
-            slateBatcher_.addCircle(rP.cx(), rP.cy(), dp(11.0f), 0.96f, 0.98f, 1.00f, 0.96f, dp(8.4f));
+            drawBtnBase(rP, parkOn, 0.86f, 0.22f, 0.20f);
+            const float px = rP.cx(), py = rP.cy();
+            slateBatcher_.addCircle(px, py, dp(10.0f), 0.96f, 0.98f, 1.00f, 0.96f, dp(7.8f));
+            slateBatcher_.addArc(px, py, dp(13.5f), dp(2.2f), -0.75f, 0.75f, 6, 0.96f, 0.98f, 1.00f, 0.90f);
+            slateBatcher_.addArc(px, py, dp(13.5f), dp(2.2f), 2.39f, 3.89f, 6, 0.96f, 0.98f, 1.00f, 0.90f);
             slateBatcher_.addText(rP.x, rP.y + (rP.h - smallH) * 0.5f, smallH, "P", 0.98f, 0.98f, 1.00f, 1.0f, true, rP.w);
         }
         // Retarder / Gear / Turnout
@@ -2520,17 +2830,17 @@ void GwtsNativeEngine::renderNativeSlateHud() {
             const HudRect& rRet = hudLayout_.retarderBtn;
             if (activeVehicleClass_ == FleetVehicleClass::AIRPLANE) {
                 drawBtnBase(rRet, planeCtrl_.flightState.gearDown, 0.22f, 0.56f, 0.88f);
-                slateBatcher_.addText(rRet.x, rRet.y + (rRet.h - smallH) * 0.5f, smallH * 0.88f,
+                slateBatcher_.addText(rRet.x, rRet.y + (rRet.h - smallH * 0.88f) * 0.5f, smallH * 0.88f,
                                       planeCtrl_.flightState.gearDown ? "GR DN" : "GR UP", 0.96f, 0.98f, 1.0f, 1.0f, true, rRet.w);
             } else if (activeVehicleClass_ == FleetVehicleClass::RAIL_TRAIN) {
                 drawBtnBase(rRet, trainCtrl_.turnoutBranchSelected, 0.28f, 0.56f, 0.84f);
-                slateBatcher_.addText(rRet.x, rRet.y + (rRet.h - smallH) * 0.5f, smallH * 0.88f, "SW", 0.96f, 0.98f, 1.0f, 1.0f, true, rRet.w);
+                slateBatcher_.addText(rRet.x, rRet.y + (rRet.h - smallH * 0.88f) * 0.5f, smallH * 0.88f, "SW", 0.96f, 0.98f, 1.0f, 1.0f, true, rRet.w);
             } else {
-                drawBtnBase(rRet, playerBrakes_.retarderStage > 0, 0.76f, 0.46f, 0.12f);
-                slateBatcher_.addText(rRet.x, rRet.y + dp(8.0f), smallH * 0.88f, "RET", 0.96f, 0.98f, 1.00f, 1.0f, true, rRet.w);
+                drawBtnBase(rRet, playerBrakes_.retarderStage > 0, 0.88f, 0.54f, 0.14f);
+                slateBatcher_.addText(rRet.x, rRet.y + dp(9.0f), smallH * 0.88f, "RET", 0.96f, 0.98f, 1.00f, 1.0f, true, rRet.w);
                 for (int st = 0; st < 3; ++st) {
                     const bool lit = (st < playerBrakes_.retarderStage);
-                    slateBatcher_.addCircle(rRet.cx() + (st - 1) * dp(6.0f), rRet.y + rRet.h - dp(11.0f), dp(2.4f),
+                    slateBatcher_.addCircle(rRet.cx() + (st - 1) * dp(6.0f), rRet.y + rRet.h - dp(10.5f), dp(2.4f),
                                             lit ? 0.98f : 0.42f, lit ? 0.74f : 0.52f, lit ? 0.18f : 0.62f, lit ? 1.0f : 0.45f, 0.0f);
                 }
             }
@@ -2563,7 +2873,7 @@ void GwtsNativeEngine::renderNativeSlateHud() {
                     auxTxt = "FLAPS"; auxActive = planeCtrl_.flapDetentIdx > 0; break;
                 default: break;
             }
-            drawBtnBase(rAux, auxActive, 0.22f, 0.56f, 0.46f);
+            drawBtnBase(rAux, auxActive, 0.22f, 0.78f, 0.52f);
             slateBatcher_.addText(rAux.x, rAux.y + (rAux.h - smallH * 0.88f) * 0.5f, smallH * 0.88f,
                                   auxTxt, 0.96f, 0.98f, 1.00f, 1.0f, true, rAux.w);
         }
@@ -2572,29 +2882,29 @@ void GwtsNativeEngine::renderNativeSlateHud() {
     // Zoom button (visible both seated & on-foot)
     {
         const HudRect& rZ = hudLayout_.zoomBtn;
-        drawBtnBase(rZ, orbitDistM_ < 40.0, 0.22f, 0.56f, 0.92f);
+        drawBtnBase(rZ, orbitDistM_ < 40.0, 0.24f, 0.62f, 0.96f);
         const float zx = rZ.cx() - dp(2.0f), zy = rZ.cy() - dp(5.0f);
-        slateBatcher_.addCircle(zx, zy, dp(8.5f), 0.96f, 0.98f, 1.00f, 1.0f, dp(6.0f));
-        slateBatcher_.addLine(zx + dp(5.2f), zy + dp(5.2f), zx + dp(11.4f), zy + dp(11.4f),
-                              dp(3.2f), 0.96f, 0.98f, 1.00f, 1.0f);
-        slateBatcher_.addRect(zx - dp(3.5f), zy - dp(1.0f), dp(7.0f), dp(2.0f), 0.35f, 0.86f, 1.00f, 1.0f);
+        slateBatcher_.addCircle(zx, zy, dp(8.0f), 0.96f, 0.98f, 1.00f, 1.0f, dp(5.8f));
+        slateBatcher_.addLine(zx + dp(5.0f), zy + dp(5.0f), zx + dp(10.8f), zy + dp(10.8f),
+                              dp(3.0f), 0.96f, 0.98f, 1.00f, 1.0f);
+        slateBatcher_.addRect(zx - dp(3.2f), zy - dp(0.9f), dp(6.4f), dp(1.8f), 0.35f, 0.86f, 1.00f, 1.0f);
         if (orbitDistM_ < 85.0) {
-            slateBatcher_.addRect(zx - dp(1.0f), zy - dp(3.5f), dp(2.0f), dp(7.0f), 0.35f, 0.86f, 1.00f, 1.0f);
+            slateBatcher_.addRect(zx - dp(0.9f), zy - dp(3.2f), dp(1.8f), dp(6.4f), 0.35f, 0.86f, 1.00f, 1.0f);
         }
-        slateBatcher_.addText(rZ.x, rZ.y + rZ.h - dp(14.5f), smallH * 0.85f, "ZOOM", 0.78f, 0.90f, 1.00f, 0.95f, true, rZ.w);
+        slateBatcher_.addText(rZ.x, rZ.y + rZ.h - dp(13.5f), microH * 0.92f, "ZOOM", 0.78f, 0.90f, 1.00f, 0.95f, true, rZ.w);
     }
 
     // Call Tow Recovery banner when road vehicle sank into deep water / ocean abyss
     if (playerHydro_.needsTowRecovery && activeVehicleClass_ != FleetVehicleClass::FERRY_SHIP) {
         const HudRect& rT = hudLayout_.towRecoveryBtn;
-        slateBatcher_.addRoundedRect(rT.x, rT.y, rT.w, rT.h, dp(12.0f), 0.78f, 0.22f, 0.14f, 0.94f);
+        slateBatcher_.addEtsCard(rT.x, rT.y, rT.w, rT.h, dp(10.0f), true, 0.94f, 0.26f, 0.16f);
         slateBatcher_.addText(rT.x, rT.y + (rT.h - smallH) * 0.5f, smallH, "CALL TOW RECOVERY", 1.0f, 0.96f, 0.90f, 1.0f, true, rT.w);
     }
 
     // 7. Profiler Telemetry Overlay Card
     if (showNativeProfiler_) {
         const HudRect& p = hudLayout_.profilerCard;
-        slateBatcher_.addRoundedRect(p.x, p.y, p.w, p.h, dp(12.0f), 0.04f, 0.07f, 0.11f, 0.93f);
+        slateBatcher_.addEtsCard(p.x, p.y, p.w, p.h, dp(12.0f), false, 0.24f, 0.76f, 0.56f);
         const NativeTelemetrySnapshot snap = readTelemetry();
 
         std::snprintf(buf, sizeof(buf), "%.1f FPS | P50 %.1f P95 %.1f P99 %.1f", snap.fps, snap.p50Ms, snap.p95Ms, snap.p99Ms);
@@ -2622,33 +2932,40 @@ void GwtsNativeEngine::renderNativeSlateHud() {
     // 8. Phase 06 ETS2 Control & Steering Settings Modal
     if (showNativeSettings_) {
         const HudRect& sp = hudLayout_.settingsPanel;
-        slateBatcher_.addRoundedRect(sp.x, sp.y, sp.w, sp.h, dp(12.0f), 0.04f, 0.07f, 0.13f, 0.96f);
+        slateBatcher_.addEtsCard(sp.x, sp.y, sp.w, sp.h, dp(12.0f), false, 0.26f, 0.64f, 0.98f);
 
-        auto drawPill = [&](const HudRect& r, const char* txt, float ar, float ag, float ab) {
+        auto drawPill = [&](const HudRect& r, const char* txt, bool activePill, float ar, float ag, float ab) {
             slateBatcher_.addRoundedRect(r.x, r.y, r.w, r.h, dp(7.0f), ar, ag, ab, 0.94f);
-            slateBatcher_.addText(r.x, r.y + (r.h - smallH * 0.9f) * 0.5f, smallH * 0.9f, txt, 0.96f, 0.98f, 1.00f, 1.0f, true, r.w);
+            slateBatcher_.addRoundedRectOutline(r.x, r.y, r.w, r.h, dp(7.0f), 1.0f,
+                                                activePill ? 0.45f : 0.28f, activePill ? 0.82f : 0.38f, activePill ? 1.00f : 0.52f, 0.72f);
+            slateBatcher_.addText(r.x, r.y + (r.h - smallH * 0.90f) * 0.5f, smallH * 0.90f, txt, 0.96f, 0.98f, 1.00f, 1.0f, true, r.w);
         };
 
         const ControlSettings& cs = inputMapper_.settings();
         drawPill(hudLayout_.settingsSteerTiltBtn, "TILT",
-                 cs.steeringInputMode == SteeringInputMode::TILT ? 0.22f : 0.12f,
-                 cs.steeringInputMode == SteeringInputMode::TILT ? 0.58f : 0.18f,
-                 cs.steeringInputMode == SteeringInputMode::TILT ? 0.88f : 0.28f);
+                 cs.steeringInputMode == SteeringInputMode::TILT,
+                 cs.steeringInputMode == SteeringInputMode::TILT ? 0.18f : 0.11f,
+                 cs.steeringInputMode == SteeringInputMode::TILT ? 0.52f : 0.16f,
+                 cs.steeringInputMode == SteeringInputMode::TILT ? 0.84f : 0.24f);
         drawPill(hudLayout_.settingsSteerBtnsBtn, "BTN",
-                 cs.steeringInputMode == SteeringInputMode::BUTTONS ? 0.22f : 0.12f,
-                 cs.steeringInputMode == SteeringInputMode::BUTTONS ? 0.58f : 0.18f,
-                 cs.steeringInputMode == SteeringInputMode::BUTTONS ? 0.88f : 0.28f);
+                 cs.steeringInputMode == SteeringInputMode::BUTTONS,
+                 cs.steeringInputMode == SteeringInputMode::BUTTONS ? 0.18f : 0.11f,
+                 cs.steeringInputMode == SteeringInputMode::BUTTONS ? 0.52f : 0.16f,
+                 cs.steeringInputMode == SteeringInputMode::BUTTONS ? 0.84f : 0.24f);
         drawPill(hudLayout_.settingsSteerJoyBtn, "JOY",
-                 cs.steeringInputMode == SteeringInputMode::JOYSTICK ? 0.22f : 0.12f,
-                 cs.steeringInputMode == SteeringInputMode::JOYSTICK ? 0.58f : 0.18f,
-                 cs.steeringInputMode == SteeringInputMode::JOYSTICK ? 0.88f : 0.28f);
+                 cs.steeringInputMode == SteeringInputMode::JOYSTICK,
+                 cs.steeringInputMode == SteeringInputMode::JOYSTICK ? 0.18f : 0.11f,
+                 cs.steeringInputMode == SteeringInputMode::JOYSTICK ? 0.52f : 0.16f,
+                 cs.steeringInputMode == SteeringInputMode::JOYSTICK ? 0.84f : 0.24f);
 
         drawPill(hudLayout_.settingsPedalSwapBtn,
                  cs.pedalSwapLeftRight ? "PEDALS:L" : "PEDALS:R",
+                 cs.pedalSwapLeftRight,
                  cs.pedalSwapLeftRight ? 0.20f : 0.14f, 0.36f, 0.56f);
         drawPill(hudLayout_.settingsInvertYBtn,
                  cs.invertYAxis ? "INV Y:ON" : "INV Y:OFF",
-                 cs.invertYAxis ? 0.56f : 0.14f, 0.28f, 0.28f);
+                 cs.invertYAxis,
+                 cs.invertYAxis ? 0.56f : 0.14f, 0.26f, 0.28f);
 
         const double cVals[4] = {cs.steeringSensitivity, cs.steeringNonLinearity, cs.deadzone, cs.autoCenterSpeed};
         static const char* kSetLabels[4] = {"SENS", "NLIN", "DEAD", "CNTR"};
@@ -2657,39 +2974,41 @@ void GwtsNativeEngine::renderNativeSlateHud() {
             const HudRect& pBtn = hudLayout_.settingsPlusBtn[k];
             std::snprintf(buf, sizeof(buf), "%s %.2f", kSetLabels[k], cVals[k]);
             slateBatcher_.addText(sp.x + dp(10.0f), mBtn.y + (mBtn.h - smallH) * 0.5f, smallH, buf, 0.88f, 0.94f, 1.00f, 1.0f);
-            drawPill(mBtn, "-", 0.16f, 0.22f, 0.32f);
-            drawPill(pBtn, "+", 0.20f, 0.36f, 0.56f);
+            drawPill(mBtn, "-", false, 0.15f, 0.21f, 0.30f);
+            drawPill(pBtn, "+", false, 0.19f, 0.35f, 0.54f);
         }
     }
 
     // 8b. Environment & Live Shader Control Panel
     if (showNativeEnvPanel_) {
         const HudRect& ep = hudLayout_.envPanel;
-        slateBatcher_.addRoundedRect(ep.x, ep.y, ep.w, ep.h, dp(12.0f), 0.04f, 0.07f, 0.12f, 0.95f);
+        slateBatcher_.addEtsCard(ep.x, ep.y, ep.w, ep.h, dp(12.0f), false, 0.88f, 0.58f, 0.18f);
 
-        auto drawPill = [&](const HudRect& r, const char* txt, float ar, float ag, float ab) {
+        auto drawPill = [&](const HudRect& r, const char* txt, bool activePill, float ar, float ag, float ab) {
             slateBatcher_.addRoundedRect(r.x, r.y, r.w, r.h, dp(7.0f), ar, ag, ab, 0.92f);
+            slateBatcher_.addRoundedRectOutline(r.x, r.y, r.w, r.h, dp(7.0f), 1.0f,
+                                                activePill ? 0.96f : 0.28f, activePill ? 0.74f : 0.38f, activePill ? 0.30f : 0.52f, 0.65f);
             slateBatcher_.addText(r.x, r.y + (r.h - smallH) * 0.5f, smallH, txt, 0.96f, 0.98f, 1.00f, 1.0f, true, r.w);
         };
 
-        drawPill(hudLayout_.envTimeMinusBtn, "-2H", 0.14f, 0.22f, 0.34f);
-        drawPill(hudLayout_.envTimePlusBtn,  "+2H", 0.14f, 0.22f, 0.34f);
+        drawPill(hudLayout_.envTimeMinusBtn, "-2H", false, 0.14f, 0.22f, 0.34f);
+        drawPill(hudLayout_.envTimePlusBtn,  "+2H", false, 0.14f, 0.22f, 0.34f);
         std::snprintf(buf, sizeof(buf), "TIME %02d:%02d", hh, mm);
         const float timeMidX = hudLayout_.envTimeMinusBtn.x + hudLayout_.envTimeMinusBtn.w;
         const float timeMidW = hudLayout_.envTimePlusBtn.x - timeMidX;
         slateBatcher_.addText(timeMidX, hudLayout_.envTimeMinusBtn.y + (hudLayout_.envTimeMinusBtn.h - smallH) * 0.5f,
                               smallH, buf, 0.98f, 0.86f, 0.42f, 1.0f, true, timeMidW);
 
-        drawPill(hudLayout_.envWeatherBtn, weatherShortName(weatherPreset_), 0.16f, 0.34f, 0.56f);
+        drawPill(hudLayout_.envWeatherBtn, weatherShortName(weatherPreset_), true, 0.16f, 0.34f, 0.56f);
         const char* ltsTxt = !headlightsOn_ ? "LTS OFF" : (highBeamOn_ ? "HIGH BM" : "LOW BM");
-        drawPill(hudLayout_.envLightsBtn, ltsTxt, headlightsOn_ ? 0.42f : 0.16f, headlightsOn_ ? 0.38f : 0.20f, 0.18f);
+        drawPill(hudLayout_.envLightsBtn, ltsTxt, headlightsOn_, headlightsOn_ ? 0.42f : 0.16f, headlightsOn_ ? 0.38f : 0.20f, 0.18f);
 
         const int mq = sideMirrorRenderer_.qualityMode();
         const char* mirTxt = (mq == 0) ? "MIR OFF" : (mq == 1 ? "MIR 30" : "MIR 60");
-        drawPill(hudLayout_.envMirrorBtn, mirTxt, mq > 0 ? 0.18f : 0.14f, mq > 0 ? 0.44f : 0.18f, 0.36f);
+        drawPill(hudLayout_.envMirrorBtn, mirTxt, mq > 0, mq > 0 ? 0.18f : 0.14f, mq > 0 ? 0.44f : 0.18f, 0.36f);
         const WiperMode wm = wetnessFx_.wiperMode();
         const char* wipTxt = (wm == WiperMode::OFF) ? "WIP OFF" : (wm == WiperMode::INTERMITTENT ? "WIP INT" : "WIP FST");
-        drawPill(hudLayout_.envWiperBtn, wipTxt, wm != WiperMode::OFF ? 0.18f : 0.14f, 0.28f, 0.48f);
+        drawPill(hudLayout_.envWiperBtn, wipTxt, wm != WiperMode::OFF, wm != WiperMode::OFF ? 0.18f : 0.14f, 0.28f, 0.48f);
 
         const float vals[4] = {postColorParams_.exposureEv, postColorParams_.contrast, postColorParams_.saturation, postColorParams_.gamma};
         static const char* kLabels[4] = {"EV", "CNT", "SAT", "GAM"};
@@ -2698,15 +3017,15 @@ void GwtsNativeEngine::renderNativeSlateHud() {
             const HudRect& pBtn = hudLayout_.envGradePlusBtn[g];
             std::snprintf(buf, sizeof(buf), "%s %+.2f", kLabels[g], vals[g]);
             slateBatcher_.addText(ep.x + dp(10.0f), mBtn.y + (mBtn.h - smallH) * 0.5f, smallH, buf, 0.85f, 0.92f, 0.99f, 1.0f);
-            drawPill(mBtn, "-", 0.16f, 0.22f, 0.32f);
-            drawPill(pBtn, "+", 0.20f, 0.34f, 0.52f);
+            drawPill(mBtn, "-", false, 0.16f, 0.22f, 0.32f);
+            drawPill(pBtn, "+", false, 0.20f, 0.34f, 0.52f);
         }
     }
 
     // 9. Fast Travel Overlay Modal (7 labeled destinations)
     if (showNativeFastTravel_) {
         const HudRect& fp = hudLayout_.fastTravelPanel;
-        slateBatcher_.addRoundedRect(fp.x, fp.y, fp.w, fp.h, dp(12.0f), 0.04f, 0.07f, 0.12f, 0.95f);
+        slateBatcher_.addEtsCard(fp.x, fp.y, fp.w, fp.h, dp(12.0f), false, 0.34f, 0.54f, 0.94f);
         static const char* kNames[SlateHudLayout::kFastTravelCount] = {
             "Metro Central",
             "Alpine Tunnel W",
@@ -2728,12 +3047,20 @@ void GwtsNativeEngine::renderNativeSlateHud() {
         for (int i = 0; i < SlateHudLayout::kFastTravelCount; ++i) {
             const HudRect& item = hudLayout_.fastTravelItems[i];
             slateBatcher_.addRoundedRect(item.x, item.y, item.w, item.h, dp(8.0f), 0.10f, 0.16f, 0.25f, 0.90f);
+            slateBatcher_.addRoundedRectOutline(item.x, item.y, item.w, item.h, dp(8.0f), 1.0f, 0.26f, 0.38f, 0.54f, 0.52f);
             slateBatcher_.addCircle(item.x + dp(16.0f), item.cy(), dp(5.5f), kColors[i][0], kColors[i][1], kColors[i][2], 1.0f, 0.0f);
             slateBatcher_.addText(item.x + dp(30.0f), item.y + (item.h - smallH) * 0.5f, smallH, kNames[i], 0.95f, 0.97f, 1.00f, 1.0f);
         }
     }
 
-    slateBatcher_.flush(shaderCache_.getOrCompile(ShaderFeatures::NATIVE_SLATE_UI), locSlateViewport_, locSlateFontTex_);
+    const GLuint slateProg = shaderCache_.getIfCompiled(ShaderFeatures::NATIVE_SLATE_UI);
+    if (slateProg) {
+        if (locSlateViewport_ < 0) {
+            locSlateViewport_ = glGetUniformLocation(slateProg, "uViewportSize");
+            locSlateFontTex_  = glGetUniformLocation(slateProg, "uFontTex");
+        }
+        slateBatcher_.flush(slateProg, locSlateViewport_, locSlateFontTex_);
+    }
 }
 
 void GwtsNativeEngine::onHostPause() { engineLoop_.pause(); }
@@ -2865,6 +3192,7 @@ void GwtsNativeEngine::initPlayerPhysicsAt(double x, double groundY, double z, d
 }
 
 void GwtsNativeEngine::recoverSubmergedPlayerVehicle() {
+    if (!worldPostInitApplied_) return;
     double recX = lastGoodRoadX_;
     double recZ = lastGoodRoadZ_;
     const RoadJunction* junc = world_.roadNetwork.findNearestJunction(targetX_, targetZ_, 2500.0);

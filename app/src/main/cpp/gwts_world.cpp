@@ -1437,6 +1437,47 @@ bool RoadNetwork::sampleRoadAt(double x, double z, RoadSample& out, bool surface
     return true;
 }
 
+bool RoadNetwork::findNearestRoadInfo(double x, double z, RoadContextInfo& out, double maxRadiusM) const {
+    out = {};
+    const int cx = static_cast<int>((x - kGridMin) / kBucketCellM);
+    const int cz = static_cast<int>((z - kGridMin) / kBucketCellM);
+    if (cx < 0 || cx >= kGridCells || cz < 0 || cz >= kGridCells) return false;
+
+    const RoadPolySegment* bestSeg = nullptr;
+    double bestDist = maxRadiusM;
+    const auto& ids = buckets_[cz * kGridCells + cx];
+    for (int32_t segId : ids) {
+        const auto& s = segments[segId];
+        const double abx = s.x1 - s.x0, abz = s.z1 - s.z0;
+        const double lenSq = abx * abx + abz * abz;
+        const double t = lenSq > 1e-6 ? std::clamp(((x - s.x0) * abx + (z - s.z0) * abz) / lenSq, 0.0, 1.0) : 0.0;
+        const double px = s.x0 + abx * t, pz = s.z0 + abz * t;
+        const double dist = std::hypot(x - px, z - pz);
+        if (dist < bestDist) {
+            bestDist = dist;
+            bestSeg = &s;
+        }
+    }
+    if (!bestSeg) return false;
+
+    out.found = true;
+    out.tier = bestSeg->tier;
+    out.speedLimitKmh = roadTierSpec(bestSeg->tier).speedLimitKmh;
+    out.distanceM = bestDist;
+    const std::string& rn = bestSeg->routeName;
+    if (rn.rfind("E50", 0) == 0) out.routeShort = "E50";
+    else if (rn.rfind("M1", 0) == 0) out.routeShort = "M1";
+    else if (rn.rfind("Metro_Ring", 0) == 0) out.routeShort = "RING";
+    else if (rn.rfind("Continental_Orbital", 0) == 0 || rn.rfind("Orbital", 0) == 0) out.routeShort = "A1";
+    else if (rn.rfind("Coastal", 0) == 0) out.routeShort = "N1";
+    else if (rn.rfind("Alpine", 0) == 0) out.routeShort = "ALP";
+    else if (rn.rfind("Airport", 0) == 0) out.routeShort = "AIR";
+    else if (rn.rfind("Interchange", 0) == 0) out.routeShort = "RAMP";
+    else if (rn.rfind("Rural", 0) == 0) out.routeShort = "RUR";
+    else out.routeShort = "CITY";
+    return true;
+}
+
 double RoadNetwork::applyRoadbedCarving(double x, double z, double terrainY, RoadSample& scratch) const {
     if (!sampleRoadAt(x, z, scratch, true)) return terrainY;
     if (!scratch.inCarveZone) return terrainY;

@@ -306,6 +306,14 @@ struct RoadJunction {
     std::vector<double> approachAnglesRad;
 };
 
+struct RoadContextInfo {
+    bool found = false;
+    RoadTier tier = RoadTier::CITY_STREET;
+    int speedLimitKmh = 50;
+    double distanceM = 1e18;
+    const char* routeShort = "METRO";
+};
+
 class RoadNetwork {
 public:
     std::vector<RoadPolySegment> segments;
@@ -319,6 +327,7 @@ public:
 
     void build(const ContinentalTerrainWorld& world);
     bool sampleRoadAt(double x, double z, RoadSample& out, bool surfaceRoadsOnly = false) const;
+    bool findNearestRoadInfo(double x, double z, RoadContextInfo& out, double maxRadiusM = 65.0) const;
     bool sampleJunctionAt(double x, double z, double& outY, double& outRadius) const;
     const RoadJunction* findNearestJunction(double x, double z, double maxDistM = 25.0) const;
     double applyRoadbedCarving(double x, double z, double terrainY, RoadSample& scratch) const;

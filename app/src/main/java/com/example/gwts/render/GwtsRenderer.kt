@@ -35,8 +35,22 @@ class GwtsRenderer(
         context.getSystemService(Context.POWER_SERVICE) as? PowerManager
     }
 
+    private val totalRamMb: Long by lazy {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(memInfo)
+        if (memInfo.totalMem > 0L) memInfo.totalMem / (1024L * 1024L) else 6144L
+    }
+
     @Volatile
     private var renderSurface: Surface? = null
+
+    init {
+        val handle = ensureNativeHandle()
+        if (handle != 0L) {
+            GwtsNativeEngine.nativeBeginAsyncWorldInit(handle, totalRamMb, context.assets)
+        }
+    }
 
     private fun applySurfaceFrameRate(surface: Surface?, frameRateHz: Float) {
         if (surface == null) return
@@ -84,11 +98,6 @@ class GwtsRenderer(
         if (handle == 0L) return
 
         val rendererStr = GLES30.glGetString(GLES30.GL_RENDERER) ?: "Mali-G57"
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val memInfo = ActivityManager.MemoryInfo()
-        am?.getMemoryInfo(memInfo)
-        val totalRamMb = if (memInfo.totalMem > 0L) memInfo.totalMem / (1024L * 1024L) else 6144L
-
         GwtsNativeEngine.nativeOnSurfaceCreated(handle, rendererStr, totalRamMb, context.assets)
     }
 

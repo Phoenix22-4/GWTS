@@ -120,7 +120,7 @@ struct SlateHudLayout {
 
 class NativeSlateBatcher {
 public:
-    static constexpr int kMaxVertices = 24576;
+    static constexpr int kMaxVertices = 65536;
 
     NativeSlateBatcher();
     ~NativeSlateBatcher();
@@ -132,6 +132,10 @@ public:
     void addRect(float x, float y, float w, float h, float r, float g, float b, float a);
     void addTri(float x0, float y0, float x1, float y1, float x2, float y2, float r, float g, float b, float a);
     void addRoundedRect(float x, float y, float w, float h, float cornerRadius, float r, float g, float b, float a);
+    void addRoundedRectOutline(float x, float y, float w, float h, float cornerRadius, float thickness, float r, float g, float b, float a);
+    void addEtsCard(float x, float y, float w, float h, float cornerRadius, bool active, float accR, float accG, float accB);
+    void addArc(float cx, float cy, float radius, float thickness, float startAngRad, float endAngRad, int segments, float r, float g, float b, float a);
+    void addBevelPedal(float x, float y, float w, float h, float cornerRadius, bool pressed, bool isAccel);
     void addCircle(float cx, float cy, float radius, float r, float g, float b, float a, float innerRadius = 0.0f);
     void addLine(float x0, float y0, float x1, float y1, float thickness, float r, float g, float b, float a);
     void addText(float x, float y, float charHeightPx, const char* text,

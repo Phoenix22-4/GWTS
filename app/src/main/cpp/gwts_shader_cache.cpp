@@ -482,17 +482,21 @@ void main() {
     float mode = vModeParam.x;
     float innerRatio = vModeParam.y;
     if (mode > 1.5) {
-        float a = texture(uFontTex, vUv).a;
-        if (a < 0.08) discard;
+        float dist = texture(uFontTex, vUv).a;
+        float w = max(fwidth(dist) * 0.85, 0.045);
+        float a = smoothstep(0.50 - w, 0.50 + w, dist);
+        if (a < 0.02) discard;
         fragColor = vec4(vColor.rgb, vColor.a * a);
         return;
     }
     if (mode > 0.5 && mode < 1.5) {
         float d = length(vUv);
-        if (d > 1.0) discard;
-        if (innerRatio > 0.0 && d < innerRatio) discard;
-        float edge = smoothstep(1.0, 0.94, d);
-        if (innerRatio > 0.0) edge *= smoothstep(innerRatio, innerRatio + 0.06, d);
+        float fw = max(fwidth(d), 0.015);
+        if (d > 1.0 + fw) discard;
+        if (innerRatio > 0.0 && d < innerRatio - fw) discard;
+        float edge = 1.0 - smoothstep(1.0 - fw, 1.0 + fw, d);
+        if (innerRatio > 0.0) edge *= smoothstep(innerRatio - fw, innerRatio + fw, d);
+        if (edge < 0.01) discard;
         fragColor = vec4(vColor.rgb, vColor.a * edge);
         return;
     }
@@ -933,32 +937,38 @@ void NativeShaderCache::ensureUniformBuffers() {
     glBindBuffer(GL_UNIFORM_BUFFER, 0);
 }
 
-void NativeShaderCache::precacheCoreFrame1() {
+void NativeShaderCache::precacheBootFrame1() {
     ensureUniformBuffers();
 
-    const int32_t coreMasks[] = {
-        ShaderFeatures::INSTANCING,
-        ShaderFeatures::TERRAIN_TRIPLANAR,
-        ShaderFeatures::ROAD_OR_RAIL,
-        ShaderFeatures::SKY_DOME,
+    // Only compile the 2 minimal boot shaders synchronously so Frame 1 completes well within Android's 1000ms SurfaceSyncGroup deadline.
+    const int32_t bootMasks[] = {
         ShaderFeatures::POST_ACES_BLIT,
         ShaderFeatures::NATIVE_SLATE_UI
     };
-    for (int32_t m : coreMasks) getOrCompile(m);
+    for (int32_t m : bootMasks) getOrCompile(m);
 
+    // Popped from back -> front (1 shader compiled per frame starting at Frame 2)
     secondaryPrewarmQueue_ = {
         ShaderFeatures::MIRROR_BLIT,
-        ShaderFeatures::WATERFALL_FX,
-        ShaderFeatures::WEATHER_PARTICLES,
         ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::FOLIAGE_WIND,
         ShaderFeatures::SHADOW_DEPTH | ShaderFeatures::INSTANCING,
         ShaderFeatures::SHADOW_DEPTH,
+        ShaderFeatures::WATERFALL_FX,
+        ShaderFeatures::WEATHER_PARTICLES,
         ShaderFeatures::DECAL_OVERLAY,
         ShaderFeatures::FOLIAGE_WIND,
         ShaderFeatures::SINGLE_LAYER_WATER,
         ShaderFeatures::INSTANCING | ShaderFeatures::FAR_HORIZON_HAZE,
-        ShaderFeatures::TERRAIN_TRIPLANAR | ShaderFeatures::FAR_HORIZON_HAZE
+        ShaderFeatures::TERRAIN_TRIPLANAR | ShaderFeatures::FAR_HORIZON_HAZE,
+        ShaderFeatures::INSTANCING,
+        ShaderFeatures::ROAD_OR_RAIL,
+        ShaderFeatures::TERRAIN_TRIPLANAR,
+        ShaderFeatures::SKY_DOME
     };
+}
+
+void NativeShaderCache::precacheCoreFrame1() {
+    precacheBootFrame1();
 }
 
 bool NativeShaderCache::prewarmOneSecondary() {
@@ -993,6 +1003,11 @@ void NativeShaderCache::precacheAll() {
     };
     for (int32_t m : masks) getOrCompile(m);
     secondaryPrewarmQueue_.clear();
+}
+
+GLuint NativeShaderCache::getIfCompiled(int32_t featureMask) const {
+    auto it = programs_.find(featureMask);
+    return (it != programs_.end()) ? it->second : 0;
 }
 
 GLuint NativeShaderCache::getOrCompile(int32_t featureMask) {

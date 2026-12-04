@@ -17,16 +17,7 @@ Java_com_example_gwts_bridge_GwtsNativeEngine_nativeDestroy(JNIEnv*, jclass, jlo
     delete reinterpret_cast<gwts::GwtsNativeEngine*>(handle);
 }
 
-JNIEXPORT void JNICALL
-Java_com_example_gwts_bridge_GwtsNativeEngine_nativeOnSurfaceCreated(JNIEnv* env, jclass, jlong handle,
-                                                                      jstring rendererName, jlong totalRamMb,
-                                                                      jobject assetManager) {
-    auto* engine = reinterpret_cast<gwts::GwtsNativeEngine*>(handle);
-    if (!engine) return;
-    const char* raw = rendererName ? env->GetStringUTFChars(rendererName, nullptr) : "Mali-G57";
-    std::string name(raw ? raw : "Mali-G57");
-    if (rendererName && raw) env->ReleaseStringUTFChars(rendererName, raw);
-
+static std::vector<uint8_t> readDemAssetBytes(JNIEnv* env, jobject assetManager) {
     std::vector<uint8_t> demBytes;
     if (assetManager != nullptr) {
         AAssetManager* mgr = AAssetManager_fromJava(env, assetManager);
@@ -42,8 +33,33 @@ Java_com_example_gwts_bridge_GwtsNativeEngine_nativeOnSurfaceCreated(JNIEnv* env
             }
         }
     }
-    engine->onSurfaceCreated(name, static_cast<int64_t>(totalRamMb),
-                             demBytes.empty() ? nullptr : demBytes.data(), demBytes.size());
+    return demBytes;
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_gwts_bridge_GwtsNativeEngine_nativeBeginAsyncWorldInit(JNIEnv* env, jclass, jlong handle,
+                                                                            jlong totalRamMb, jobject assetManager) {
+    auto* engine = reinterpret_cast<gwts::GwtsNativeEngine*>(handle);
+    if (!engine) return;
+    std::vector<uint8_t> demBytes = readDemAssetBytes(env, assetManager);
+    engine->beginAsyncWorldInit(static_cast<int64_t>(totalRamMb), std::move(demBytes));
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_gwts_bridge_GwtsNativeEngine_nativeOnSurfaceCreated(JNIEnv* env, jclass, jlong handle,
+                                                                      jstring rendererName, jlong totalRamMb,
+                                                                      jobject assetManager) {
+    auto* engine = reinterpret_cast<gwts::GwtsNativeEngine*>(handle);
+    if (!engine) return;
+    const char* raw = rendererName ? env->GetStringUTFChars(rendererName, nullptr) : "Mali-G57";
+    std::string name(raw ? raw : "Mali-G57");
+    if (rendererName && raw) env->ReleaseStringUTFChars(rendererName, raw);
+
+    if (!engine->hasStartedAsyncWorldInit()) {
+        std::vector<uint8_t> demBytes = readDemAssetBytes(env, assetManager);
+        engine->beginAsyncWorldInit(static_cast<int64_t>(totalRamMb), std::move(demBytes));
+    }
+    engine->onSurfaceCreated(name, static_cast<int64_t>(totalRamMb), nullptr, 0);
 }
 
 JNIEXPORT void JNICALL

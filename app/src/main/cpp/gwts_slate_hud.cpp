@@ -145,9 +145,9 @@ SlateHudLayout SlateHudLayout::compute(float viewportW, float viewportH, float d
     const float topBtnW = dp(48.0f);
     const float totalBtnsW = topBtnW * 7.0f + gap * 6.0f;
 
-    const float badgeW = dp(172.0f);
-    const float badgeH = dp(52.0f);
-    const float compassW = dp(108.0f);
+    const float badgeW = dp(194.0f);
+    const float badgeH = dp(54.0f);
+    const float compassW = dp(114.0f);
     const float compassH = dp(44.0f);
 
     l.topLeftBadge = {mL, mT, std::min(badgeW, usableW * 0.48f), badgeH};
@@ -343,27 +343,97 @@ NativeSlateBatcher::~NativeSlateBatcher() {
 }
 
 void NativeSlateBatcher::createFontAtlasTexture() {
-    // 16 columns x 8 rows of 8x8 pixels -> 128 x 64 RGBA8 texture (alpha carries crisp glyph mask)
-    constexpr int kTexW = 128;
-    constexpr int kTexH = 64;
+    // 16 columns x 8 rows of 32x32 SDF cells -> 512 x 256 RGBA8 texture (alpha carries normalized signed distance field)
+    constexpr int kCell = 32;
+    constexpr int kPad = 4; // 24x24 core glyph area (3x3 upsampled from 8x8) with 4px SDF margin
+    constexpr int kScale = 3;
+    constexpr int kTexW = 16 * kCell; // 512
+    constexpr int kTexH = 8 * kCell;  // 256
     std::vector<uint8_t> pixels(kTexW * kTexH * 4, 0);
+
+    bool baseMask[kCell][kCell];
+    bool smoothMask[kCell][kCell];
 
     for (int ch = 32; ch <= 126; ++ch) {
         const int idx = ch - 32;
         const int cellCol = idx % 16;
         const int cellRow = idx / 16;
         const uint8_t* glyph = kFont8x8[idx];
-        for (int py = 0; py < 8; ++py) {
-            const uint8_t rowBits = glyph[py];
-            for (int px = 0; px < 8; ++px) {
-                const bool on = ((rowBits >> (7 - px)) & 1) != 0;
-                const int tx = cellCol * 8 + px;
-                const int ty = cellRow * 8 + py;
+
+        auto fontBit = [&](int fx, int fy) -> bool {
+            if (fx < 0 || fx >= 8 || fy < 0 || fy >= 8) return false;
+            return ((glyph[fy] >> (7 - fx)) & 1) != 0;
+        };
+
+        for (int y = 0; y < kCell; ++y) {
+            for (int x = 0; x < kCell; ++x) {
+                const int lx = x - kPad;
+                const int ly = y - kPad;
+                const bool inCore = (lx >= 0 && lx < 8 * kScale && ly >= 0 && ly < 8 * kScale);
+                const bool on = inCore ? fontBit(lx / kScale, ly / kScale) : false;
+                baseMask[y][x] = on;
+                smoothMask[y][x] = on;
+            }
+        }
+
+        // Anti-staircase diagonal bridging inside each 3x3 glyph subcell
+        for (int fy = 0; fy < 8; ++fy) {
+            for (int fx = 0; fx < 8; ++fx) {
+                const bool c = fontBit(fx, fy);
+                const bool n = fontBit(fx, fy - 1);
+                const bool s = fontBit(fx, fy + 1);
+                const bool w = fontBit(fx - 1, fy);
+                const bool e = fontBit(fx + 1, fy);
+                const int bx = kPad + fx * kScale;
+                const int by = kPad + fy * kScale;
+                if (!c) {
+                    if (n && w && !s && !e) smoothMask[by][bx] = true;
+                    if (n && e && !s && !w) smoothMask[by][bx + 2] = true;
+                    if (s && w && !n && !e) smoothMask[by + 2][bx] = true;
+                    if (s && e && !n && !w) smoothMask[by + 2][bx + 2] = true;
+                } else {
+                    if (!n && !w && (s || e) && !fontBit(fx - 1, fy - 1)) smoothMask[by][bx] = false;
+                    if (!n && !e && (s || w) && !fontBit(fx + 1, fy - 1)) smoothMask[by][bx + 2] = false;
+                    if (!s && !w && (n || e) && !fontBit(fx - 1, fy + 1)) smoothMask[by + 2][bx] = false;
+                    if (!s && !e && (n || w) && !fontBit(fx + 1, fy + 1)) smoothMask[by + 2][bx + 2] = false;
+                }
+            }
+        }
+
+        constexpr int kSearchR = 5;
+        constexpr float kSpread = 4.0f;
+        for (int y = 0; y < kCell; ++y) {
+            for (int x = 0; x < kCell; ++x) {
+                const bool inside = smoothMask[y][x];
+                int bestD2 = (kSearchR + 1) * (kSearchR + 1);
+                const int y0 = std::max(0, y - kSearchR);
+                const int y1 = std::min(kCell - 1, y + kSearchR);
+                const int x0 = std::max(0, x - kSearchR);
+                const int x1 = std::min(kCell - 1, x + kSearchR);
+                for (int ny = y0; ny <= y1; ++ny) {
+                    const int dy = ny - y;
+                    if (dy * dy >= bestD2) continue;
+                    for (int nx = x0; nx <= x1; ++nx) {
+                        if (smoothMask[ny][nx] != inside) {
+                            const int dx = nx - x;
+                            const int d2 = dx * dx + dy * dy;
+                            if (d2 < bestD2) bestD2 = d2;
+                        }
+                    }
+                }
+                const float euclid = std::sqrt(static_cast<float>(bestD2));
+                const float edgeDist = std::max(0.0f, euclid - 0.5f);
+                const float signedDist = inside ? edgeDist : -edgeDist;
+                const float norm01 = std::clamp(0.5f + signedDist / (2.0f * kSpread), 0.0f, 1.0f);
+                const uint8_t alpha = static_cast<uint8_t>(std::round(norm01 * 255.0f));
+
+                const int tx = cellCol * kCell + x;
+                const int ty = cellRow * kCell + y;
                 const int pBase = (ty * kTexW + tx) * 4;
                 pixels[pBase + 0] = 255;
                 pixels[pBase + 1] = 255;
                 pixels[pBase + 2] = 255;
-                pixels[pBase + 3] = on ? 255 : 0;
+                pixels[pBase + 3] = alpha;
             }
         }
     }
@@ -371,8 +441,8 @@ void NativeSlateBatcher::createFontAtlasTexture() {
     glGenTextures(1, &fontTexId_);
     glBindTexture(GL_TEXTURE_2D, fontTexId_);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kTexW, kTexH, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -473,6 +543,94 @@ void NativeSlateBatcher::addRoundedRect(float x, float y, float w, float h, floa
     addQuarterFan(x + cr,     y + h - cr, 1.0f * kHalfPi); // Bottom-Left (90..180 deg)
 }
 
+void NativeSlateBatcher::addArc(float cx, float cy, float radius, float thickness, float startAngRad, float endAngRad, int segments, float r, float g, float b, float a) {
+    if (radius <= 0.5f || thickness <= 0.2f || segments < 1) return;
+    const float rIn = std::max(0.0f, radius - thickness * 0.5f);
+    const float rOut = radius + thickness * 0.5f;
+    const float span = endAngRad - startAngRad;
+    for (int i = 0; i < segments; ++i) {
+        const float a0 = startAngRad + span * (static_cast<float>(i) / static_cast<float>(segments));
+        const float a1 = startAngRad + span * (static_cast<float>(i + 1) / static_cast<float>(segments));
+        const float c0 = std::cos(a0), s0 = std::sin(a0);
+        const float c1 = std::cos(a1), s1 = std::sin(a1);
+        const NativeSlateVertex v0 = {cx + c0 * rIn,  cy + s0 * rIn,  0.0f, 0.0f, r, g, b, a, 0.0f, 0.0f};
+        const NativeSlateVertex v1 = {cx + c0 * rOut, cy + s0 * rOut, 0.0f, 0.0f, r, g, b, a, 0.0f, 0.0f};
+        const NativeSlateVertex v2 = {cx + c1 * rOut, cy + s1 * rOut, 0.0f, 0.0f, r, g, b, a, 0.0f, 0.0f};
+        const NativeSlateVertex v3 = {cx + c1 * rIn,  cy + s1 * rIn,  0.0f, 0.0f, r, g, b, a, 0.0f, 0.0f};
+        pushQuad(v0, v1, v2, v3);
+    }
+}
+
+void NativeSlateBatcher::addRoundedRectOutline(float x, float y, float w, float h, float cornerRadius, float thickness, float r, float g, float b, float a) {
+    const float cr = std::clamp(cornerRadius, 0.0f, std::min(w, h) * 0.5f);
+    const float t = std::max(0.8f, thickness);
+    const float halfT = t * 0.5f;
+    if (cr <= 1.0f) {
+        addRect(x, y - halfT, w, t, r, g, b, a);
+        addRect(x, y + h - halfT, w, t, r, g, b, a);
+        addRect(x - halfT, y, t, h, r, g, b, a);
+        addRect(x + w - halfT, y, t, h, r, g, b, a);
+        return;
+    }
+    addRect(x + cr, y - halfT, w - 2.0f * cr, t, r, g, b, a);
+    addRect(x + cr, y + h - halfT, w - 2.0f * cr, t, r, g, b, a);
+    addRect(x - halfT, y + cr, t, h - 2.0f * cr, r, g, b, a);
+    addRect(x + w - halfT, y + cr, t, h - 2.0f * cr, r, g, b, a);
+
+    constexpr float kHalfPi = 1.57079632679f;
+    addArc(x + cr,     y + cr,     cr, t, 2.0f * kHalfPi, 3.0f * kHalfPi, 5, r, g, b, a);
+    addArc(x + w - cr, y + cr,     cr, t, 3.0f * kHalfPi, 4.0f * kHalfPi, 5, r, g, b, a);
+    addArc(x + w - cr, y + h - cr, cr, t, 0.0f,           1.0f * kHalfPi, 5, r, g, b, a);
+    addArc(x + cr,     y + h - cr, cr, t, 1.0f * kHalfPi, 2.0f * kHalfPi, 5, r, g, b, a);
+}
+
+void NativeSlateBatcher::addEtsCard(float x, float y, float w, float h, float cornerRadius, bool active, float accR, float accG, float accB) {
+    // ETS2 1.58 Modular Dark-Glass Card: soft shadow + translucent slate body + top highlight + crisp metallic rim
+    addRoundedRect(x, y + 2.5f, w, h, cornerRadius, 0.01f, 0.02f, 0.04f, 0.42f);
+    const float bgR = active ? (0.06f + accR * 0.24f) : 0.060f;
+    const float bgG = active ? (0.09f + accG * 0.24f) : 0.088f;
+    const float bgB = active ? (0.14f + accB * 0.24f) : 0.132f;
+    addRoundedRect(x, y, w, h, cornerRadius, bgR, bgG, bgB, active ? 0.94f : 0.88f);
+
+    const float cr = std::min(cornerRadius, std::min(w, h) * 0.5f);
+    if (w > 2.0f * cr + 4.0f) {
+        addRect(x + cr + 1.0f, y + 1.2f, w - 2.0f * cr - 2.0f, 1.4f,
+                active ? std::min(1.0f, accR + 0.35f) : 0.44f,
+                active ? std::min(1.0f, accG + 0.35f) : 0.58f,
+                active ? std::min(1.0f, accB + 0.35f) : 0.74f,
+                active ? 0.82f : 0.34f);
+    }
+    const float br = active ? std::min(1.0f, accR * 1.15f) : 0.28f;
+    const float bg = active ? std::min(1.0f, accG * 1.15f) : 0.38f;
+    const float bb = active ? std::min(1.0f, accB * 1.15f) : 0.52f;
+    addRoundedRectOutline(x, y, w, h, cornerRadius, active ? 1.8f : 1.2f, br, bg, bb, active ? 0.94f : 0.58f);
+}
+
+void NativeSlateBatcher::addBevelPedal(float x, float y, float w, float h, float cornerRadius, bool pressed, bool isAccel) {
+    const float shiftY = pressed ? std::max(2.0f, h * 0.03f) : 0.0f;
+    const float px = x;
+    const float py = y + shiftY;
+    const float ph = h - shiftY;
+
+    // Outer recessed chassis housing
+    addRoundedRect(x, y + 2.5f, w, h, cornerRadius, 0.01f, 0.02f, 0.03f, 0.55f);
+    addRoundedRect(px, py, w, ph, cornerRadius, 0.07f, 0.09f, 0.13f, 0.94f);
+
+    // Metallic brushed inner pad
+    const float inset = std::max(3.5f, w * 0.065f);
+    const float padR = isAccel ? (pressed ? 0.10f : 0.11f) : (pressed ? 0.34f : 0.13f);
+    const float padG = isAccel ? (pressed ? 0.34f : 0.14f) : (pressed ? 0.10f : 0.12f);
+    const float padB = isAccel ? (pressed ? 0.18f : 0.18f) : (pressed ? 0.12f : 0.16f);
+    addRoundedRect(px + inset, py + inset, w - 2.0f * inset, ph - 2.0f * inset,
+                   std::max(3.0f, cornerRadius - inset * 0.5f), padR, padG, padB, 0.95f);
+
+    // Semantic outer rim glow
+    const float rimR = isAccel ? (pressed ? 0.28f : 0.24f) : (pressed ? 0.98f : 0.72f);
+    const float rimG = isAccel ? (pressed ? 0.94f : 0.68f) : (pressed ? 0.28f : 0.24f);
+    const float rimB = isAccel ? (pressed ? 0.50f : 0.38f) : (pressed ? 0.28f : 0.26f);
+    addRoundedRectOutline(px, py, w, ph, cornerRadius, pressed ? 2.2f : 1.4f, rimR, rimG, rimB, pressed ? 0.98f : 0.72f);
+}
+
 void NativeSlateBatcher::addCircle(float cx, float cy, float radius, float r, float g, float b, float a, float innerRadius) {
     const float innerRatio = (innerRadius > 0.0f && innerRadius < radius) ? (innerRadius / radius) : 0.0f;
     const NativeSlateVertex v0 = {cx - radius, cy - radius, -1.0f, -1.0f, r, g, b, a, 1.0f, innerRatio};
@@ -501,34 +659,39 @@ void NativeSlateBatcher::addText(float x, float y, float charHeightPx, const cha
                                  float r, float g, float b, float a, bool centered, float boxW) {
     if (!text || !text[0] || charHeightPx <= 1.0f) return;
     const size_t len = std::strlen(text);
-    const float advance = charHeightPx * 0.88f;
+    const float advance = charHeightPx * 0.84f;
     const float totalW = (len > 0) ? (static_cast<float>(len - 1) * advance + charHeightPx) : 0.0f;
     const float startX = centered ? (x + (boxW - totalW) * 0.5f) : x;
-    const float shadowOff = std::max(1.0f, charHeightPx * 0.07f);
+    const float shadowOff = std::max(1.0f, charHeightPx * 0.06f);
 
+    // 512x256 SDF atlas: 16x8 cells of 32x32, 24x24 core + 1.5px SDF halo sampled inside [2.5..29.5]
     constexpr float du = 1.0f / 16.0f;
     constexpr float dv = 1.0f / 8.0f;
+    constexpr float padU = 2.5f / 512.0f;
+    constexpr float padV = 2.5f / 256.0f;
+    constexpr float spanU = du - 2.0f * padU;
+    constexpr float spanV = dv - 2.0f * padV;
 
     for (size_t i = 0; i < len; ++i) {
         const unsigned char rawCh = static_cast<unsigned char>(text[i]);
         const int idx = (rawCh >= 32 && rawCh <= 126) ? (rawCh - 32) : 0;
         if (idx == 0) continue; // skip space quad
-        const float u0 = (idx % 16) * du;
-        const float v0 = (idx / 16) * dv;
-        const float u1 = u0 + du;
-        const float v1 = v0 + dv;
+        const float u0 = (idx % 16) * du + padU;
+        const float v0 = (idx / 16) * dv + padV;
+        const float u1 = u0 + spanU;
+        const float v1 = v0 + spanV;
 
         const float gx = startX + static_cast<float>(i) * advance;
         const float gy = y;
 
         // Subtle dark drop shadow
-        const NativeSlateVertex s0 = {gx + shadowOff, gy + shadowOff, u0, v0, 0.02f, 0.03f, 0.05f, a * 0.72f, 2.0f, 0.0f};
-        const NativeSlateVertex s1 = {gx + charHeightPx + shadowOff, gy + shadowOff, u1, v0, 0.02f, 0.03f, 0.05f, a * 0.72f, 2.0f, 0.0f};
-        const NativeSlateVertex s2 = {gx + charHeightPx + shadowOff, gy + charHeightPx + shadowOff, u1, v1, 0.02f, 0.03f, 0.05f, a * 0.72f, 2.0f, 0.0f};
-        const NativeSlateVertex s3 = {gx + shadowOff, gy + charHeightPx + shadowOff, u0, v1, 0.02f, 0.03f, 0.05f, a * 0.72f, 2.0f, 0.0f};
+        const NativeSlateVertex s0 = {gx + shadowOff, gy + shadowOff, u0, v0, 0.02f, 0.03f, 0.05f, a * 0.65f, 2.0f, 0.0f};
+        const NativeSlateVertex s1 = {gx + charHeightPx + shadowOff, gy + shadowOff, u1, v0, 0.02f, 0.03f, 0.05f, a * 0.65f, 2.0f, 0.0f};
+        const NativeSlateVertex s2 = {gx + charHeightPx + shadowOff, gy + charHeightPx + shadowOff, u1, v1, 0.02f, 0.03f, 0.05f, a * 0.65f, 2.0f, 0.0f};
+        const NativeSlateVertex s3 = {gx + shadowOff, gy + charHeightPx + shadowOff, u0, v1, 0.02f, 0.03f, 0.05f, a * 0.65f, 2.0f, 0.0f};
         pushQuad(s0, s1, s2, s3);
 
-        // Foreground glyph
+        // Foreground SDF glyph
         const NativeSlateVertex q0 = {gx, gy, u0, v0, r, g, b, a, 2.0f, 0.0f};
         const NativeSlateVertex q1 = {gx + charHeightPx, gy, u1, v0, r, g, b, a, 2.0f, 0.0f};
         const NativeSlateVertex q2 = {gx + charHeightPx, gy + charHeightPx, u1, v1, r, g, b, a, 2.0f, 0.0f};

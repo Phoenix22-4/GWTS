@@ -18,6 +18,11 @@ object GwtsNativeEngine {
 
     @JvmStatic external fun nativeCreate(): Long
     @JvmStatic external fun nativeDestroy(handle: Long)
+    @JvmStatic external fun nativeBeginAsyncWorldInit(
+        handle: Long,
+        totalRamMb: Long,
+        assetManager: AssetManager
+    )
     @JvmStatic external fun nativeOnSurfaceCreated(
         handle: Long,
         rendererName: String,

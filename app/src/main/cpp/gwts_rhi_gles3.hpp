@@ -56,6 +56,7 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -161,8 +162,10 @@ public:
     static std::string buildFragmentSource(int32_t featureMask);
 
     void precacheAll();
+    void precacheBootFrame1();
     void precacheCoreFrame1();
     bool prewarmOneSecondary();
+    GLuint getIfCompiled(int32_t featureMask) const;
     GLuint getOrCompile(int32_t featureMask);
     void updatePerFrameUbo(const float* viewProj16,
                            float sunX, float sunY, float sunZ, float simTimeSec,
@@ -270,6 +273,8 @@ public:
     GwtsNativeEngine();
     ~GwtsNativeEngine();
 
+    void beginAsyncWorldInit(int64_t totalRamMb, std::vector<uint8_t> demBytes);
+    bool hasStartedAsyncWorldInit() const { return worldInitStarted_.load(std::memory_order_acquire); }
     void onSurfaceCreated(const std::string& gpuRendererName, int64_t totalRamMb,
                           const uint8_t* demData = nullptr, size_t demSize = 0);
     void onSurfaceChanged(int32_t width, int32_t height);
@@ -285,6 +290,15 @@ public:
 private:
     static constexpr int32_t kMaxResidentGpuCells = 12;
     static constexpr double kMaxRoamSpeedMps = 38.0;
+
+    std::atomic<bool> worldInitStarted_{false};
+    std::atomic<bool> worldInitDone_{false};
+    bool worldPostInitApplied_ = false;
+    std::thread worldInitThread_;
+    RichMeshData farContinentCpuMesh_;
+    bool farContinentUploaded_ = false;
+    int32_t gpuWarmupStage_ = 0;
+    int64_t totalRamMb_ = 6144;
 
     struct CellGpuBundle {
         int64_t cellKey = -1;
