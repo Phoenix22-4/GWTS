@@ -25,6 +25,8 @@ class GwtsSurfaceView(
 
     private var nativeRendererHandle: Long = 0L
 
+    fun rendererHandle(): Long = nativeRendererHandle
+
     private val scaleDetector = ScaleGestureDetector(
         context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {

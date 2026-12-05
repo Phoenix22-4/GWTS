@@ -141,8 +141,10 @@ void VehicleSuspensionSystem::update(RigidBody& chassis,
             continue;
         }
 
-        const double maxExtensionY = hpWorld.y + downDir.y * sp.restLengthM - sp.radiusM;
-        const double penetrationPastExtended = hit.hitY - maxExtensionY;
+        const double nY = std::clamp(static_cast<double>(hit.normalY), 0.45, 1.0);
+        const double targetHubY = hit.hitY + sp.radiusM / nY;
+        const double extHubY = hpWorld.y + downDir.y * sp.restLengthM;
+        const double penetrationPastExtended = targetHubY - extHubY;
         if (penetrationPastExtended >= -0.002) {
             st.inContact = true;
             st.groundHitY = hit.hitY;
@@ -158,22 +160,22 @@ void VehicleSuspensionSystem::update(RigidBody& chassis,
             st.groundNormal[1] = hit.normalY;
             st.groundNormal[2] = hit.normalZ;
 
-            st.compressionM = std::clamp(penetrationPastExtended, 0.0, sp.restLengthM);
+            const double denom = std::max(0.35, -downDir.y);
+            const double reqTravel = std::clamp((hpWorld.y - targetHubY) / denom, 0.0, sp.restLengthM);
+            st.compressionM = std::clamp(sp.restLengthM - reqTravel, 0.0, sp.restLengthM);
             const double compVel = (st.compressionM - st.prevCompressionM) * invDt;
             const double damper = (compVel >= 0.0) ? sp.damperBump : sp.damperRebound;
             const double springForce = sp.springK * st.compressionM + damper * compVel;
             st.normalForceN = std::max(0.0, springForce);
 
-            // Clamp exact zero-sink tire hub Y flush onto ground (`|tireBottomY - hitY| <= 0.002 m`)
-            const double suspHubY = hpWorld.y + downDir.y * (sp.restLengthM - st.compressionM);
-            st.worldHubX = hpWorld.x + downDir.x * (sp.restLengthM - st.compressionM);
-            st.worldHubY = std::max(suspHubY, hit.hitY + sp.radiusM);
-            st.worldHubZ = hpWorld.z + downDir.z * (sp.restLengthM - st.compressionM);
-            // Snap hub so bottom matches groundY cleanly when compressed within travel
-            if (std::abs(st.worldHubY - (hit.hitY + sp.radiusM)) < 0.04) {
-                st.worldHubY = hit.hitY + sp.radiusM;
+            // Clamp exact zero-sink, zero-float tire hub Y flush onto sloped/banked surface
+            st.worldHubX = hpWorld.x + downDir.x * reqTravel;
+            st.worldHubY = hpWorld.y + downDir.y * reqTravel;
+            st.worldHubZ = hpWorld.z + downDir.z * reqTravel;
+            if (st.worldHubY < targetHubY || std::abs(st.worldHubY - targetHubY) < 0.04) {
+                st.worldHubY = targetHubY;
             }
-            st.tireBottomY = st.worldHubY - sp.radiusM;
+            st.tireBottomY = st.worldHubY - sp.radiusM / nY;
 
             if (!chassis.isStatic && !chassis.sleeping) {
                 const Vec3d contactForce{
@@ -188,15 +190,19 @@ void VehicleSuspensionSystem::update(RigidBody& chassis,
             st.compressionM = 0.0;
             st.normalForceN = 0.0;
             st.groundHitY = hit.hitY;
+            st.groundNormal[0] = hit.normalX;
+            st.groundNormal[1] = hit.normalY;
+            st.groundNormal[2] = hit.normalZ;
             st.worldHubX = hpWorld.x + downDir.x * sp.restLengthM;
             st.worldHubY = hpWorld.y + downDir.y * sp.restLengthM;
             st.worldHubZ = hpWorld.z + downDir.z * sp.restLengthM;
-            st.tireBottomY = st.worldHubY - sp.radiusM;
+            st.tireBottomY = st.worldHubY - sp.radiusM / nY;
         }
         st.spinAngleRad += st.wheelOmegaRadS * dtSec;
     }
 
-    // Anti-roll bar coupling per axle pair (left localZ < 0 paired with right localZ > 0)
+    // Anti-roll bar coupling per axle pair (left localZ < 0 paired with right localZ > 0) along chassis up axis
+    const Vec3d upBody = chassis.orientation.rotate({0.0, 1.0, 0.0});
     for (size_t i = 0; i < n; ++i) {
         if (specs[i].localZ >= 0.0 || specs[i].antiRollStiffness <= 0.0) continue;
         for (size_t j = 0; j < n; ++j) {
@@ -207,8 +213,10 @@ void VehicleSuspensionSystem::update(RigidBody& chassis,
                     if (!chassis.isStatic && !chassis.sleeping) {
                         const Vec3d leftOff = chassis.orientation.rotate({specs[i].localX, specs[i].localY, specs[i].localZ});
                         const Vec3d rightOff = chassis.orientation.rotate({specs[j].localX, specs[j].localY, specs[j].localZ});
-                        chassis.applyForceAtWorldPoint({0.0, -rollForce, 0.0}, {chassis.pos.x + leftOff.x, chassis.pos.y + leftOff.y, chassis.pos.z + leftOff.z});
-                        chassis.applyForceAtWorldPoint({0.0,  rollForce, 0.0}, {chassis.pos.x + rightOff.x, chassis.pos.y + rightOff.y, chassis.pos.z + rightOff.z});
+                        const Vec3d fLeft{-upBody.x * rollForce, -upBody.y * rollForce, -upBody.z * rollForce};
+                        const Vec3d fRight{upBody.x * rollForce, upBody.y * rollForce, upBody.z * rollForce};
+                        chassis.applyForceAtWorldPoint(fLeft,  {chassis.pos.x + leftOff.x,  chassis.pos.y + leftOff.y,  chassis.pos.z + leftOff.z});
+                        chassis.applyForceAtWorldPoint(fRight, {chassis.pos.x + rightOff.x, chassis.pos.y + rightOff.y, chassis.pos.z + rightOff.z});
                     }
                 }
                 break;

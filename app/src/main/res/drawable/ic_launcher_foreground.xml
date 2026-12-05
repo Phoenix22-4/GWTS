@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/gwts_launcher_icon"
+        android:drawable="@drawable/truck_sim_icon_1796445951744"
         android:gravity="center" />
 </layer-list>

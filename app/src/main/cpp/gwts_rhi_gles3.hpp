@@ -56,6 +56,8 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <deque>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -286,6 +288,13 @@ public:
     bool pushInput(int32_t type, double arg0, double arg1, double arg2, int32_t intArg);
     NativeTelemetrySnapshot readTelemetry() const;
 
+    void stageSplashRgba(std::vector<uint8_t> rgba, int32_t w, int32_t h);
+    void stageFontAtlasRgba(std::vector<uint8_t> rgba, int32_t w, int32_t h, const float* advances96, int32_t advCount);
+    void stageCareerJson(std::string json);
+    void stageAuthState(bool signedIn, std::string uid, std::string displayName, bool hasSave);
+    std::string snapshotCareerJson() const;
+    std::string pollCareerAction();
+
     const ContinentalTerrainWorld& world() const { return world_; }
 
 private:
@@ -406,6 +415,7 @@ private:
     NativeGpuMesh playerRigMesh_;
     NativeGpuMesh wheelMesh_;
     NativeGpuMesh bayMarkerMesh_;
+    NativeGpuMesh showroomHouseMesh_;
     NativeGpuMesh aiTrainLocoMesh_;
     NativeGpuMesh aiTrainCarMesh_;
     NativeGpuMesh fullscreenQuadMesh_;
@@ -487,6 +497,10 @@ private:
     int32_t touchOrbitPointerId_ = -1;
     float touchLastOrbitX_ = 0.0f;
     float touchLastOrbitY_ = 0.0f;
+    float touchOrbitStartX_ = 0.0f;
+    float touchOrbitStartY_ = 0.0f;
+    bool touchOrbitDragged_ = false;
+    double manualOrbitCooldownSec_ = 0.0;
 
     bool turnLeftHeld_ = false;
     int32_t turnLeftPtrId_ = -1;
@@ -501,6 +515,30 @@ private:
     bool showNativeFastTravel_ = false;
     bool showNativeEnvPanel_ = false;
     bool showNativeSettings_ = false;
+    bool showDevToolbarInHud_ = false;
+    int32_t settingsTab_ = 0; // 0=CTRL, 1=GFX, 2=WORLD, 3=CLOUD
+    bool confirmResetArmed_ = false;
+    CareerScreenMode europeMapReturnMode_ = CareerScreenMode::HOME_HUB;
+
+    mutable std::mutex careerSyncMutex_;
+    std::vector<uint8_t> pendingSplashRgba_;
+    int32_t pendingSplashW_ = 0;
+    int32_t pendingSplashH_ = 0;
+    bool hasPendingSplash_ = false;
+    std::vector<uint8_t> pendingFontAtlasRgba_;
+    int32_t pendingFontAtlasW_ = 0;
+    int32_t pendingFontAtlasH_ = 0;
+    std::array<float, 96> pendingFontAdvance_{};
+    bool hasPendingFontAtlas_ = false;
+    std::string pendingCareerJson_;
+    bool hasPendingCareerJson_ = false;
+    bool pendingAuthDirty_ = false;
+    bool pendingSignedIn_ = false;
+    bool pendingHasSave_ = false;
+    std::string pendingUid_;
+    std::string pendingDisplayName_;
+    std::string cachedCareerJson_;
+    std::deque<std::string> outgoingCareerActions_;
 
     void buildPropUnitMeshes();
     void rebuildPlayerVehicleMesh(FleetVehicleClass cls);
@@ -531,7 +569,14 @@ private:
     void handleTouchDown(int32_t pointerId, float x, float y);
     void handleTouchMove(int32_t pointerId, float x, float y);
     void handleTouchUp(int32_t pointerId, float x, float y);
+    bool handleSettingsPanelTouch(float x, float y);
+    void renderSettingsModalOverlay();
     void renderNativeSlateHud();
+    void enqueueCareerAction(const std::string& action);
+    void enqueueCareerSave();
+    void refreshCareerJsonCache();
+    void spawnInWorldAtCity(int32_t cityIdx, FleetVehicleClass cls);
+    void syncShowroomIndexToClass(FleetVehicleClass cls);
     void publishTelemetry(float physMs, float cullMs, float renderCpuMs, float streamMs, float totalMs, int32_t draws, int32_t tris);
     static const char* resolveRegionName(double x, double z, bool inTunnel, bool onBridge);
     static const char* fleetClassShortName(FleetVehicleClass cls);

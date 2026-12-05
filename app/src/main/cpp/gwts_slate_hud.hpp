@@ -11,8 +11,14 @@ struct NativeSlateVertex {
     float x, y;
     float u, v;
     float r, g, b, a;
-    float mode;              // 0.0 = solid rect, 1.0 = circle/ring, 2.0 = textured glyph
+    float mode;              // 0.0 = solid rect, 1.0 = circle/ring, 2.0 = SDF glyph, 3.0 = RGBA splash, 4.0 = AA font atlas
     float innerRadiusRatio;  // inner/outer radius ratio for rings
+};
+
+struct SlateDrawRun {
+    GLuint texId = 0;
+    int32_t offset = 0;
+    int32_t count = 0;
 };
 
 struct HudRect {
@@ -59,7 +65,7 @@ struct SlateHudLayout {
     HudRect statsBtn;
     HudRect mapBtn;
 
-    // Top-Left Fleet / Climb-In / Door strip
+    // Top-Left Fleet / Climb-In / Door strip (positioned cleanly beside Career Home button)
     HudRect fleetSwitchBtn;
     HudRect enterExitBtn;
     HudRect doorToggleBtn;
@@ -79,15 +85,20 @@ struct SlateHudLayout {
     HudRect envGradeMinusBtn[4];
     HudRect envGradePlusBtn[4];
 
-    // Phase 06 Controls & Steering Settings Modal (centered unobstructed canvas)
+    // Phase 06 Tabbed ETS2 Settings Modal (CTRL / GFX / WORLD / CLOUD)
     HudRect settingsPanel;
+    HudRect settingsCloseBtn;
+    HudRect settingsTabBtn[4];
     HudRect settingsSteerTiltBtn;
     HudRect settingsSteerBtnsBtn;
     HudRect settingsSteerJoyBtn;
     HudRect settingsPedalSwapBtn;
     HudRect settingsInvertYBtn;
-    HudRect settingsMinusBtn[4]; // Sens, NonLin, Deadzone, AutoCenter
+    HudRect settingsMinusBtn[4]; // Sens, NonLin, Deadzone, AutoCenter (shared row bounds across GFX/WORLD tabs)
     HudRect settingsPlusBtn[4];
+    HudRect settingsCloudSignInBtn;
+    HudRect settingsCloudSyncBtn;
+    HudRect settingsResetBtn;
 
     // Active Steering Zone (Joystick OR Left/Right Buttons OR Tilt Calibration Bar)
     float stickRestX = 240.0f;
@@ -129,7 +140,24 @@ public:
     void release();
     void begin(int32_t viewportW, int32_t viewportH);
 
+    void uploadSplashTextureRgba(const uint8_t* rgba, int32_t width, int32_t height);
+    bool hasSplashTexture() const { return splashTexId_ != 0 && splashW_ > 0 && splashH_ > 0; }
+    int32_t splashWidth() const { return splashW_; }
+    int32_t splashHeight() const { return splashH_; }
+    void addSplashQuad(float x, float y, float w, float h,
+                       float u0, float v0, float u1, float v1,
+                       float r = 1.0f, float g = 1.0f, float b = 1.0f, float a = 1.0f);
+
+    void uploadCustomFontAtlasRgba(const uint8_t* rgba, int32_t width, int32_t height,
+                                   const float* advances95, float capHeightRatio = 31.0f / 64.0f,
+                                   float padLeftRatio = 8.0f / 64.0f, float padTopRatio = 15.0f / 64.0f);
+    bool hasCustomFontAtlas() const { return customFontTexId_ != 0; }
+    float measureTextWidth(float charHeightPx, const char* text) const;
+
     void addRect(float x, float y, float w, float h, float r, float g, float b, float a);
+    void addGradientRect(float x, float y, float w, float h,
+                         float rL, float gL, float bL, float aL,
+                         float rR, float gR, float bR, float aR, bool vertical = false);
     void addTri(float x0, float y0, float x1, float y1, float x2, float y2, float r, float g, float b, float a);
     void addRoundedRect(float x, float y, float w, float h, float cornerRadius, float r, float g, float b, float a);
     void addRoundedRectOutline(float x, float y, float w, float h, float cornerRadius, float thickness, float r, float g, float b, float a);
@@ -150,13 +178,22 @@ private:
     GLuint vaoId_ = 0;
     GLuint vboId_ = 0;
     GLuint fontTexId_ = 0;
+    GLuint customFontTexId_ = 0;
+    float customAdvances_[95]{};
+    float customCapRatio_ = 31.0f / 64.0f;
+    float customPadLeftRatio_ = 8.0f / 64.0f;
+    float customPadTopRatio_ = 15.0f / 64.0f;
+    GLuint splashTexId_ = 0;
+    int32_t splashW_ = 0;
+    int32_t splashH_ = 0;
     int32_t viewportW_ = 1920;
     int32_t viewportH_ = 1080;
     std::vector<NativeSlateVertex> vertices_;
+    std::vector<SlateDrawRun> drawRuns_;
 
     void createFontAtlasTexture();
-    void pushTri(const NativeSlateVertex& v0, const NativeSlateVertex& v1, const NativeSlateVertex& v2);
-    void pushQuad(const NativeSlateVertex& v0, const NativeSlateVertex& v1, const NativeSlateVertex& v2, const NativeSlateVertex& v3);
+    void pushTri(const NativeSlateVertex& v0, const NativeSlateVertex& v1, const NativeSlateVertex& v2, GLuint texId = 0);
+    void pushQuad(const NativeSlateVertex& v0, const NativeSlateVertex& v1, const NativeSlateVertex& v2, const NativeSlateVertex& v3, GLuint texId = 0);
 };
 
 } // namespace gwts

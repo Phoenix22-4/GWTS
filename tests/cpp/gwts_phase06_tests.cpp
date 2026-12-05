@@ -2,6 +2,7 @@
 #include "gwts_entry_exit.hpp"
 #include "gwts_input_context.hpp"
 #include "gwts_slate_hud.hpp"
+#include "gwts_career.hpp"
 #include "gwts_class_truck.hpp"
 #include "gwts_class_van.hpp"
 #include "gwts_class_car.hpp"
@@ -600,6 +601,9 @@ void testInputMapperAndSlateHudLayout() {
                     l.settingsSteerTiltBtn, l.settingsSteerBtnsBtn, l.settingsSteerJoyBtn,
                     l.settingsPedalSwapBtn, l.settingsInvertYBtn
                 };
+                for (int t = 0; t < 4; ++t) {
+                    modalRects.push_back(l.settingsTabBtn[t]);
+                }
                 for (int r = 0; r < 4; ++r) {
                     modalRects.push_back(l.settingsMinusBtn[r]);
                     modalRects.push_back(l.settingsPlusBtn[r]);
@@ -611,9 +615,200 @@ void testInputMapperAndSlateHudLayout() {
                         assert(!modalRects[i].overlaps(modalRects[j], 0.5f));
                     }
                 }
+
+                // Cloud tab action buttons strictly contained inside settingsPanel and non-overlapping with tabs or each other
+                std::vector<HudRect> cloudRects = {
+                    l.settingsCloseBtn,
+                    l.settingsTabBtn[0], l.settingsTabBtn[1], l.settingsTabBtn[2], l.settingsTabBtn[3],
+                    l.settingsCloudSignInBtn, l.settingsCloudSyncBtn, l.settingsResetBtn
+                };
+                for (size_t i = 0; i < cloudRects.size(); ++i) {
+                    assert(l.settingsPanel.contains(cloudRects[i].x + 1.0f, cloudRects[i].y + 1.0f));
+                    assert(l.settingsPanel.contains(cloudRects[i].x + cloudRects[i].w - 1.0f, cloudRects[i].y + cloudRects[i].h - 1.0f));
+                    for (size_t j = i + 1; j < cloudRects.size(); ++j) {
+                        assert(!cloudRects[i].overlaps(cloudRects[j], 0.5f));
+                    }
+                }
+
+                // Career HUD Home Hub, 29-key QWERTY, showroomQuickBtn non-overlap & Europe Map rects
+                const CareerHudRects cr = GwtsCareerSystem::computeLayout(l);
+                assert(cr.homeHubGoogleBtn.w > 40.0f && cr.homeHubGoogleBtn.h >= 24.0f);
+                assert(cr.homeHubDriveBtn.w > 40.0f && cr.homeHubDriveBtn.h >= 30.0f);
+                assert(!cr.homeHubGoogleBtn.overlaps(cr.homeHubDriveBtn, 1.0f));
+                assert(!cr.showroomQuickBtn.overlaps(l.fleetSwitchBtn, 1.0f));
+                for (int k = 0; k < 29; ++k) {
+                    assert(cr.companyPanel.contains(cr.companyKeyBtn[k].x + 0.5f, cr.companyKeyBtn[k].y + 0.5f));
+                    assert(cr.companyPanel.contains(cr.companyKeyBtn[k].x + cr.companyKeyBtn[k].w - 0.5f,
+                                                    cr.companyKeyBtn[k].y + cr.companyKeyBtn[k].h - 0.5f));
+                    assert(!cr.companyKeyBtn[k].overlaps(cr.setupBackBtn, 0.5f));
+                    assert(!cr.companyKeyBtn[k].overlaps(cr.setupNextBtn, 0.5f));
+                }
+                for (int c = 0; c < GwtsCareerSystem::kEuropeCityCount; ++c) {
+                    assert(cr.europeMapCityBtn[c].w >= 40.0f && cr.europeMapCityBtn[c].h >= 40.0f);
+                }
             }
         }
     }
+}
+
+// Task 06.12: Career Ground-Only Showroom Filtering, Cloud Save JSON Round-Trip & Reset
+void testCareerShowroomCloudSaveAndTabbedSettings() {
+    GwtsCareerSystem career;
+    assert(career.screenMode == CareerScreenMode::SPLASH_HOME);
+    assert(GwtsCareerSystem::europeCities().size() == 11);
+
+    // 1. Ground-only ALL_ROAD tab excludes FERRY_SHIP & AIRPLANE; AIR_SEA contains only those 2
+    career.setShowroomFilter(ShowroomFilterTab::ALL_ROAD);
+    const auto roadIdx = career.filteredShowroomIndices();
+    assert(roadIdx.size() == 6);
+    for (int32_t idx : roadIdx) {
+        const FleetVehicleClass cls = career.catalog()[idx].vehicleClass;
+        assert(cls != FleetVehicleClass::FERRY_SHIP && cls != FleetVehicleClass::AIRPLANE);
+    }
+
+    const int32_t startShowroom = career.showroomIndex;
+    for (size_t k = 0; k < roadIdx.size(); ++k) {
+        career.cycleShowroom(1);
+        const FleetVehicleClass cls = career.catalog()[career.showroomIndex].vehicleClass;
+        assert(cls != FleetVehicleClass::FERRY_SHIP && cls != FleetVehicleClass::AIRPLANE);
+    }
+    assert(career.showroomIndex == startShowroom);
+
+    career.setShowroomFilter(ShowroomFilterTab::AIR_SEA);
+    const auto airSeaIdx = career.filteredShowroomIndices();
+    assert(airSeaIdx.size() == 2);
+    for (int32_t idx : airSeaIdx) {
+        const FleetVehicleClass cls = career.catalog()[idx].vehicleClass;
+        assert(cls == FleetVehicleClass::FERRY_SHIP || cls == FleetVehicleClass::AIRPLANE);
+    }
+
+    // 2. Cloud save JSON round-trip
+    career.companyFounded = true;
+    career.driverName = "MARCUS VANE";
+    career.driverAge = 34;
+    career.driverCountry = "POLAND";
+    career.hiringCompany = "VISTULA HAULAGE";
+    career.companyName = "NORDIC EXPRESS";
+    career.startingCityIndex = 9; // WARSAW EAST
+    career.selectedEmblemId = 7;
+    career.balanceEur = 245600;
+    career.xp = 1380;
+    career.level = 3;
+    career.jobsCompleted = 4;
+    career.markVehicleOwned(FleetVehicleClass::SEMI_TRUCK);
+    career.markVehicleOwned(FleetVehicleClass::DELIVERY_VAN);
+
+    const std::string savedJson = career.toSaveJson(
+        5600.25, 42.50, -1800.75, 135.5,
+        static_cast<int32_t>(FleetVehicleClass::SEMI_TRUCK),
+        static_cast<int32_t>(SteeringInputMode::TILT),
+        true, true, 1.35, 2, 1, 3
+    );
+
+    GwtsCareerSystem restored;
+    double wx = 0.0, wy = 0.0, wz = 0.0, yawDeg = 0.0, steerSens = 1.0;
+    int32_t activeCls = -1, steerMode = 0, fpsMode = 0, camPass = 0, weatherPreset = 0;
+    bool pedalSwap = false, invertY = false;
+    assert(restored.applySaveJson(savedJson, wx, wy, wz, yawDeg,
+                                  activeCls, steerMode, pedalSwap, invertY, steerSens,
+                                  fpsMode, camPass, weatherPreset));
+
+    assert(restored.companyFounded);
+    assert(restored.driverName == "MARCUS VANE");
+    assert(restored.driverAge == 34);
+    assert(restored.driverCountry == "POLAND");
+    assert(restored.companyName == "NORDIC EXPRESS");
+    assert(restored.startingCityIndex == 9);
+    assert(restored.selectedEmblemId == 7);
+    assert(restored.balanceEur == 245600);
+    assert(restored.xp == 1380);
+    assert(restored.level == 3);
+    assert(restored.jobsCompleted == 4);
+    assert(restored.isVehicleOwned(FleetVehicleClass::SEMI_TRUCK));
+    assert(restored.isVehicleOwned(FleetVehicleClass::DELIVERY_VAN));
+    assert(!restored.isVehicleOwned(FleetVehicleClass::AIRPLANE));
+    assert(std::abs(wx - 5600.25) < 0.01 && std::abs(wy - 42.50) < 0.01 && std::abs(wz - (-1800.75)) < 0.01);
+    assert(std::abs(yawDeg - 135.5) < 0.1);
+    assert(activeCls == static_cast<int32_t>(FleetVehicleClass::SEMI_TRUCK));
+    assert(steerMode == static_cast<int32_t>(SteeringInputMode::TILT));
+    assert(pedalSwap && invertY);
+    assert(std::abs(steerSens - 1.35) < 0.01);
+    assert(fpsMode == 2 && camPass == 1 && weatherPreset == 3);
+
+    // 3. Facility-tagged job offers generate dynamically for current starting city
+    restored.startingCityIndex = 2; // LONDON DOCKS
+    restored.generateOffers();
+    assert(restored.jobOffers().size() == 5);
+    for (const auto& job : restored.jobOffers()) {
+        assert(std::string(job.originName) == "LONDON DOCKS");
+        assert(std::string(job.destinationName) != "LONDON DOCKS");
+        assert(job.facilityKind != nullptr && job.facilityKind[0] != '\0');
+        assert(job.distanceKm >= 1.8f && job.payoutEur > 7500);
+    }
+
+    // 4. Reset Progress wipes founded company & owned vehicles cleanly
+    restored.resetProgress();
+    assert(!restored.companyFounded);
+    assert(restored.balanceEur == 180000);
+    assert(restored.ownedMask == 0);
+    assert(restored.startingCityIndex == GwtsCareerSystem::kDefaultCityIndex);
+    assert(restored.screenMode == CareerScreenMode::SPLASH_HOME);
+}
+
+// Tasks 06.06 & 06.07: All 11 Pan-European City Hubs dry/paved + Zero-Float/Zero-Sink Slope Wheel Grounding
+void testEuropeanHubSpawnsAndSlopeGrounding() {
+    ContinentalTerrainWorld world;
+    world.buildNetworks();
+
+    // Verify all 11 Pan-European hubs spawn on dry paved road corridors above water
+    const auto& cities = GwtsCareerSystem::europeCities();
+    for (int i = 0; i < GwtsCareerSystem::kEuropeCityCount; ++i) {
+        const auto& c = cities[i];
+        GroundHit gh{};
+        world.sampleGroundSurface(c.worldX, c.worldZ, 1200.0, GroundLayerMask::ALL_SOLID, gh);
+        assert(gh.hit);
+        assert(gh.waterDepthM <= 0.01f);
+        assert(gh.surfaceType == SurfaceType::ASPHALT_DRY || gh.surfaceType == SurfaceType::CONCRETE || gh.surfaceType == SurfaceType::COBBLESTONE);
+        assert(gh.hitY > 2.0);
+    }
+
+    // Verify tireBottomY kisses sloped asphalt road surface without floating or sinking on an inclined bridge ramp
+    // Metro West Viaduct approach ramp climbs smoothly along +X around (-1450, 200)
+    GroundHit rampGh{};
+    world.sampleGroundSurface(-1450.0, 200.0, 250.0, GroundLayerMask::ALL_SOLID, rampGh);
+    assert(rampGh.hit);
+
+    RigidBody truckBody;
+    truckBody.configureBoxMass(18500.0, {4.4, 1.45, 1.25});
+    truckBody.pos = {-1450.0, rampGh.hitY + 1.45, 200.0};
+    truckBody.orientation = Quatd::identity();
+
+    VehicleSuspensionSystem susp;
+    susp.configureSemiTruck4x2(18500.0);
+    for (int step = 0; step < 240; ++step) {
+        truckBody.forceAccum = {};
+        truckBody.torqueAccum = {};
+        susp.update(truckBody, world, 1.0 / 60.0, 0.0f, true);
+        truckBody.vel.y += (truckBody.forceAccum.y * truckBody.invMass - RigidBodyWorld::kGravityMps2) * (1.0 / 60.0);
+        truckBody.vel.y *= 0.92;
+        truckBody.pos.y += truckBody.vel.y * (1.0 / 60.0);
+
+        double invI[9];
+        truckBody.computeWorldInvInertia(invI);
+        truckBody.angVel.z += (invI[6] * truckBody.torqueAccum.x + invI[7] * truckBody.torqueAccum.y + invI[8] * truckBody.torqueAccum.z) * (1.0 / 60.0);
+        truckBody.angVel.z *= 0.90;
+        const Quatd dq = Quatd::fromYawPitchRoll(0.0, 0.0, truckBody.angVel.z * (1.0 / 60.0));
+        truckBody.orientation = (truckBody.orientation * dq).normalized();
+    }
+
+    int groundedCount = 0;
+    for (const auto& ws : susp.states) {
+        if (ws.inContact) {
+            groundedCount++;
+            assert(std::abs(ws.tireBottomY - ws.groundHitY) <= 0.003);
+        }
+    }
+    assert(groundedCount >= 4);
 }
 
 } // namespace
@@ -651,6 +846,12 @@ int main() {
 
     testInputMapperAndSlateHudLayout();
     std::printf("[PASS] Task 06.11: InputMapper TILT/BTN/JOY, strict pedal isolation, swap & 0 HUD overlaps\n");
+
+    testCareerShowroomCloudSaveAndTabbedSettings();
+    std::printf("[PASS] Task 06.12: Ground-only showroom filter, Cloud JSON round-trip, tabbed Settings & Home Hub rects\n");
+
+    testEuropeanHubSpawnsAndSlopeGrounding();
+    std::printf("[PASS] Task 06.06/06.07: 11 dry/paved European city hubs & exact sloped-ramp wheel grounding\n");
 
     std::printf("ALL PHASE 06 MULTI-MODAL FLEET & INPUT TESTS PASSED!\n");
     return 0;

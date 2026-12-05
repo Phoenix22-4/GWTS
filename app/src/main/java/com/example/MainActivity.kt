@@ -13,8 +13,10 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
 import com.example.gwts.bridge.EngineBridge
 import com.example.gwts.bridge.InputActionType
+import com.example.gwts.career.CareerCloudBridge
 import com.example.gwts.render.GwtsSurfaceView
 import kotlin.math.atan2
 
@@ -22,6 +24,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private val bridge: EngineBridge by lazy { EngineBridge() }
     private var glSurfaceView: GwtsSurfaceView? = null
+    private var cloudBridge: CareerCloudBridge? = null
     private var sensorManager: SensorManager? = null
     private var tiltSensor: Sensor? = null
     private val rotationMatrix = FloatArray(9)
@@ -44,6 +47,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             contentDescription = "GWTS 3D Viewport"
         }
         glSurfaceView = surfaceView
+
+        cloudBridge = CareerCloudBridge(
+            activity = this,
+            scope = lifecycleScope,
+            rendererHandleProvider = { glSurfaceView?.rendererHandle() ?: 0L }
+        ).also { cb ->
+            bridge.actionListener = { action -> cb.handleNativeAction(action) }
+            cb.initializeAsync()
+        }
 
         val density = resources.displayMetrics.density.toDouble()
         ViewCompat.setOnApplyWindowInsetsListener(surfaceView) { _, insets ->
@@ -109,6 +121,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
     override fun onPause() {
+        cloudBridge?.saveOnPause()
         sensorManager?.unregisterListener(this)
         glSurfaceView?.onPause()
         super.onPause()
@@ -123,6 +136,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     override fun onDestroy() {
+        bridge.actionListener = null
         glSurfaceView?.release()
         glSurfaceView = null
         super.onDestroy()

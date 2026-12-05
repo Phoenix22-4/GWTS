@@ -7,8 +7,7 @@ namespace gwts {
 
 namespace {
 
-// Crisp public-domain style 8x8 monochrome bitmap font for ASCII 32..126
-// Bit 7 (0x80) = leftmost pixel, Bit 0 (0x01) = rightmost pixel, row 0 = top.
+// Crisp 8x8 SDF fallback font for ASCII 32..126 when custom Android font atlas hasn't uploaded yet (or headless C++ tests)
 static const uint8_t kFont8x8[95][8] = {
     {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00}, // ' ' (32)
     {0x18,0x18,0x18,0x18,0x18,0x00,0x18,0x00}, // '!' (33)
@@ -139,107 +138,112 @@ SlateHudLayout SlateHudLayout::compute(float viewportW, float viewportH, float d
     const float mR = l.vpW - l.safeRight - dp(12.0f);
     const float mB = l.vpH - l.safeBottom - dp(10.0f);
     const float usableW = std::max(dp(300.0f), mR - mL);
+    const float usableH = std::max(dp(200.0f), mB - mT);
 
     const float btnH = dp(48.0f);
-    const float gap = dp(5.0f);
-    const float topBtnW = dp(48.0f);
+    const float gap = dp(4.5f);
+    const float topBtnW = dp(46.0f);
     const float totalBtnsW = topBtnW * 7.0f + gap * 6.0f;
 
-    const float badgeW = dp(194.0f);
-    const float badgeH = dp(54.0f);
-    const float compassW = dp(114.0f);
+    const float badgeW = dp(224.0f);
+    const float badgeH = dp(56.0f);
+    const float compassW = dp(112.0f);
     const float compassH = dp(44.0f);
 
-    l.topLeftBadge = {mL, mT, std::min(badgeW, usableW * 0.48f), badgeH};
+    l.topLeftBadge = {mL, mT, std::min(badgeW, usableW * 0.46f), badgeH};
 
     const bool wideTopBar = usableW >= (badgeW + compassW + totalBtnsW + dp(16.0f));
     const float btnRowY = wideTopBar ? mT : (mT + badgeH + dp(6.0f));
 
-    // Top-Right Action Strip (7 icon buttons >= 48dp tall)
+    // Top-Right Action Strip: Game-first order from right edge (Map, Settings, Pause, then optional Dev buttons)
+    // so hiding Dev buttons keeps Map | Settings | Pause tightly grouped in the top-right corner!
     float bx = mR;
     bx -= topBtnW;          l.mapBtn      = {bx, btnRowY, topBtnW, btnH};
+    bx -= (topBtnW + gap);  l.settingsBtn = {bx, btnRowY, topBtnW, btnH};
+    bx -= (topBtnW + gap);  l.pauseBtn    = {bx, btnRowY, topBtnW, btnH};
     bx -= (topBtnW + gap);  l.statsBtn    = {bx, btnRowY, topBtnW, btnH};
     bx -= (topBtnW + gap);  l.envBtn      = {bx, btnRowY, topBtnW, btnH};
-    bx -= (topBtnW + gap);  l.settingsBtn = {bx, btnRowY, topBtnW, btnH};
     bx -= (topBtnW + gap);  l.camBtn      = {bx, btnRowY, topBtnW, btnH};
     bx -= (topBtnW + gap);  l.fpsBtn      = {bx, btnRowY, topBtnW, btnH};
-    bx -= (topBtnW + gap);  l.pauseBtn    = {bx, btnRowY, topBtnW, btnH};
 
     if (wideTopBar) {
         const float minCx = l.topLeftBadge.x + l.topLeftBadge.w + dp(8.0f);
-        const float maxCx = l.pauseBtn.x - dp(8.0f) - compassW;
+        const float maxCx = l.fpsBtn.x - dp(8.0f) - compassW;
         const float centeredX = mL + (usableW - compassW) * 0.5f;
         const float compX = std::clamp(centeredX, minCx, std::max(minCx, maxCx));
         l.compassTape = {compX, mT, compassW, compassH};
     } else {
-        const float remW = std::max(dp(92.0f), usableW - l.topLeftBadge.w - dp(8.0f));
+        const float remW = std::min(dp(180.0f), std::max(dp(92.0f), usableW - l.topLeftBadge.w - dp(8.0f)));
         l.compassTape = {l.topLeftBadge.x + l.topLeftBadge.w + dp(8.0f), mT, remW, compassH};
     }
 
-    // Upper-left Fleet / Climb-In / Door action row (sits cleanly below topLeftBadge)
-    const float fleetRowY = wideTopBar ? (mT + badgeH + dp(8.0f)) : (btnRowY + btnH + dp(8.0f));
-    const float fGap = dp(6.0f);
-    l.fleetSwitchBtn = {mL, fleetRowY, dp(104.0f), dp(48.0f)};
-    l.enterExitBtn   = {l.fleetSwitchBtn.x + l.fleetSwitchBtn.w + fGap, fleetRowY, dp(56.0f), dp(48.0f)};
+    // Upper-left second row: Career Home Hub badge sits at [mL .. mL + dp(110)],
+    // followed seamlessly by Fleet Switcher / Enter-Exit / Door Toggle with ZERO overlap!
+    const float fleetRowY = wideTopBar ? (mT + badgeH + dp(8.0f)) : (btnRowY + btnH + dp(6.0f));
+    const float fGap = dp(5.0f);
+    const float fleetStartX = mL + dp(116.0f);
+    l.fleetSwitchBtn = {fleetStartX, fleetRowY, dp(90.0f), dp(48.0f)};
+    l.enterExitBtn   = {l.fleetSwitchBtn.x + l.fleetSwitchBtn.w + fGap, fleetRowY, dp(54.0f), dp(48.0f)};
     l.doorToggleBtn  = {l.enterExitBtn.x + l.enterExitBtn.w + fGap, fleetRowY, dp(52.0f), dp(48.0f)};
 
     // Bottom Steering vs Pedal sides (swaps cleanly when pedalSwapLeftRight == true)
-    const float pedalW = dp(62.0f);
-    const float accelH = dp(82.0f);
-    const float brakeH = dp(72.0f);
-    const float gearW  = dp(54.0f);
-    const float auxW   = dp(54.0f);
+    const float pedalW = dp(64.0f);
+    const float accelH = dp(94.0f);
+    const float brakeH = dp(78.0f);
+    const float gearW  = dp(52.0f);
+    const float gearH  = dp(78.0f);
+    const float auxW   = dp(52.0f);
     const float auxH   = dp(48.0f);
-    const float cGap   = dp(8.0f);
+    const float cGap   = dp(7.0f);
 
     if (!pedalSwapLeftRight) {
         // Pedals on Right, Steering on Left
         l.accelPedalBtn = {mR - pedalW, mB - accelH, pedalW, accelH};
         l.brakePedalBtn = {l.accelPedalBtn.x - cGap - pedalW, mB - brakeH, pedalW, brakeH};
-        l.gearBtn       = {l.brakePedalBtn.x - cGap - gearW, mB - dp(54.0f), gearW, dp(52.0f)};
+        l.gearBtn       = {l.brakePedalBtn.x - cGap - gearW, mB - gearH, gearW, gearH};
 
-        const float auxY = l.accelPedalBtn.y - cGap - auxH;
+        const float auxY = l.accelPedalBtn.y - dp(8.0f) - auxH;
         l.parkingBrakeBtn = {mR - auxW, auxY, auxW, auxH};
         l.retarderBtn     = {l.parkingBrakeBtn.x - cGap - auxW, auxY, auxW, auxH};
         l.auxContextBtn1  = {l.retarderBtn.x - cGap - auxW, auxY, auxW, auxH};
         l.zoomBtn         = {l.auxContextBtn1.x - cGap - dp(50.0f), auxY, dp(50.0f), auxH};
 
-        l.stickOuterRadius  = dp(72.0f);
-        l.stickKnobRadius   = dp(32.0f);
-        l.stickTravelRadius = dp(58.0f);
-        l.stickRestX = mL + l.stickOuterRadius + dp(10.0f);
+        l.stickOuterRadius  = dp(68.0f);
+        l.stickKnobRadius   = dp(30.0f);
+        l.stickTravelRadius = dp(54.0f);
+        l.stickRestX = mL + l.stickOuterRadius + dp(8.0f);
         l.stickRestY = mB - l.stickOuterRadius - dp(6.0f);
         l.stickCaptureMinX = mL;
-        l.stickCaptureMaxX = std::min(l.gearBtn.x - dp(14.0f), mL + dp(256.0f));
+        l.stickCaptureMaxX = std::min(l.gearBtn.x - dp(12.0f), mL + dp(248.0f));
 
-        const float sbW = dp(66.0f), sbH = dp(62.0f);
-        l.steerLeftBtn  = {mL + dp(4.0f), mB - sbH - dp(8.0f), sbW, sbH};
-        l.steerRightBtn = {l.steerLeftBtn.x + sbW + dp(12.0f), mB - sbH - dp(8.0f), sbW, sbH};
-        l.tiltCalibBtn  = {mL + dp(4.0f), mB - dp(52.0f) - dp(8.0f), dp(136.0f), dp(52.0f)};
+        const float sbW = dp(74.0f), sbH = dp(68.0f);
+        l.steerLeftBtn  = {mL + dp(4.0f), mB - sbH - dp(4.0f), sbW, sbH};
+        l.steerRightBtn = {l.steerLeftBtn.x + sbW + dp(10.0f), mB - sbH - dp(4.0f), sbW, sbH};
+        l.tiltCalibBtn  = {mL + dp(4.0f), mB - dp(54.0f) - dp(6.0f), dp(148.0f), dp(54.0f)};
     } else {
         // Swapped: Pedals on Left, Steering on Right
         l.brakePedalBtn = {mL, mB - brakeH, pedalW, brakeH};
         l.accelPedalBtn = {l.brakePedalBtn.x + pedalW + cGap, mB - accelH, pedalW, accelH};
-        l.gearBtn       = {l.accelPedalBtn.x + pedalW + cGap, mB - dp(54.0f), gearW, dp(52.0f)};
+        l.gearBtn       = {l.accelPedalBtn.x + pedalW + cGap, mB - gearH, gearW, gearH};
 
-        const float auxY = l.accelPedalBtn.y - cGap - auxH;
+        const float auxY = l.accelPedalBtn.y - dp(8.0f) - auxH;
         l.parkingBrakeBtn = {mL, auxY, auxW, auxH};
         l.retarderBtn     = {l.parkingBrakeBtn.x + auxW + cGap, auxY, auxW, auxH};
         l.auxContextBtn1  = {l.retarderBtn.x + auxW + cGap, auxY, auxW, auxH};
         l.zoomBtn         = {l.auxContextBtn1.x + auxW + cGap, auxY, dp(50.0f), auxH};
 
-        l.stickOuterRadius  = dp(72.0f);
-        l.stickKnobRadius   = dp(32.0f);
-        l.stickTravelRadius = dp(58.0f);
-        l.stickRestX = mR - l.stickOuterRadius - dp(10.0f);
+        l.stickOuterRadius  = dp(68.0f);
+        l.stickKnobRadius   = dp(30.0f);
+        l.stickTravelRadius = dp(54.0f);
+        l.stickRestX = mR - l.stickOuterRadius - dp(8.0f);
         l.stickRestY = mB - l.stickOuterRadius - dp(6.0f);
-        l.stickCaptureMinX = std::max(l.gearBtn.x + l.gearBtn.w + dp(14.0f), mR - dp(256.0f));
+        l.stickCaptureMinX = std::max(l.gearBtn.x + l.gearBtn.w + dp(12.0f), mR - dp(248.0f));
         l.stickCaptureMaxX = mR;
 
-        const float sbW = dp(66.0f), sbH = dp(62.0f);
-        l.steerRightBtn = {mR - dp(4.0f) - sbW, mB - sbH - dp(8.0f), sbW, sbH};
-        l.steerLeftBtn  = {l.steerRightBtn.x - dp(12.0f) - sbW, mB - sbH - dp(8.0f), sbW, sbH};
-        l.tiltCalibBtn  = {mR - dp(4.0f) - dp(136.0f), mB - dp(52.0f) - dp(8.0f), dp(136.0f), dp(52.0f)};
+        const float sbW = dp(74.0f), sbH = dp(68.0f);
+        l.steerRightBtn = {mR - dp(4.0f) - sbW, mB - sbH - dp(4.0f), sbW, sbH};
+        l.steerLeftBtn  = {l.steerRightBtn.x - dp(10.0f) - sbW, mB - sbH - dp(4.0f), sbW, sbH};
+        l.tiltCalibBtn  = {mR - dp(4.0f) - dp(148.0f), mB - dp(54.0f) - dp(6.0f), dp(148.0f), dp(54.0f)};
     }
 
     const float towW = std::min(dp(236.0f), usableW * 0.65f);
@@ -248,8 +252,8 @@ SlateHudLayout SlateHudLayout::compute(float viewportW, float viewportH, float d
 
     // Profiler card below top-left fleet row
     const float profTop = fleetRowY + dp(54.0f);
-    const float profW = std::min(dp(304.0f), usableW);
-    const float profH = std::min(dp(210.0f), std::max(dp(130.0f), mB - profTop - dp(16.0f)));
+    const float profW = std::min(dp(308.0f), usableW);
+    const float profH = std::min(dp(210.0f), std::max(dp(120.0f), mB - profTop - dp(16.0f)));
     l.profilerCard = {mL, profTop, profW, profH};
 
     // Fast travel drawer below action strip
@@ -257,9 +261,9 @@ SlateHudLayout SlateHudLayout::compute(float viewportW, float viewportH, float d
     const float ftW = std::min(dp(248.0f), usableW);
     const float ftX = mR - ftW;
     const float ftCtrlLimitY = l.parkingBrakeBtn.y - dp(8.0f);
-    const float availH = std::max(dp(190.0f), ftCtrlLimitY - ftTop);
-    const float rowStride = std::min(dp(46.0f), availH / static_cast<float>(kFastTravelCount));
-    const float rowH = std::max(dp(26.0f), rowStride - dp(4.0f));
+    const float availH = std::max(dp(160.0f), ftCtrlLimitY - ftTop);
+    const float rowStride = std::min(dp(44.0f), availH / static_cast<float>(kFastTravelCount));
+    const float rowH = std::max(dp(22.0f), rowStride - dp(4.0f));
     const float ftH = rowStride * static_cast<float>(kFastTravelCount) + dp(10.0f);
     l.fastTravelPanel = {ftX, ftTop, ftW, ftH};
 
@@ -276,13 +280,13 @@ SlateHudLayout SlateHudLayout::compute(float viewportW, float viewportH, float d
     const float epW = std::min(dp(282.0f), usableW);
     const float epX = mR - epW;
     const float epTop = btnRowY + btnH + dp(8.0f);
-    const float epAvailH = std::max(dp(210.0f), mB - epTop - dp(8.0f));
-    const float epH = std::min(dp(298.0f), epAvailH);
+    const float epAvailH = std::max(dp(190.0f), mB - epTop - dp(8.0f));
+    const float epH = std::min(dp(294.0f), epAvailH);
     l.envPanel = {epX, epTop, epW, epH};
 
     const float pad = dp(8.0f);
     const float rowUnit = (epH - pad * 2.0f) / 7.0f;
-    const float pillH = std::max(dp(26.0f), rowUnit - dp(5.0f));
+    const float pillH = std::max(dp(24.0f), rowUnit - dp(5.0f));
     const float innerW = epW - pad * 2.0f;
     const float halfW = (innerW - dp(6.0f)) * 0.5f;
 
@@ -292,41 +296,61 @@ SlateHudLayout SlateHudLayout::compute(float viewportW, float viewportH, float d
     l.envLightsBtn  = {epX + pad + halfW + dp(6.0f), epTop + pad + rowUnit * 1.0f, halfW, pillH};
     l.envMirrorBtn = {epX + pad, epTop + pad + rowUnit * 2.0f, halfW, pillH};
     l.envWiperBtn  = {epX + pad + halfW + dp(6.0f), epTop + pad + rowUnit * 2.0f, halfW, pillH};
-    const float stepBtnW = dp(38.0f);
+    const float stepBtnW = dp(40.0f);
     for (int g = 0; g < 4; ++g) {
         const float ry = epTop + pad + rowUnit * static_cast<float>(3 + g);
         l.envGradeMinusBtn[g] = {epX + epW - pad - stepBtnW * 2.0f - dp(4.0f), ry, stepBtnW, pillH};
         l.envGradePlusBtn[g]  = {epX + epW - pad - stepBtnW, ry, stepBtnW, pillH};
     }
 
-    // Centered ETS2 Control & Steering Settings Modal (Tilt / Buttons / Joystick + Curves)
-    const float spW = std::min(dp(320.0f), usableW);
+    // Centered ETS2 Tabbed Settings Modal (CTRL / GFX / WORLD / CLOUD) with dedicated Close button
+    const float spW = std::min(dp(452.0f), usableW - dp(16.0f));
+    const float spH = std::min(dp(308.0f), usableH - dp(12.0f));
     const float spX = mL + (usableW - spW) * 0.5f;
-    const float spTop = btnRowY + btnH + dp(8.0f);
-    const float spH = std::min(dp(276.0f), std::max(dp(200.0f), mB - spTop - dp(8.0f)));
+    const float spTop = mT + (usableH - spH) * 0.5f;
     l.settingsPanel = {spX, spTop, spW, spH};
 
-    const float sRowUnit = (spH - pad * 2.0f) / 6.0f;
-    const float sPillH = std::max(dp(28.0f), sRowUnit - dp(5.0f));
-    const float sInnerW = spW - pad * 2.0f;
-    const float thirdW = (sInnerW - dp(10.0f)) / 3.0f;
-    const float sHalfW = (sInnerW - dp(6.0f)) * 0.5f;
+    const float sPad = dp(10.0f);
+    l.settingsCloseBtn = {spX + spW - sPad - dp(36.0f), spTop + sPad, dp(36.0f), dp(26.0f)};
 
-    // Row 0: Steering Mode Selector [TILT] [BUTTONS] [JOYSTICK]
-    l.settingsSteerTiltBtn = {spX + pad, spTop + pad, thirdW, sPillH};
-    l.settingsSteerBtnsBtn = {spX + pad + thirdW + dp(5.0f), spTop + pad, thirdW, sPillH};
-    l.settingsSteerJoyBtn  = {spX + pad + (thirdW + dp(5.0f)) * 2.0f, spTop + pad, thirdW, sPillH};
+    const float tabY = spTop + sPad + dp(30.0f);
+    const float tabH = dp(28.0f);
+    const float sInnerW = spW - sPad * 2.0f;
+    const float quarterW = (sInnerW - dp(15.0f)) / 4.0f;
+    const float thirdW = (sInnerW - dp(12.0f)) / 3.0f;
+    const float sHalfW = (sInnerW - dp(8.0f)) * 0.5f;
 
-    // Row 1: Pedal Side Swap & Invert Y
-    l.settingsPedalSwapBtn = {spX + pad, spTop + pad + sRowUnit, sHalfW, sPillH};
-    l.settingsInvertYBtn   = {spX + pad + sHalfW + dp(6.0f), spTop + pad + sRowUnit, sHalfW, sPillH};
-
-    // Rows 2..5: Sensitivity, Non-Linearity, Deadzone, Auto-Center
-    for (int k = 0; k < 4; ++k) {
-        const float ry = spTop + pad + sRowUnit * static_cast<float>(2 + k);
-        l.settingsMinusBtn[k] = {spX + spW - pad - stepBtnW * 2.0f - dp(4.0f), ry, stepBtnW, sPillH};
-        l.settingsPlusBtn[k]  = {spX + spW - pad - stepBtnW, ry, stepBtnW, sPillH};
+    for (int t = 0; t < 4; ++t) {
+        l.settingsTabBtn[t] = {spX + sPad + static_cast<float>(t) * (quarterW + dp(5.0f)), tabY, quarterW, tabH};
     }
+
+    const float contentTop = tabY + tabH + dp(8.0f);
+    const float contentH = std::max(dp(150.0f), (spTop + spH - sPad) - contentTop);
+    const float sRowUnit = contentH / 6.0f;
+    const float sPillH = std::max(dp(23.0f), sRowUnit - dp(5.0f));
+
+    // Row 0 of content: Steering Mode / FPS / Lights selector
+    l.settingsSteerTiltBtn = {spX + sPad, contentTop, thirdW, sPillH};
+    l.settingsSteerBtnsBtn = {spX + sPad + thirdW + dp(6.0f), contentTop, thirdW, sPillH};
+    l.settingsSteerJoyBtn  = {spX + sPad + (thirdW + dp(6.0f)) * 2.0f, contentTop, thirdW, sPillH};
+
+    // Row 1 of content: Pedal Side Swap / Invert Y (or Mirror / Dev HUD, Wiper / Wind)
+    const float r2Y = contentTop + sRowUnit;
+    l.settingsPedalSwapBtn = {spX + sPad, r2Y, sHalfW, sPillH};
+    l.settingsInvertYBtn   = {spX + sPad + sHalfW + dp(8.0f), r2Y, sHalfW, sPillH};
+
+    // Rows 2..5 of content: Minus / Plus stepper controls
+    for (int k = 0; k < 4; ++k) {
+        const float ry = contentTop + sRowUnit * static_cast<float>(2 + k);
+        l.settingsMinusBtn[k] = {spX + spW - sPad - stepBtnW * 2.0f - dp(5.0f), ry, stepBtnW, sPillH};
+        l.settingsPlusBtn[k]  = {spX + spW - sPad - stepBtnW, ry, stepBtnW, sPillH};
+    }
+
+    // CLOUD tab action buttons cleanly nested below status header
+    const float cBtnH = std::min(dp(38.0f), sRowUnit * 1.25f);
+    l.settingsCloudSignInBtn = {spX + sPad, contentTop + sRowUnit * 1.4f, sInnerW, cBtnH};
+    l.settingsCloudSyncBtn   = {spX + sPad, contentTop + sRowUnit * 3.0f, sInnerW, cBtnH};
+    l.settingsResetBtn       = {spX + sPad, contentTop + sRowUnit * 4.6f, sInnerW, cBtnH};
 
     return l;
 }
@@ -336,6 +360,7 @@ SlateHudLayout SlateHudLayout::compute(float viewportW, float viewportH, float d
 // =========================================================================
 NativeSlateBatcher::NativeSlateBatcher() {
     vertices_.reserve(kMaxVertices);
+    drawRuns_.reserve(128);
 }
 
 NativeSlateBatcher::~NativeSlateBatcher() {
@@ -343,15 +368,14 @@ NativeSlateBatcher::~NativeSlateBatcher() {
 }
 
 void NativeSlateBatcher::createFontAtlasTexture() {
-    // 16 columns x 8 rows of 32x32 SDF cells -> 512 x 256 RGBA8 texture (alpha carries normalized signed distance field)
+    // 16 columns x 8 rows of 32x32 SDF cells -> 512 x 256 RGBA8 fallback texture
     constexpr int kCell = 32;
-    constexpr int kPad = 4; // 24x24 core glyph area (3x3 upsampled from 8x8) with 4px SDF margin
+    constexpr int kPad = 4;
     constexpr int kScale = 3;
     constexpr int kTexW = 16 * kCell; // 512
     constexpr int kTexH = 8 * kCell;  // 256
     std::vector<uint8_t> pixels(kTexW * kTexH * 4, 0);
 
-    bool baseMask[kCell][kCell];
     bool smoothMask[kCell][kCell];
 
     for (int ch = 32; ch <= 126; ++ch) {
@@ -370,13 +394,10 @@ void NativeSlateBatcher::createFontAtlasTexture() {
                 const int lx = x - kPad;
                 const int ly = y - kPad;
                 const bool inCore = (lx >= 0 && lx < 8 * kScale && ly >= 0 && ly < 8 * kScale);
-                const bool on = inCore ? fontBit(lx / kScale, ly / kScale) : false;
-                baseMask[y][x] = on;
-                smoothMask[y][x] = on;
+                smoothMask[y][x] = inCore ? fontBit(lx / kScale, ly / kScale) : false;
             }
         }
 
-        // Anti-staircase diagonal bridging inside each 3x3 glyph subcell
         for (int fy = 0; fy < 8; ++fy) {
             for (int fx = 0; fx < 8; ++fx) {
                 const bool c = fontBit(fx, fy);
@@ -477,26 +498,87 @@ void NativeSlateBatcher::release() {
     if (vaoId_) { glDeleteVertexArrays(1, &vaoId_); vaoId_ = 0; }
     if (vboId_) { glDeleteBuffers(1, &vboId_); vboId_ = 0; }
     if (fontTexId_) { glDeleteTextures(1, &fontTexId_); fontTexId_ = 0; }
+    if (customFontTexId_) { glDeleteTextures(1, &customFontTexId_); customFontTexId_ = 0; }
+    if (splashTexId_) { glDeleteTextures(1, &splashTexId_); splashTexId_ = 0; }
+    splashW_ = splashH_ = 0;
     vertices_.clear();
+    drawRuns_.clear();
 }
 
 void NativeSlateBatcher::begin(int32_t viewportW, int32_t viewportH) {
     viewportW_ = std::max(1, viewportW);
     viewportH_ = std::max(1, viewportH);
     vertices_.clear();
+    drawRuns_.clear();
 }
 
-void NativeSlateBatcher::pushTri(const NativeSlateVertex& v0, const NativeSlateVertex& v1, const NativeSlateVertex& v2) {
+void NativeSlateBatcher::uploadSplashTextureRgba(const uint8_t* rgba, int32_t width, int32_t height) {
+    if (!rgba || width <= 0 || height <= 0) return;
+    if (splashTexId_ == 0) {
+        glGenTextures(1, &splashTexId_);
+    }
+    glBindTexture(GL_TEXTURE_2D, splashTexId_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    splashW_ = width;
+    splashH_ = height;
+}
+
+void NativeSlateBatcher::uploadCustomFontAtlasRgba(const uint8_t* rgba, int32_t width, int32_t height,
+                                                   const float* advances95, float capHeightRatio,
+                                                   float padLeftRatio, float padTopRatio) {
+    if (!rgba || !advances95 || width <= 0 || height <= 0) return;
+    if (customFontTexId_ == 0) {
+        glGenTextures(1, &customFontTexId_);
+    }
+    glBindTexture(GL_TEXTURE_2D, customFontTexId_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    for (int i = 0; i < 95; ++i) {
+        customAdvances_[i] = std::clamp(advances95[i], 0.15f, 1.45f);
+    }
+    customCapRatio_ = std::clamp(capHeightRatio, 0.25f, 0.85f);
+    customPadLeftRatio_ = std::clamp(padLeftRatio, 0.0f, 0.40f);
+    customPadTopRatio_ = std::clamp(padTopRatio, 0.0f, 0.50f);
+}
+
+void NativeSlateBatcher::addSplashQuad(float x, float y, float w, float h,
+                                       float u0, float v0, float u1, float v1,
+                                       float r, float g, float b, float a) {
+    if (splashTexId_ == 0) return;
+    const NativeSlateVertex q0 = {x,     y,     u0, v0, r, g, b, a, 3.0f, 0.0f};
+    const NativeSlateVertex q1 = {x + w, y,     u1, v0, r, g, b, a, 3.0f, 0.0f};
+    const NativeSlateVertex q2 = {x + w, y + h, u1, v1, r, g, b, a, 3.0f, 0.0f};
+    const NativeSlateVertex q3 = {x,     y + h, u0, v1, r, g, b, a, 3.0f, 0.0f};
+    pushQuad(q0, q1, q2, q3, splashTexId_);
+}
+
+void NativeSlateBatcher::pushTri(const NativeSlateVertex& v0, const NativeSlateVertex& v1, const NativeSlateVertex& v2, GLuint texId) {
     if (vertices_.size() + 3 > kMaxVertices) return;
+    const GLuint effectiveTex = (texId != 0) ? texId : fontTexId_;
+    if (drawRuns_.empty() || drawRuns_.back().texId != effectiveTex) {
+        drawRuns_.push_back({effectiveTex, static_cast<int32_t>(vertices_.size()), 3});
+    } else {
+        drawRuns_.back().count += 3;
+    }
     vertices_.push_back(v0);
     vertices_.push_back(v1);
     vertices_.push_back(v2);
 }
 
-void NativeSlateBatcher::pushQuad(const NativeSlateVertex& v0, const NativeSlateVertex& v1, const NativeSlateVertex& v2, const NativeSlateVertex& v3) {
+void NativeSlateBatcher::pushQuad(const NativeSlateVertex& v0, const NativeSlateVertex& v1, const NativeSlateVertex& v2, const NativeSlateVertex& v3, GLuint texId) {
     if (vertices_.size() + 6 > kMaxVertices) return;
-    pushTri(v0, v1, v2);
-    pushTri(v0, v2, v3);
+    pushTri(v0, v1, v2, texId);
+    pushTri(v0, v2, v3, texId);
 }
 
 void NativeSlateBatcher::addRect(float x, float y, float w, float h, float r, float g, float b, float a) {
@@ -504,14 +586,32 @@ void NativeSlateBatcher::addRect(float x, float y, float w, float h, float r, fl
     const NativeSlateVertex v1 = {x + w, y, 0.0f, 0.0f, r, g, b, a, 0.0f, 0.0f};
     const NativeSlateVertex v2 = {x + w, y + h, 0.0f, 0.0f, r, g, b, a, 0.0f, 0.0f};
     const NativeSlateVertex v3 = {x, y + h, 0.0f, 0.0f, r, g, b, a, 0.0f, 0.0f};
-    pushQuad(v0, v1, v2, v3);
+    pushQuad(v0, v1, v2, v3, 0);
+}
+
+void NativeSlateBatcher::addGradientRect(float x, float y, float w, float h,
+                                         float rL, float gL, float bL, float aL,
+                                         float rR, float gR, float bR, float aR, bool vertical) {
+    if (!vertical) {
+        const NativeSlateVertex v0 = {x,     y,     0.0f, 0.0f, rL, gL, bL, aL, 0.0f, 0.0f};
+        const NativeSlateVertex v1 = {x + w, y,     0.0f, 0.0f, rR, gR, bR, aR, 0.0f, 0.0f};
+        const NativeSlateVertex v2 = {x + w, y + h, 0.0f, 0.0f, rR, gR, bR, aR, 0.0f, 0.0f};
+        const NativeSlateVertex v3 = {x,     y + h, 0.0f, 0.0f, rL, gL, bL, aL, 0.0f, 0.0f};
+        pushQuad(v0, v1, v2, v3, 0);
+    } else {
+        const NativeSlateVertex v0 = {x,     y,     0.0f, 0.0f, rL, gL, bL, aL, 0.0f, 0.0f};
+        const NativeSlateVertex v1 = {x + w, y,     0.0f, 0.0f, rL, gL, bL, aL, 0.0f, 0.0f};
+        const NativeSlateVertex v2 = {x + w, y + h, 0.0f, 0.0f, rR, gR, bR, aR, 0.0f, 0.0f};
+        const NativeSlateVertex v3 = {x,     y + h, 0.0f, 0.0f, rR, gR, bR, aR, 0.0f, 0.0f};
+        pushQuad(v0, v1, v2, v3, 0);
+    }
 }
 
 void NativeSlateBatcher::addTri(float x0, float y0, float x1, float y1, float x2, float y2, float r, float g, float b, float a) {
     const NativeSlateVertex v0 = {x0, y0, 0.0f, 0.0f, r, g, b, a, 0.0f, 0.0f};
     const NativeSlateVertex v1 = {x1, y1, 0.0f, 0.0f, r, g, b, a, 0.0f, 0.0f};
     const NativeSlateVertex v2 = {x2, y2, 0.0f, 0.0f, r, g, b, a, 0.0f, 0.0f};
-    pushTri(v0, v1, v2);
+    pushTri(v0, v1, v2, 0);
 }
 
 void NativeSlateBatcher::addRoundedRect(float x, float y, float w, float h, float cornerRadius, float r, float g, float b, float a) {
@@ -520,7 +620,6 @@ void NativeSlateBatcher::addRoundedRect(float x, float y, float w, float h, floa
         addRect(x, y, w, h, r, g, b, a);
         return;
     }
-    // Zero-overdraw 3-rect body + 4 quarter-circle triangle fans
     addRect(x + cr, y, w - 2.0f * cr, h, r, g, b, a);
     addRect(x, y + cr, cr, h - 2.0f * cr, r, g, b, a);
     addRect(x + w - cr, y + cr, cr, h - 2.0f * cr, r, g, b, a);
@@ -537,10 +636,10 @@ void NativeSlateBatcher::addRoundedRect(float x, float y, float w, float h, floa
                    r, g, b, a);
         }
     };
-    addQuarterFan(x + cr,     y + cr,     2.0f * kHalfPi); // Top-Left (180..270 deg)
-    addQuarterFan(x + w - cr, y + cr,     3.0f * kHalfPi); // Top-Right (270..360 deg)
-    addQuarterFan(x + w - cr, y + h - cr, 0.0f);           // Bottom-Right (0..90 deg)
-    addQuarterFan(x + cr,     y + h - cr, 1.0f * kHalfPi); // Bottom-Left (90..180 deg)
+    addQuarterFan(x + cr,     y + cr,     2.0f * kHalfPi);
+    addQuarterFan(x + w - cr, y + cr,     3.0f * kHalfPi);
+    addQuarterFan(x + w - cr, y + h - cr, 0.0f);
+    addQuarterFan(x + cr,     y + h - cr, 1.0f * kHalfPi);
 }
 
 void NativeSlateBatcher::addArc(float cx, float cy, float radius, float thickness, float startAngRad, float endAngRad, int segments, float r, float g, float b, float a) {
@@ -557,7 +656,7 @@ void NativeSlateBatcher::addArc(float cx, float cy, float radius, float thicknes
         const NativeSlateVertex v1 = {cx + c0 * rOut, cy + s0 * rOut, 0.0f, 0.0f, r, g, b, a, 0.0f, 0.0f};
         const NativeSlateVertex v2 = {cx + c1 * rOut, cy + s1 * rOut, 0.0f, 0.0f, r, g, b, a, 0.0f, 0.0f};
         const NativeSlateVertex v3 = {cx + c1 * rIn,  cy + s1 * rIn,  0.0f, 0.0f, r, g, b, a, 0.0f, 0.0f};
-        pushQuad(v0, v1, v2, v3);
+        pushQuad(v0, v1, v2, v3, 0);
     }
 }
 
@@ -585,50 +684,50 @@ void NativeSlateBatcher::addRoundedRectOutline(float x, float y, float w, float 
 }
 
 void NativeSlateBatcher::addEtsCard(float x, float y, float w, float h, float cornerRadius, bool active, float accR, float accG, float accB) {
-    // ETS2 1.58 Modular Dark-Glass Card: soft shadow + translucent slate body + top highlight + crisp metallic rim
-    addRoundedRect(x, y + 2.5f, w, h, cornerRadius, 0.01f, 0.02f, 0.04f, 0.42f);
-    const float bgR = active ? (0.06f + accR * 0.24f) : 0.060f;
-    const float bgG = active ? (0.09f + accG * 0.24f) : 0.088f;
-    const float bgB = active ? (0.14f + accB * 0.24f) : 0.132f;
-    addRoundedRect(x, y, w, h, cornerRadius, bgR, bgG, bgB, active ? 0.94f : 0.88f);
+    // ETS2 Studio Glass Card: subtle ground drop shadow + sleek dark slate body + crisp top specular hairline + metallic border
+    addRoundedRect(x + 1.0f, y + 3.0f, w, h, cornerRadius, 0.01f, 0.015f, 0.03f, 0.46f);
+    const float bgR = active ? (0.06f + accR * 0.28f) : 0.055f;
+    const float bgG = active ? (0.09f + accG * 0.28f) : 0.082f;
+    const float bgB = active ? (0.14f + accB * 0.28f) : 0.124f;
+    addRoundedRect(x, y, w, h, cornerRadius, bgR, bgG, bgB, active ? 0.94f : 0.89f);
 
     const float cr = std::min(cornerRadius, std::min(w, h) * 0.5f);
     if (w > 2.0f * cr + 4.0f) {
-        addRect(x + cr + 1.0f, y + 1.2f, w - 2.0f * cr - 2.0f, 1.4f,
-                active ? std::min(1.0f, accR + 0.35f) : 0.44f,
-                active ? std::min(1.0f, accG + 0.35f) : 0.58f,
-                active ? std::min(1.0f, accB + 0.35f) : 0.74f,
-                active ? 0.82f : 0.34f);
+        addRect(x + cr + 1.0f, y + 1.3f, w - 2.0f * cr - 2.0f, 1.5f,
+                active ? std::min(1.0f, accR + 0.35f) : 0.48f,
+                active ? std::min(1.0f, accG + 0.35f) : 0.62f,
+                active ? std::min(1.0f, accB + 0.35f) : 0.78f,
+                active ? 0.88f : 0.32f);
     }
-    const float br = active ? std::min(1.0f, accR * 1.15f) : 0.28f;
-    const float bg = active ? std::min(1.0f, accG * 1.15f) : 0.38f;
-    const float bb = active ? std::min(1.0f, accB * 1.15f) : 0.52f;
-    addRoundedRectOutline(x, y, w, h, cornerRadius, active ? 1.8f : 1.2f, br, bg, bb, active ? 0.94f : 0.58f);
+    const float br = active ? std::min(1.0f, accR * 1.15f) : 0.26f;
+    const float bg = active ? std::min(1.0f, accG * 1.15f) : 0.36f;
+    const float bb = active ? std::min(1.0f, accB * 1.15f) : 0.50f;
+    addRoundedRectOutline(x, y, w, h, cornerRadius, active ? 1.8f : 1.2f, br, bg, bb, active ? 0.96f : 0.56f);
 }
 
 void NativeSlateBatcher::addBevelPedal(float x, float y, float w, float h, float cornerRadius, bool pressed, bool isAccel) {
-    const float shiftY = pressed ? std::max(2.0f, h * 0.03f) : 0.0f;
+    const float shiftY = pressed ? std::max(2.5f, h * 0.035f) : 0.0f;
     const float px = x;
     const float py = y + shiftY;
     const float ph = h - shiftY;
 
-    // Outer recessed chassis housing
-    addRoundedRect(x, y + 2.5f, w, h, cornerRadius, 0.01f, 0.02f, 0.03f, 0.55f);
-    addRoundedRect(px, py, w, ph, cornerRadius, 0.07f, 0.09f, 0.13f, 0.94f);
+    // Outer recessed rubberized chassis housing
+    addRoundedRect(x, y + 3.0f, w, h, cornerRadius, 0.01f, 0.015f, 0.03f, 0.58f);
+    addRoundedRect(px, py, w, ph, cornerRadius, 0.055f, 0.075f, 0.11f, 0.95f);
 
-    // Metallic brushed inner pad
+    // Metallic brushed inner pad with top specular highlight
     const float inset = std::max(3.5f, w * 0.065f);
-    const float padR = isAccel ? (pressed ? 0.10f : 0.11f) : (pressed ? 0.34f : 0.13f);
-    const float padG = isAccel ? (pressed ? 0.34f : 0.14f) : (pressed ? 0.10f : 0.12f);
-    const float padB = isAccel ? (pressed ? 0.18f : 0.18f) : (pressed ? 0.12f : 0.16f);
+    const float padR = isAccel ? (pressed ? 0.10f : 0.09f) : (pressed ? 0.36f : 0.12f);
+    const float padG = isAccel ? (pressed ? 0.36f : 0.14f) : (pressed ? 0.10f : 0.11f);
+    const float padB = isAccel ? (pressed ? 0.20f : 0.18f) : (pressed ? 0.12f : 0.16f);
     addRoundedRect(px + inset, py + inset, w - 2.0f * inset, ph - 2.0f * inset,
-                   std::max(3.0f, cornerRadius - inset * 0.5f), padR, padG, padB, 0.95f);
+                   std::max(3.0f, cornerRadius - inset * 0.5f), padR, padG, padB, 0.96f);
 
-    // Semantic outer rim glow
-    const float rimR = isAccel ? (pressed ? 0.28f : 0.24f) : (pressed ? 0.98f : 0.72f);
-    const float rimG = isAccel ? (pressed ? 0.94f : 0.68f) : (pressed ? 0.28f : 0.24f);
-    const float rimB = isAccel ? (pressed ? 0.50f : 0.38f) : (pressed ? 0.28f : 0.26f);
-    addRoundedRectOutline(px, py, w, ph, cornerRadius, pressed ? 2.2f : 1.4f, rimR, rimG, rimB, pressed ? 0.98f : 0.72f);
+    // Semantic glow border
+    const float rimR = isAccel ? (pressed ? 0.26f : 0.22f) : (pressed ? 0.98f : 0.78f);
+    const float rimG = isAccel ? (pressed ? 0.96f : 0.72f) : (pressed ? 0.28f : 0.24f);
+    const float rimB = isAccel ? (pressed ? 0.54f : 0.40f) : (pressed ? 0.28f : 0.26f);
+    addRoundedRectOutline(px, py, w, ph, cornerRadius, pressed ? 2.2f : 1.5f, rimR, rimG, rimB, pressed ? 0.98f : 0.78f);
 }
 
 void NativeSlateBatcher::addCircle(float cx, float cy, float radius, float r, float g, float b, float a, float innerRadius) {
@@ -637,7 +736,7 @@ void NativeSlateBatcher::addCircle(float cx, float cy, float radius, float r, fl
     const NativeSlateVertex v1 = {cx + radius, cy - radius,  1.0f, -1.0f, r, g, b, a, 1.0f, innerRatio};
     const NativeSlateVertex v2 = {cx + radius, cy + radius,  1.0f,  1.0f, r, g, b, a, 1.0f, innerRatio};
     const NativeSlateVertex v3 = {cx - radius, cy + radius, -1.0f,  1.0f, r, g, b, a, 1.0f, innerRatio};
-    pushQuad(v0, v1, v2, v3);
+    pushQuad(v0, v1, v2, v3, 0);
 }
 
 void NativeSlateBatcher::addLine(float x0, float y0, float x1, float y1, float thickness, float r, float g, float b, float a) {
@@ -652,19 +751,73 @@ void NativeSlateBatcher::addLine(float x0, float y0, float x1, float y1, float t
     const NativeSlateVertex v1 = {x1 + nx, y1 + ny, 0.0f, 0.0f, r, g, b, a, 0.0f, 0.0f};
     const NativeSlateVertex v2 = {x1 - nx, y1 - ny, 0.0f, 0.0f, r, g, b, a, 0.0f, 0.0f};
     const NativeSlateVertex v3 = {x0 - nx, y0 - ny, 0.0f, 0.0f, r, g, b, a, 0.0f, 0.0f};
-    pushQuad(v0, v1, v2, v3);
+    pushQuad(v0, v1, v2, v3, 0);
+}
+
+float NativeSlateBatcher::measureTextWidth(float charHeightPx, const char* text) const {
+    if (!text || !text[0] || charHeightPx <= 1.0f) return 0.0f;
+    const size_t len = std::strlen(text);
+    if (customFontTexId_ != 0) {
+        float w = 0.0f;
+        for (size_t i = 0; i < len; ++i) {
+            const unsigned char rawCh = static_cast<unsigned char>(text[i]);
+            const int idx = (rawCh >= 32 && rawCh <= 126) ? (rawCh - 32) : 0;
+            w += customAdvances_[idx] * charHeightPx;
+        }
+        return w;
+    }
+    const float advance = charHeightPx * 0.84f;
+    return (len > 0) ? (static_cast<float>(len - 1) * advance + charHeightPx) : 0.0f;
 }
 
 void NativeSlateBatcher::addText(float x, float y, float charHeightPx, const char* text,
                                  float r, float g, float b, float a, bool centered, float boxW) {
     if (!text || !text[0] || charHeightPx <= 1.0f) return;
     const size_t len = std::strlen(text);
-    const float advance = charHeightPx * 0.84f;
-    const float totalW = (len > 0) ? (static_cast<float>(len - 1) * advance + charHeightPx) : 0.0f;
+    const float totalW = measureTextWidth(charHeightPx, text);
     const float startX = centered ? (x + (boxW - totalW) * 0.5f) : x;
-    const float shadowOff = std::max(1.0f, charHeightPx * 0.06f);
+    const float shadowOff = std::max(1.0f, charHeightPx * 0.065f);
 
-    // 512x256 SDF atlas: 16x8 cells of 32x32, 24x24 core + 1.5px SDF halo sampled inside [2.5..29.5]
+    if (customFontTexId_ != 0) {
+        constexpr float du = 1.0f / 16.0f;
+        constexpr float dv = 1.0f / 8.0f;
+        const float cellPxSize = charHeightPx / customCapRatio_;
+        const float offLeft = customPadLeftRatio_ * cellPxSize;
+        const float offTop = customPadTopRatio_ * cellPxSize;
+
+        float cursorX = startX;
+        for (size_t i = 0; i < len; ++i) {
+            const unsigned char rawCh = static_cast<unsigned char>(text[i]);
+            const int idx = (rawCh >= 32 && rawCh <= 126) ? (rawCh - 32) : 0;
+            const float advPx = customAdvances_[idx] * charHeightPx;
+            if (idx != 0) {
+                const float u0 = (idx % 16) * du;
+                const float v0 = (idx / 16) * dv;
+                const float u1 = u0 + du;
+                const float v1 = v0 + dv;
+
+                const float gx = cursorX - offLeft;
+                const float gy = y - offTop;
+
+                const NativeSlateVertex s0 = {gx + shadowOff, gy + shadowOff, u0, v0, 0.01f, 0.02f, 0.04f, a * 0.62f, 4.0f, 0.0f};
+                const NativeSlateVertex s1 = {gx + cellPxSize + shadowOff, gy + shadowOff, u1, v0, 0.01f, 0.02f, 0.04f, a * 0.62f, 4.0f, 0.0f};
+                const NativeSlateVertex s2 = {gx + cellPxSize + shadowOff, gy + cellPxSize + shadowOff, u1, v1, 0.01f, 0.02f, 0.04f, a * 0.62f, 4.0f, 0.0f};
+                const NativeSlateVertex s3 = {gx + shadowOff, gy + cellPxSize + shadowOff, u0, v1, 0.01f, 0.02f, 0.04f, a * 0.62f, 4.0f, 0.0f};
+                pushQuad(s0, s1, s2, s3, customFontTexId_);
+
+                const NativeSlateVertex q0 = {gx, gy, u0, v0, r, g, b, a, 4.0f, 0.0f};
+                const NativeSlateVertex q1 = {gx + cellPxSize, gy, u1, v0, r, g, b, a, 4.0f, 0.0f};
+                const NativeSlateVertex q2 = {gx + cellPxSize, gy + cellPxSize, u1, v1, r, g, b, a, 4.0f, 0.0f};
+                const NativeSlateVertex q3 = {gx, gy + cellPxSize, u0, v1, r, g, b, a, 4.0f, 0.0f};
+                pushQuad(q0, q1, q2, q3, customFontTexId_);
+            }
+            cursorX += advPx;
+        }
+        return;
+    }
+
+    // SDF fallback path
+    const float advance = charHeightPx * 0.84f;
     constexpr float du = 1.0f / 16.0f;
     constexpr float dv = 1.0f / 8.0f;
     constexpr float padU = 2.5f / 512.0f;
@@ -675,7 +828,7 @@ void NativeSlateBatcher::addText(float x, float y, float charHeightPx, const cha
     for (size_t i = 0; i < len; ++i) {
         const unsigned char rawCh = static_cast<unsigned char>(text[i]);
         const int idx = (rawCh >= 32 && rawCh <= 126) ? (rawCh - 32) : 0;
-        if (idx == 0) continue; // skip space quad
+        if (idx == 0) continue;
         const float u0 = (idx % 16) * du + padU;
         const float v0 = (idx / 16) * dv + padV;
         const float u1 = u0 + spanU;
@@ -684,19 +837,17 @@ void NativeSlateBatcher::addText(float x, float y, float charHeightPx, const cha
         const float gx = startX + static_cast<float>(i) * advance;
         const float gy = y;
 
-        // Subtle dark drop shadow
         const NativeSlateVertex s0 = {gx + shadowOff, gy + shadowOff, u0, v0, 0.02f, 0.03f, 0.05f, a * 0.65f, 2.0f, 0.0f};
         const NativeSlateVertex s1 = {gx + charHeightPx + shadowOff, gy + shadowOff, u1, v0, 0.02f, 0.03f, 0.05f, a * 0.65f, 2.0f, 0.0f};
         const NativeSlateVertex s2 = {gx + charHeightPx + shadowOff, gy + charHeightPx + shadowOff, u1, v1, 0.02f, 0.03f, 0.05f, a * 0.65f, 2.0f, 0.0f};
         const NativeSlateVertex s3 = {gx + shadowOff, gy + charHeightPx + shadowOff, u0, v1, 0.02f, 0.03f, 0.05f, a * 0.65f, 2.0f, 0.0f};
-        pushQuad(s0, s1, s2, s3);
+        pushQuad(s0, s1, s2, s3, fontTexId_);
 
-        // Foreground SDF glyph
         const NativeSlateVertex q0 = {gx, gy, u0, v0, r, g, b, a, 2.0f, 0.0f};
         const NativeSlateVertex q1 = {gx + charHeightPx, gy, u1, v0, r, g, b, a, 2.0f, 0.0f};
         const NativeSlateVertex q2 = {gx + charHeightPx, gy + charHeightPx, u1, v1, r, g, b, a, 2.0f, 0.0f};
         const NativeSlateVertex q3 = {gx, gy + charHeightPx, u0, v1, r, g, b, a, 2.0f, 0.0f};
-        pushQuad(q0, q1, q2, q3);
+        pushQuad(q0, q1, q2, q3, fontTexId_);
     }
 }
 
@@ -707,15 +858,6 @@ void NativeSlateBatcher::flush(GLuint prog, GLint locViewportSize, GLint locFont
     if (locViewportSize >= 0) {
         glUniform2f(locViewportSize, static_cast<float>(viewportW_), static_cast<float>(viewportH_));
     }
-    if (locFontTex >= 0 && fontTexId_ != 0) {
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, fontTexId_);
-        glUniform1i(locFontTex, 0);
-    }
-
-    glBindBuffer(GL_ARRAY_BUFFER, vboId_);
-    glBufferSubData(GL_ARRAY_BUFFER, 0, vertices_.size() * sizeof(NativeSlateVertex), vertices_.data());
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
 
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -723,7 +865,22 @@ void NativeSlateBatcher::flush(GLuint prog, GLint locViewportSize, GLint locFont
     glDisable(GL_CULL_FACE);
 
     glBindVertexArray(vaoId_);
-    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices_.size()));
+    glBindBuffer(GL_ARRAY_BUFFER, vboId_);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, vertices_.size() * sizeof(NativeSlateVertex), vertices_.data());
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+    GLuint boundTex = 0;
+    glActiveTexture(GL_TEXTURE0);
+    for (const SlateDrawRun& run : drawRuns_) {
+        const GLuint tex = (run.texId != 0) ? run.texId : fontTexId_;
+        if (locFontTex >= 0 && tex != 0 && tex != boundTex) {
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glUniform1i(locFontTex, 0);
+            boundTex = tex;
+        }
+        glDrawArrays(GL_TRIANGLES, run.offset, run.count);
+    }
+
     glBindVertexArray(0);
 
     glEnable(GL_CULL_FACE);

@@ -178,11 +178,16 @@ void FoliageSystem::populateWorldFoliage(const ContinentalTerrainWorld& world) {
 
     // Core Metro / Alpine / Seaport detailed woodlands
     sampleRegion(-5600.0, 7800.0, -7800.0, 7800.0, 105.0, false);
-    // Regional European hub pockets (Zurich Piedmont, Lille Plains, Brussels/Ruhr, Milan South)
+    // Regional European hub pockets (Zurich, Lille/London, Brussels/Ruhr, Milan, Madrid, Lisbon, Warsaw, Istanbul)
     sampleRegion( 12600.0, 15800.0,  11200.0, 14400.0, 145.0, true);
     sampleRegion( -5900.0, -3400.0, -15800.0,-12600.0, 145.0, true);
+    sampleRegion( -5850.0, -3600.0, -21000.0,-18000.0, 155.0, true);
     sampleRegion(  9900.0, 13100.0, -14100.0,-10900.0, 145.0, true);
     sampleRegion( 15900.0, 19100.0,  20900.0, 24100.0, 145.0, true);
+    sampleRegion( -4100.0, -1100.0,  14300.0, 17300.0, 155.0, true);
+    sampleRegion( -5900.0, -4200.0,  15000.0, 18000.0, 155.0, true);
+    sampleRegion( 18000.0, 21000.0,  -8300.0, -5300.0, 155.0, true);
+    sampleRegion( 22000.0, 25000.0,  13000.0, 16000.0, 155.0, true);
     // Continental outer forest belt across 64x64 km Europe
     sampleRegion(-5900.0, 26000.0, -26000.0, 26000.0, 440.0, true);
 

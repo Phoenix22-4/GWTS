@@ -1,0 +1,101 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny global catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCareerSave(data, ownerUid) {
+      return data.keys().hasAll([
+               'uid', 'driverName', 'driverAge', 'driverCountry', 'hiringCompany',
+               'companyName', 'startingCity', 'emblemId', 'balanceEur', 'xp',
+               'level', 'jobsCompleted', 'ownedMask', 'activeVehicleClass',
+               'worldX', 'worldY', 'worldZ', 'worldYawDeg',
+               'steeringMode', 'pedalSwap', 'invertY', 'steeringSensitivity',
+               'targetFpsMode', 'cameraPassMode', 'weatherPreset',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'uid', 'driverName', 'driverAge', 'driverCountry', 'hiringCompany',
+               'companyName', 'startingCity', 'emblemId', 'balanceEur', 'xp',
+               'level', 'jobsCompleted', 'ownedMask', 'activeVehicleClass',
+               'worldX', 'worldY', 'worldZ', 'worldYawDeg',
+               'steeringMode', 'pedalSwap', 'invertY', 'steeringSensitivity',
+               'targetFpsMode', 'cameraPassMode', 'weatherPreset',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.uid is string && data.uid == ownerUid && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.driverName is string && data.driverName.size() >= 1 && data.driverName.size() <= 48 &&
+             data.driverAge is int && data.driverAge >= 18 && data.driverAge <= 99 &&
+             data.driverCountry is string && data.driverCountry.size() >= 1 && data.driverCountry.size() <= 48 &&
+             data.hiringCompany is string && data.hiringCompany.size() >= 1 && data.hiringCompany.size() <= 64 &&
+             data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 64 &&
+             data.startingCity is string && data.startingCity.size() >= 1 && data.startingCity.size() <= 48 &&
+             data.emblemId is int && data.emblemId >= 0 && data.emblemId <= 15 &&
+             data.balanceEur is int && data.balanceEur >= 0 && data.balanceEur <= 1000000000 &&
+             data.xp is int && data.xp >= 0 && data.xp <= 100000000 &&
+             data.level is int && data.level >= 1 && data.level <= 999 &&
+             data.jobsCompleted is int && data.jobsCompleted >= 0 && data.jobsCompleted <= 1000000 &&
+             data.ownedMask is int && data.ownedMask >= 0 && data.ownedMask <= 65535 &&
+             data.activeVehicleClass is int && data.activeVehicleClass >= 0 && data.activeVehicleClass <= 9 &&
+             data.worldX is number && data.worldX >= -40000.0 && data.worldX <= 40000.0 &&
+             data.worldY is number && data.worldY >= -500.0 && data.worldY <= 10000.0 &&
+             data.worldZ is number && data.worldZ >= -40000.0 && data.worldZ <= 40000.0 &&
+             data.worldYawDeg is number && data.worldYawDeg >= -360.0 && data.worldYawDeg <= 360.0 &&
+             data.steeringMode is int && data.steeringMode >= 0 && data.steeringMode <= 2 &&
+             data.pedalSwap is bool &&
+             data.invertY is bool &&
+             data.steeringSensitivity is number && data.steeringSensitivity >= 0.25 && data.steeringSensitivity <= 3.0 &&
+             data.targetFpsMode is int && data.targetFpsMode >= 0 && data.targetFpsMode <= 2 &&
+             data.cameraPassMode is int && data.cameraPassMode >= 0 && data.cameraPassMode <= 2 &&
+             data.weatherPreset is int && data.weatherPreset >= 0 && data.weatherPreset <= 5 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/career/{saveId} {
+      allow get: if isSignedIn() && request.auth.uid == userId && isValidId(saveId);
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       isValidId(saveId) &&
+                       isValidCareerSave(incoming(), userId);
+
+      allow update: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       isValidId(saveId) &&
+                       isValidCareerSave(incoming(), userId) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'driverName', 'driverAge', 'driverCountry', 'hiringCompany',
+                         'companyName', 'startingCity', 'emblemId', 'balanceEur', 'xp',
+                         'level', 'jobsCompleted', 'ownedMask', 'activeVehicleClass',
+                         'worldX', 'worldY', 'worldZ', 'worldYawDeg',
+                         'steeringMode', 'pedalSwap', 'invertY', 'steeringSensitivity',
+                         'targetFpsMode', 'cameraPassMode', 'weatherPreset', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(saveId);
+    }
+  }
+}

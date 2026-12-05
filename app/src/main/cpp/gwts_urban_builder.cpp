@@ -203,16 +203,25 @@ void UrbanBuilder::buildCityParcels(const ContinentalTerrainWorld& world) {
                 colorIdx++;
             }
         } else if (seg.routeName == "North_Farmland_Loop" || seg.routeName == "Coastal_South" ||
-                   seg.routeName == "E50_EastPass" || seg.routeName == "M1_Lille_North" ||
-                   seg.routeName == "M2_Ruhr_NE" || seg.routeName == "E50_Milan_Corridor") {
+                   seg.routeName == "Coastal_North" || seg.routeName == "E50_EastPass" ||
+                   seg.routeName == "M1_Lille_North" || seg.routeName == "M2_Ruhr_NE" ||
+                   seg.routeName == "E50_Milan_Corridor" || seg.routeName == "Iberia_Corridor" ||
+                   seg.routeName == "East_Poland_Motorway" || seg.routeName == "Balkan_Corridor_E80") {
             const double distVillage = std::hypot(midX - (-2600.0), midZ - 2900.0);
             const double distSeaportTown = std::hypot(midX - (-5960.0), midZ - (-1400.0));
             const double distZurich = std::hypot(midX - 14200.0, midZ - 12800.0);
-            const double distLille = std::hypot(midX - (-5200.0), midZ - (-14200.0));
-            const double distRuhr = std::hypot(midX - 11500.0, midZ - (-12500.0));
-            const double distMilan = std::hypot(midX - 17500.0, midZ - 22500.0);
+            const double distLondon = std::hypot(midX - (-5200.0), midZ - (-19500.0));
+            const double distLille  = std::hypot(midX - (-5200.0), midZ - (-14200.0));
+            const double distRuhr   = std::hypot(midX - 11500.0, midZ - (-12500.0));
+            const double distMilan  = std::hypot(midX - 17500.0, midZ - 22500.0);
+            const double distMadrid = std::hypot(midX - (-2600.0), midZ - 15800.0);
+            const double distLisbon = std::hypot(midX - (-5960.0), midZ - 16500.0);
+            const double distWarsaw = std::hypot(midX - 19500.0, midZ - (-6800.0));
+            const double distIstanbul = std::hypot(midX - 23500.0, midZ - 14500.0);
             if (distVillage < 360.0 || distSeaportTown < 420.0 ||
-                distZurich < 750.0 || distLille < 750.0 || distRuhr < 750.0 || distMilan < 750.0) {
+                distZurich < 750.0 || distLondon < 750.0 || distLille < 600.0 ||
+                distRuhr < 750.0 || distMilan < 750.0 || distMadrid < 750.0 ||
+                distLisbon < 700.0 || distWarsaw < 750.0 || distIstanbul < 750.0) {
                 distSinceTownParcel += seg.lengthM;
                 if (distSinceTownParcel >= 85.0) {
                     distSinceTownParcel = 0.0;
@@ -235,14 +244,20 @@ void UrbanBuilder::buildCityParcels(const ContinentalTerrainWorld& world) {
         }
     }
 
-    // 3. Industrial Logistics Park & Regional Freight Hubs (East Logistics Park + Zurich, Lille, Ruhr, Milan)
+    // 3. Industrial Logistics Park, Factories, Container Depots & Wholesale Markets across Europe
     const float steelGrey[3] = {0.42f, 0.45f, 0.48f};
     const float steelBlue[3] = {0.32f, 0.40f, 0.52f};
+    const float marketBrick[3] = {0.72f, 0.44f, 0.32f};
     placeBuilding(BuildingType::LOGISTICS_WAREHOUSE, 1340.0, 1460.0, 105.0, 70.0, 12.5, kHalfPi, steelGrey, false, true, world);
     placeBuilding(BuildingType::LOGISTICS_WAREHOUSE, 1340.0, 1620.0, 115.0, 76.0, 13.0, kHalfPi, steelBlue, false, true, world);
     placeBuilding(BuildingType::FREIGHT_DEPOT,       1340.0, 1780.0, 95.0,  64.0, 11.0, kHalfPi, steelGrey, false, true, world);
+    // Metro Wholesale Market & Cold-Storage Hub
+    placeBuilding(BuildingType::LOGISTICS_WAREHOUSE, -920.0,  295.0, 82.0,  46.0, 10.5, kPiF,    marketBrick, true, true, world);
+    // Paris Metro Manufacturing Factory & Logistics Depot
+    placeBuilding(BuildingType::LOGISTICS_WAREHOUSE,-2180.0,-2880.0, 88.0,  48.0, 13.5, 0.0f,    steelGrey,   false, true, world);
+    placeBuilding(BuildingType::FREIGHT_DEPOT,      -2180.0,-3140.0, 72.0,  40.0, 11.0, kPiF,    steelBlue,   false, true, world);
 
-    // Regional town & warehouse clusters around the 64x64 km European logistics corridors
+    // Regional town, factory, market & freight depot clusters across pan-European hubs
     auto placeRegionalCluster = [&](double hubX, double hubZ, int cityColorBias) {
         const double offsets[6][4] = {
             {-130.0, -90.0, 36.0, 26.0},
@@ -256,27 +271,36 @@ void UrbanBuilder::buildCityParcels(const ContinentalTerrainWorld& world) {
             const double px = hubX + offsets[k][0];
             const double pz = hubZ + offsets[k][1];
             const bool depot = (k >= 4);
-            const BuildingType bt = depot ? BuildingType::FREIGHT_DEPOT
+            const bool factory = (k == 5);
+            const BuildingType bt = depot ? (factory ? BuildingType::LOGISTICS_WAREHOUSE : BuildingType::FREIGHT_DEPOT)
                                           : ((k % 2 == 0) ? BuildingType::CENTRAL_APARTMENT : BuildingType::GLASS_OFFICE);
-            const double hy = depot ? 11.5 : (bt == BuildingType::GLASS_OFFICE ? 28.0 : 18.0);
+            const double hy = depot ? (factory ? 13.0 : 11.5) : (bt == BuildingType::GLASS_OFFICE ? 28.0 : 18.0);
             const float rot = (offsets[k][1] < 0.0) ? 0.0f : kPiF;
             placeBuilding(bt, px, pz, offsets[k][2], offsets[k][3], hy, rot,
-                          depot ? steelBlue : aptColors[(cityColorBias + k) % 4],
+                          depot ? (factory ? steelGrey : steelBlue) : aptColors[(cityColorBias + k) % 4],
                           !depot, depot, world);
         }
     };
-    placeRegionalCluster(14200.0,  12800.0, 3); // Zurich Piedmont
-    placeRegionalCluster(-5200.0, -14200.0, 1); // Lille Plains
-    placeRegionalCluster(11500.0, -12500.0, 2); // Brussels / Ruhr
-    placeRegionalCluster(17500.0,  22500.0, 0); // Milan South
+    placeRegionalCluster(-5960.0,  16500.0, 1); // Lisbon Port & Maritime Depot
+    placeRegionalCluster(-2600.0,  15800.0, 0); // Madrid Hub & Wholesale Market
+    placeRegionalCluster(-5200.0, -19500.0, 2); // London Docks & Thames Depot
+    placeRegionalCluster(-5200.0, -14200.0, 1); // Lille Plains Logistics
+    placeRegionalCluster(11500.0, -12500.0, 2); // Brussels / Ruhr Industrial
+    placeRegionalCluster(14200.0,  12800.0, 3); // Zurich Alpine Piedmont
+    placeRegionalCluster(17500.0,  22500.0, 0); // Milan South Manufacturing
+    placeRegionalCluster(19500.0,  -6800.0, 3); // Warsaw East Freight Corridor
+    placeRegionalCluster(23500.0,  14500.0, 2); // Istanbul Bosphorus Terminal
     placeBuilding(BuildingType::FREIGHT_DEPOT, 3860.0, 3830.0, 44.0, 26.0, 10.5, 0.785f, steelGrey, false, true, world);
 
-    // 4. Highway Service / Petrol Stations across Metro & Regional Corridors
+    // 4. Highway Service / Petrol Stations across Metro & Pan-European Corridors
     const float petrolYellow[3] = {0.88f, 0.72f, 0.22f};
     placeBuilding(BuildingType::PETROL_STATION, -1120.0, -1350.0, 48.0, 30.0, 6.5, 0.0f, petrolYellow, true, false, world);
     placeBuilding(BuildingType::PETROL_STATION,  1480.0,  2720.0, 46.0, 28.0, 6.5, -0.68f, petrolYellow, true, false, world);
-    placeBuilding(BuildingType::PETROL_STATION, -5090.0,-14060.0, 46.0, 28.0, 6.5, 0.0f, petrolYellow, true, false, world);
+    placeBuilding(BuildingType::PETROL_STATION, -5090.0,-19360.0, 46.0, 28.0, 6.5, 0.0f, petrolYellow, true, false, world);
+    placeBuilding(BuildingType::PETROL_STATION, -2460.0, 15920.0, 46.0, 28.0, 6.5, 0.2f, petrolYellow, true, false, world);
     placeBuilding(BuildingType::PETROL_STATION, 14080.0, 12920.0, 46.0, 28.0, 6.5, 0.65f, petrolYellow, true, false, world);
+    placeBuilding(BuildingType::PETROL_STATION, 19360.0, -6660.0, 46.0, 28.0, 6.5, -0.4f, petrolYellow, true, false, world);
+    placeBuilding(BuildingType::PETROL_STATION, 23350.0, 14620.0, 46.0, 28.0, 6.5, 0.5f, petrolYellow, true, false, world);
 }
 
 bool UrbanBuilder::checkBuildingCollision(double x, double y, double z, double radiusM, double& pushX, double& pushZ) const {

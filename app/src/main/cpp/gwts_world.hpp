@@ -204,6 +204,11 @@ public:
     bool shouldCutTerrainAt(double x, double z, double quadHalfSizeM = 12.5) const;
     bool sampleTunnelDeck(double x, double z, double refY, double& outY) const;
     bool sampleBridgeDeck(double x, double z, double refY, double& outY) const;
+    bool sampleTunnelDeckInfo(double x, double z, double refY, double& outY, float outNorm[3]) const;
+    bool sampleBridgeDeckInfo(double x, double z, double refY, double& outY, float outNorm[3],
+                              double* outAbsLat = nullptr, double* outHalfWidthM = nullptr,
+                              double* outRightX = nullptr, double* outRightZ = nullptr,
+                              double* outSignedLat = nullptr) const;
     bool buildStructuralMeshes(double cellOriginX, double cellOriginZ, double cellSizeM,
                                const ContinentalTerrainWorld& world, RichMeshData& outMesh) const;
 };
@@ -252,6 +257,14 @@ struct RoadSample {
     bool isBridge = false;
     bool isTunnel = false;
     float bankAngleRad = 0.0f;
+    float normalX = 0.0f;
+    float normalY = 1.0f;
+    float normalZ = 0.0f;
+    double dirX = 1.0;
+    double dirZ = 0.0;
+    double rightX = 0.0;
+    double rightZ = 1.0;
+    double signedLateralM = 0.0;
 };
 
 enum class RoadJunctionKind : int32_t {

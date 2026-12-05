@@ -218,4 +218,96 @@ Java_com_example_gwts_bridge_GwtsNativeEngine_nativeSetThermalHeadroom(JNIEnv*, 
     if (renderer) renderer->setThermalHeadroom(headroom);
 }
 
+JNIEXPORT void JNICALL
+Java_com_example_gwts_bridge_GwtsNativeEngine_nativeSetSplashRgba(JNIEnv* env, jclass,
+                                                                   jlong rendererHandle,
+                                                                   jbyteArray rgbaBytes,
+                                                                   jint width, jint height) {
+    auto* renderer = reinterpret_cast<gwts::GwtsEglRenderer*>(rendererHandle);
+    if (!renderer || !rgbaBytes || width <= 0 || height <= 0) return;
+    const jsize len = env->GetArrayLength(rgbaBytes);
+    if (len < width * height * 4) return;
+    std::vector<uint8_t> buf(static_cast<size_t>(len));
+    env->GetByteArrayRegion(rgbaBytes, 0, len, reinterpret_cast<jbyte*>(buf.data()));
+    renderer->engine().stageSplashRgba(std::move(buf), width, height);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_gwts_bridge_GwtsNativeEngine_nativeSetFontAtlasRgba(JNIEnv* env, jclass,
+                                                                      jlong rendererHandle,
+                                                                      jbyteArray rgbaBytes,
+                                                                      jint width, jint height,
+                                                                      jfloatArray advances) {
+    auto* renderer = reinterpret_cast<gwts::GwtsEglRenderer*>(rendererHandle);
+    if (!renderer || !rgbaBytes || !advances || width <= 0 || height <= 0) return;
+    const jsize len = env->GetArrayLength(rgbaBytes);
+    if (len < width * height * 4) return;
+    std::vector<uint8_t> buf(static_cast<size_t>(len));
+    env->GetByteArrayRegion(rgbaBytes, 0, len, reinterpret_cast<jbyte*>(buf.data()));
+
+    const jsize advLen = env->GetArrayLength(advances);
+    std::vector<float> advBuf(static_cast<size_t>(std::max<jsize>(advLen, 1)), 0.60f);
+    if (advLen > 0) {
+        env->GetFloatArrayRegion(advances, 0, advLen, advBuf.data());
+    }
+    renderer->engine().stageFontAtlasRgba(std::move(buf), width, height, advBuf.data(), advLen);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_gwts_bridge_GwtsNativeEngine_nativeApplyCareerJson(JNIEnv* env, jclass,
+                                                                     jlong rendererHandle,
+                                                                     jstring json) {
+    auto* renderer = reinterpret_cast<gwts::GwtsEglRenderer*>(rendererHandle);
+    if (!renderer || !json) return;
+    const char* raw = env->GetStringUTFChars(json, nullptr);
+    if (raw) {
+        renderer->engine().stageCareerJson(std::string(raw));
+        env->ReleaseStringUTFChars(json, raw);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_gwts_bridge_GwtsNativeEngine_nativeSetAuthState(JNIEnv* env, jclass,
+                                                                  jlong rendererHandle,
+                                                                  jboolean signedIn,
+                                                                  jstring uid,
+                                                                  jstring displayName,
+                                                                  jboolean hasSave) {
+    auto* renderer = reinterpret_cast<gwts::GwtsEglRenderer*>(rendererHandle);
+    if (!renderer) return;
+    std::string uidStr;
+    if (uid) {
+        const char* raw = env->GetStringUTFChars(uid, nullptr);
+        if (raw) {
+            uidStr = raw;
+            env->ReleaseStringUTFChars(uid, raw);
+        }
+    }
+    std::string nameStr;
+    if (displayName) {
+        const char* raw = env->GetStringUTFChars(displayName, nullptr);
+        if (raw) {
+            nameStr = raw;
+            env->ReleaseStringUTFChars(displayName, raw);
+        }
+    }
+    renderer->engine().stageAuthState(signedIn == JNI_TRUE, std::move(uidStr), std::move(nameStr), hasSave == JNI_TRUE);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_gwts_bridge_GwtsNativeEngine_nativeRequestCareerSnapshotJson(JNIEnv* env, jclass, jlong rendererHandle) {
+    auto* renderer = reinterpret_cast<gwts::GwtsEglRenderer*>(rendererHandle);
+    if (!renderer) return env->NewStringUTF("");
+    const std::string json = renderer->engine().snapshotCareerJson();
+    return env->NewStringUTF(json.c_str());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_gwts_bridge_GwtsNativeEngine_nativePollCareerAction(JNIEnv* env, jclass, jlong engineHandle) {
+    auto* engine = reinterpret_cast<gwts::GwtsNativeEngine*>(engineHandle);
+    if (!engine) return env->NewStringUTF("");
+    const std::string action = engine->pollCareerAction();
+    return env->NewStringUTF(action.c_str());
+}
+
 } // extern "C"

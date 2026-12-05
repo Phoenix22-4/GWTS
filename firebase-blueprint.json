@@ -1,0 +1,158 @@
+{
+  "entities": {
+    "CareerSave": {
+      "title": "CareerSave",
+      "description": "Persistent player career, company headquarters, fleet ownership, world coordinates, and driving preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "driverName": {
+          "type": "string",
+          "description": "Driver profile display name."
+        },
+        "driverAge": {
+          "type": "integer",
+          "description": "Driver age (18 to 99)."
+        },
+        "driverCountry": {
+          "type": "string",
+          "description": "Driver home country."
+        },
+        "hiringCompany": {
+          "type": "string",
+          "description": "Initial hiring haulage firm or independent startup."
+        },
+        "companyName": {
+          "type": "string",
+          "description": "Player-founded logistics company name."
+        },
+        "startingCity": {
+          "type": "string",
+          "description": "Chosen Pan-European headquarters city."
+        },
+        "emblemId": {
+          "type": "integer",
+          "description": "Vector transport emblem index (0 to 15)."
+        },
+        "balanceEur": {
+          "type": "integer",
+          "description": "Bank balance in Euros."
+        },
+        "xp": {
+          "type": "integer",
+          "description": "Accumulated career experience points."
+        },
+        "level": {
+          "type": "integer",
+          "description": "Driver career level."
+        },
+        "jobsCompleted": {
+          "type": "integer",
+          "description": "Total completed freight deliveries."
+        },
+        "ownedMask": {
+          "type": "integer",
+          "description": "Bitmask of owned fleet vehicle classes."
+        },
+        "activeVehicleClass": {
+          "type": "integer",
+          "description": "Currently selected vehicle class index (0 to 9)."
+        },
+        "worldX": {
+          "type": "number",
+          "description": "Last saved world X coordinate in meters."
+        },
+        "worldY": {
+          "type": "number",
+          "description": "Last saved world Y elevation in meters."
+        },
+        "worldZ": {
+          "type": "number",
+          "description": "Last saved world Z coordinate in meters."
+        },
+        "worldYawDeg": {
+          "type": "number",
+          "description": "Last saved vehicle heading in degrees."
+        },
+        "steeringMode": {
+          "type": "integer",
+          "description": "Selected steering input mode (0=Tilt, 1=Buttons, 2=Joystick)."
+        },
+        "pedalSwap": {
+          "type": "boolean",
+          "description": "Whether accelerator and brake pedals are swapped to left side."
+        },
+        "invertY": {
+          "type": "boolean",
+          "description": "Whether look Y axis is inverted."
+        },
+        "steeringSensitivity": {
+          "type": "number",
+          "description": "Steering curve sensitivity multiplier."
+        },
+        "targetFpsMode": {
+          "type": "integer",
+          "description": "Target FPS setting (0=30, 1=60, 2=120)."
+        },
+        "cameraPassMode": {
+          "type": "integer",
+          "description": "Camera pass mode (0=Dual, 1=Near, 2=Far)."
+        },
+        "weatherPreset": {
+          "type": "integer",
+          "description": "Weather preset index (0 to 5)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of career creation (submitted via FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest career update (submitted via FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "uid",
+        "driverName",
+        "driverAge",
+        "driverCountry",
+        "hiringCompany",
+        "companyName",
+        "startingCity",
+        "emblemId",
+        "balanceEur",
+        "xp",
+        "level",
+        "jobsCompleted",
+        "ownedMask",
+        "activeVehicleClass",
+        "worldX",
+        "worldY",
+        "worldZ",
+        "worldYawDeg",
+        "steeringMode",
+        "pedalSwap",
+        "invertY",
+        "steeringSensitivity",
+        "targetFpsMode",
+        "cameraPassMode",
+        "weatherPreset",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/career/{saveId}": {
+      "schema": {
+        "$ref": "#/entities/CareerSave"
+      },
+      "description": "Per-user isolated cloud career save records owned strictly by {userId}."
+    }
+  }
+}

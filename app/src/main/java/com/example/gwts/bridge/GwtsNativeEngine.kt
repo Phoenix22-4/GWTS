@@ -69,6 +69,29 @@ object GwtsNativeEngine {
     @JvmStatic external fun nativeOnRendererPause(rendererHandle: Long)
     @JvmStatic external fun nativeOnRendererResume(rendererHandle: Long)
     @JvmStatic external fun nativeSetThermalHeadroom(rendererHandle: Long, headroom: Float)
+    @JvmStatic external fun nativeSetSplashRgba(
+        rendererHandle: Long,
+        rgbaBytes: ByteArray,
+        width: Int,
+        height: Int
+    )
+    @JvmStatic external fun nativeSetFontAtlasRgba(
+        rendererHandle: Long,
+        rgbaBytes: ByteArray,
+        width: Int,
+        height: Int,
+        advances: FloatArray
+    )
+    @JvmStatic external fun nativeApplyCareerJson(rendererHandle: Long, json: String)
+    @JvmStatic external fun nativeSetAuthState(
+        rendererHandle: Long,
+        signedIn: Boolean,
+        uid: String,
+        displayName: String,
+        hasSave: Boolean
+    )
+    @JvmStatic external fun nativeRequestCareerSnapshotJson(rendererHandle: Long): String
+    @JvmStatic external fun nativePollCareerAction(engineHandle: Long): String
 
     fun buildTelemetrySnapshot(
         floats: FloatArray,

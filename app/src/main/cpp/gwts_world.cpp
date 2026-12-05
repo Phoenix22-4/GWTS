@@ -619,12 +619,12 @@ TunnelAndBridgeManager::TunnelAndBridgeManager() {
         b.finalize();
         bridges.push_back(b);
     };
-    addBridge("metro_river_viaduct", 0.0, 48.0, 1980.0, 0.0, 48.0, 2260.0, 13.5, 70.0, true);
-    addBridge("e50_metro_overpass", -100.0, 21.8, 0.0, 300.0, 21.8, 0.0, 11.0, 80.0, false);
-    addBridge("coastal_estuary_causeway", -5960.0, 26.0, 1380.0, -5960.0, 26.0, 1620.0, 10.5, 80.0, false);
-    addBridge("e50_east_river_bridge", 1200.0, 70.0, 2240.0, 1200.0, 70.0, 2520.0, 13.5, 70.0, true);
-    addBridge("orbital_west_estuary_bridge", -5600.0, 28.0, 1360.0, -5600.0, 28.0, 1680.0, 13.5, 100.0, false);
-    addBridge("orbital_east_river_bridge", 2350.0, 112.0, 2680.0, 2350.0, 112.0, 3020.0, 13.5, 68.0, false);
+    addBridge("metro_river_viaduct", 0.0, 48.0, 1980.0, 0.0, 48.0, 2260.0, 14.0, 70.0, true);
+    addBridge("e50_metro_overpass", -100.0, 21.8, 0.0, 300.0, 21.8, 0.0, 14.0, 80.0, false);
+    addBridge("coastal_estuary_causeway", -5960.0, 26.0, 1380.0, -5960.0, 26.0, 1620.0, 11.2, 80.0, false);
+    addBridge("e50_east_river_bridge", 1200.0, 70.0, 2240.0, 1200.0, 70.0, 2520.0, 14.0, 70.0, true);
+    addBridge("orbital_west_estuary_bridge", -5600.0, 28.0, 1360.0, -5600.0, 28.0, 1680.0, 14.0, 100.0, false);
+    addBridge("orbital_east_river_bridge", 2350.0, 112.0, 2680.0, 2350.0, 112.0, 3020.0, 14.0, 68.0, false);
 }
 
 bool TunnelAndBridgeManager::shouldCutTerrainAt(double x, double z, double quadHalfSizeM) const {
@@ -633,6 +633,16 @@ bool TunnelAndBridgeManager::shouldCutTerrainAt(double x, double z, double quadH
 }
 
 bool TunnelAndBridgeManager::sampleTunnelDeck(double x, double z, double refY, double& outY) const {
+    float dummyNorm[3];
+    return sampleTunnelDeckInfo(x, z, refY, outY, dummyNorm);
+}
+
+bool TunnelAndBridgeManager::sampleBridgeDeck(double x, double z, double refY, double& outY) const {
+    float dummyNorm[3];
+    return sampleBridgeDeckInfo(x, z, refY, outY, dummyNorm);
+}
+
+bool TunnelAndBridgeManager::sampleTunnelDeckInfo(double x, double z, double refY, double& outY, float outNorm[3]) const {
     for (const auto& t : tunnels) {
         const double rx = x - t.startX, rz = z - t.startZ;
         const double along = rx * t.dirX + rz * t.dirZ;
@@ -643,17 +653,42 @@ bool TunnelAndBridgeManager::sampleTunnelDeck(double x, double z, double refY, d
         const double deckY = t.startY + (t.endY - t.startY) * frac;
         if (refY <= deckY + t.archHeightM + 4.0) {
             outY = deckY;
+            const double slope = (t.endY - t.startY) / std::max(1.0, t.lengthM);
+            const double nx = -t.dirX * slope;
+            const double ny = 1.0;
+            const double nz = -t.dirZ * slope;
+            const double len = std::max(1e-5, std::sqrt(nx * nx + ny * ny + nz * nz));
+            outNorm[0] = static_cast<float>(nx / len);
+            outNorm[1] = static_cast<float>(ny / len);
+            outNorm[2] = static_cast<float>(nz / len);
             return true;
         }
     }
     return false;
 }
 
-bool TunnelAndBridgeManager::sampleBridgeDeck(double x, double z, double refY, double& outY) const {
+bool TunnelAndBridgeManager::sampleBridgeDeckInfo(double x, double z, double refY, double& outY, float outNorm[3],
+                                                  double* outAbsLat, double* outHalfWidthM,
+                                                  double* outRightX, double* outRightZ,
+                                                  double* outSignedLat) const {
     for (const auto& b : bridges) {
         double deckY = 0.0;
         if (b.sampleDeckY(x, z, deckY) && refY >= deckY - 4.0) {
             outY = deckY;
+            const double slope = (b.endY - b.startY) / std::max(1.0, b.lengthM);
+            const double nx = -b.dirX * slope;
+            const double ny = 1.0;
+            const double nz = -b.dirZ * slope;
+            const double len = std::max(1e-5, std::sqrt(nx * nx + ny * ny + nz * nz));
+            outNorm[0] = static_cast<float>(nx / len);
+            outNorm[1] = static_cast<float>(ny / len);
+            outNorm[2] = static_cast<float>(nz / len);
+            const double signedLat = (x - b.startX) * b.rightX + (z - b.startZ) * b.rightZ;
+            if (outAbsLat) *outAbsLat = std::abs(signedLat);
+            if (outHalfWidthM) *outHalfWidthM = b.halfWidthM;
+            if (outRightX) *outRightX = b.rightX;
+            if (outRightZ) *outRightZ = b.rightZ;
+            if (outSignedLat) *outSignedLat = signedLat;
             return true;
         }
     }
@@ -1068,7 +1103,7 @@ void RoadNetwork::build(const ContinentalTerrainWorld& world) {
     }, world, false, 0.0, true, 26.0, 26.0);
     addExplicitElevRoute("Coastal_CausewayBridge", RoadTier::ARTERIAL, {{-5960.0,26.0,1380.0},{-5960.0,26.0,1620.0}}, true, false, 20.0);
     addSplineRoute("Coastal_North", RoadTier::ARTERIAL, {
-        {-5960.0,1620.0},{-5960.0,4600.0},{-5960.0,7800.0},{-5960.0,14800.0},{-5960.0,22000.0}
+        {-5960.0,1620.0},{-5960.0,4600.0},{-5960.0,10400.0},{-5960.0,16500.0},{-5960.0,22000.0}
     }, world, true, 26.0, false, 0.0, 26.0);
 
     addSplineRoute("Continental_Orbital_South", RoadTier::MOTORWAY, {
@@ -1193,10 +1228,6 @@ void RoadNetwork::build(const ContinentalTerrainWorld& world) {
     registerHubJunction("Orbital_Ruhr_Fork",      5600.0, -1800.0, sampleSpineY(5600.0, -1800.0), 22.0, RoadTier::MOTORWAY, RoadJunctionKind::T_JUNCTION, false, false, {0.0, kPi * 0.5, kPi * 1.5});
     registerHubJunction("Alpine_Gateway_Junc",    4000.0,  3000.0, sampleSpineY(4000.0, 3000.0), 20.0, RoadTier::ARTERIAL, RoadJunctionKind::FOUR_WAY, false, false, {0.0, kPi * 0.5, kPi, kPi * 1.5});
     registerHubJunction("Strasbourg_Gorge_Junc",  3920.0,  3920.0, sampleGroundY(3920.0, 3920.0), 18.0, RoadTier::ALPINE_PASS, RoadJunctionKind::T_JUNCTION, false, false, {0.0, kPi * 0.5, kPi * 1.5});
-    registerHubJunction("Lille_Plains_Rbt",      -5200.0,-14200.0, sampleGroundY(-5200.0,-14200.0), 24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
-    registerHubJunction("Brussels_Ruhr_Rbt",     11500.0,-12500.0, sampleGroundY(11500.0,-12500.0), 24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
-    registerHubJunction("Zurich_Piedmont_Rbt",   14200.0, 12800.0, sampleSpineY(14200.0, 12800.0), 24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
-    registerHubJunction("Milan_South_Rbt",       17500.0, 22500.0, sampleSpineY(17500.0, 22500.0), 24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
 
     // 3. Emit Metro Street Grid Block-by-Block (solver trims cleanly to junction buffers!)
     auto emitStreetLink = [&](const std::string& rname, RoadTier tier,
@@ -1250,8 +1281,9 @@ void RoadNetwork::build(const ContinentalTerrainWorld& world) {
     addSplineRoute("Strasbourg_Gorge_Spur", RoadTier::ALPINE_PASS, {{4000.0,3000.0},{3940.0,3480.0},{3920.0,3920.0}}, world, true, sampleSpineY(4000.0,3000.0), false, 0.0, 22.0);
     addSplineRoute("North_Farmland_Loop", RoadTier::ARTERIAL, {{-5600.0,3200.0},{-2600.0,2900.0},{0.0,3600.0},{1600.0,3700.0},{2350.0,3020.0}}, world, false, 0.0, true, 112.0, 28.0);
 
+    const size_t panStartIdx = segments.size();
     addSplineRoute("M1_Lille_North", RoadTier::MOTORWAY, {
-        {0.0,-4500.0},{-2100.0,-8900.0},{-5200.0,-14200.0},{-5200.0,-22500.0}
+        {0.0,-4500.0},{-2100.0,-8900.0},{-5200.0,-14200.0},{-5200.0,-19500.0},{-5200.0,-22500.0}
     }, world, true, sampleSpineY(0.0,-4500.0), false, 0.0, 30.0);
     addSplineRoute("M2_Ruhr_NE", RoadTier::MOTORWAY, {
         {5600.0,-1800.0},{7900.0,-6400.0},{11500.0,-12500.0},{18500.0,-21000.0}
@@ -1259,6 +1291,40 @@ void RoadNetwork::build(const ContinentalTerrainWorld& world) {
     addSplineRoute("E50_Milan_Corridor", RoadTier::MOTORWAY, {
         {14200.0,12800.0},{15800.0,17400.0},{17500.0,22500.0},{21000.0,27500.0}
     }, world, true, sampleSpineY(14200.0,12800.0), false, 0.0, 30.0);
+    addSplineRoute("Iberia_Corridor", RoadTier::MOTORWAY, {
+        {0.0,15500.0},{-1300.0,15650.0},{-2600.0,15800.0},{-4300.0,16150.0},{-5960.0,16500.0}
+    }, world, true, sampleSpineY(0.0,15500.0), true, sampleSpineY(-5960.0,16500.0), 30.0);
+    addSplineRoute("East_Poland_Motorway", RoadTier::MOTORWAY, {
+        {5600.0,-1800.0},{10800.0,-3600.0},{15400.0,-5200.0},{19500.0,-6800.0}
+    }, world, true, sampleSpineY(5600.0,-1800.0), false, 0.0, 32.0);
+    addSegmentsToBuckets(panStartIdx);
+
+    const double warsawY = sampleSpineY(19500.0, -6800.0);
+    const double ruhrY   = sampleSpineY(11500.0, -12500.0);
+    const double milanY  = sampleSpineY(17500.0,  22500.0);
+    const size_t panLinkIdx = segments.size();
+    addSplineRoute("M2_Warsaw_Link", RoadTier::MOTORWAY, {
+        {11500.0,-12500.0},{15500.0,-9600.0},{19500.0,-6800.0}
+    }, world, true, ruhrY, true, warsawY, 32.0);
+    addSplineRoute("Balkan_Corridor_E80", RoadTier::MOTORWAY, {
+        {19500.0,-6800.0},{21200.0,1200.0},{22600.0,8200.0},{23500.0,14500.0}
+    }, world, true, warsawY, false, 0.0, 32.0);
+    addSegmentsToBuckets(panLinkIdx);
+    const double istanbulY = sampleSpineY(23500.0, 14500.0);
+    addSplineRoute("Milan_Istanbul_South", RoadTier::MOTORWAY, {
+        {17500.0,22500.0},{20600.0,18600.0},{23500.0,14500.0}
+    }, world, true, milanY, true, istanbulY, 32.0);
+
+    addSegmentsToBuckets(panStartIdx);
+    registerHubJunction("Lille_Plains_Rbt",       -5200.0,-14200.0, sampleSpineY(-5200.0,-14200.0), 24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
+    registerHubJunction("London_Thames_Rbt",      -5200.0,-19500.0, sampleSpineY(-5200.0,-19500.0), 24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
+    registerHubJunction("Brussels_Ruhr_Rbt",      11500.0,-12500.0, sampleSpineY(11500.0,-12500.0), 24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
+    registerHubJunction("Zurich_Piedmont_Rbt",    14200.0, 12800.0, sampleSpineY(14200.0, 12800.0), 24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
+    registerHubJunction("Milan_South_Rbt",        17500.0, 22500.0, sampleSpineY(17500.0, 22500.0), 24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
+    registerHubJunction("Madrid_Iberia_Rbt",      -2600.0, 15800.0, sampleSpineY(-2600.0, 15800.0), 24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
+    registerHubJunction("Lisbon_Port_Rbt",        -5960.0, 16500.0, sampleSpineY(-5960.0, 16500.0), 24.0, RoadTier::ARTERIAL, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi * 1.5});
+    registerHubJunction("Warsaw_East_Rbt",        19500.0, -6800.0, sampleSpineY(19500.0, -6800.0), 24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
+    registerHubJunction("Istanbul_Bosphorus_Rbt", 23500.0, 14500.0, sampleSpineY(23500.0, 14500.0), 24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
 
     const std::vector<std::vector<std::pair<double, double>>> dirtLanes = {
         {{-4800.0,-2200.0},{-3200.0,-2000.0},{-1800.0,-2200.0}},
@@ -1512,6 +1578,12 @@ bool RoadNetwork::sampleRoadAt(double x, double z, RoadSample& out, bool surface
             out.isBridge = false;
             out.isTunnel = false;
             out.bankAngleRad = 0.0f;
+            out.normalX = 0.0f;
+            out.normalY = 1.0f;
+            out.normalZ = 0.0f;
+            out.dirX = 1.0; out.dirZ = 0.0;
+            out.rightX = 0.0; out.rightZ = 1.0;
+            out.signedLateralM = 0.0;
             out.onRoadSurface = inPlaza;
             out.inCarveZone = true;
             out.embankmentBlend = inPlaza ? 1.0 : (1.0 - WorldNoise::smoothstep(0.0, 1.0, std::clamp((juncDist - (junc->radiusM + 1.5)) / kEmbankmentSkirtM, 0.0, 1.0)));
@@ -1524,13 +1596,28 @@ bool RoadNetwork::sampleRoadAt(double x, double z, RoadSample& out, bool surface
     const double surfaceW = spec.halfWidthM + spec.shoulderM;
     const float bankRad = bestSeg->bankAngle0 + (bestSeg->bankAngle1 - bestSeg->bankAngle0) * static_cast<float>(bestT);
     const double clampedLat = std::clamp(bestSignedLat, -static_cast<double>(surfaceW), static_cast<double>(surfaceW));
-    out.roadDeckY = WorldNoise::lerp(bestSeg->y0, bestSeg->y1, bestT) + clampedLat * std::tan(static_cast<double>(bankRad));
+    const double tanB = std::tan(static_cast<double>(bankRad));
+    const double slopeLong = (bestSeg->y1 - bestSeg->y0) / std::max(0.5, bestSeg->lengthM);
+    const double nx = tanB * bestSeg->dirZ - bestSeg->dirX * slopeLong;
+    const double ny = 1.0;
+    const double nz = -bestSeg->dirZ * slopeLong - tanB * bestSeg->dirX;
+    const double nLen = std::max(1e-5, std::sqrt(nx * nx + ny * ny + nz * nz));
+
+    out.roadDeckY = WorldNoise::lerp(bestSeg->y0, bestSeg->y1, bestT) + clampedLat * tanB;
     out.distanceM = bestDist;
     out.halfWidthM = spec.halfWidthM;
     out.surfaceType = spec.surface;
     out.isBridge = bestSeg->isBridge;
     out.isTunnel = bestSeg->isTunnel;
     out.bankAngleRad = bankRad;
+    out.normalX = static_cast<float>(nx / nLen);
+    out.normalY = static_cast<float>(ny / nLen);
+    out.normalZ = static_cast<float>(nz / nLen);
+    out.dirX = bestSeg->dirX;
+    out.dirZ = bestSeg->dirZ;
+    out.rightX = bestSeg->rightX;
+    out.rightZ = bestSeg->rightZ;
+    out.signedLateralM = bestSignedLat;
     out.onRoadSurface = bestDist <= surfaceW;
     out.inCarveZone = !bestSeg->isBridge && !bestSeg->isTunnel;
     out.embankmentBlend = (bestDist <= surfaceW) ? 1.0 : (1.0 - WorldNoise::smoothstep(0.0, 1.0, std::clamp((bestDist - surfaceW) / kEmbankmentSkirtM, 0.0, 1.0)));
@@ -1865,7 +1952,12 @@ bool RoadNetwork::buildCellRoadMesh(double cellOriginX, double cellOriginZ, doub
                             const float wL = std::min(curbOut, walkOut), wR = std::max(curbOut, walkOut);
                             appendQuadComputedNormal(verts, inds, lx0 + rx * wL, ly0 + 0.155f, lz0 + rz * wL, lx0 + rx * wR, ly0 + 0.155f, lz0 + rz * wR, lx1 + rx * wR, ly1 + 0.155f, lz1 + rz * wR, lx1 + rx * wL, ly1 + 0.155f, lz1 + rz * wL, 0.54f, 0.52f, 0.49f);
                         }
-                    } else if (!s.isBridge && !s.isTunnel && (s.tier == RoadTier::MOTORWAY || s.tier == RoadTier::ALPINE_PASS)) {
+                    } else if (!s.isBridge && !s.isTunnel &&
+                               (s.tier == RoadTier::MOTORWAY ||
+                                s.tier == RoadTier::ALPINE_PASS ||
+                                s.routeName == "E50_Metro_WestRamp" ||
+                                s.routeName == "E50_Metro_EastRamp" ||
+                                s.routeName.rfind("Interchange", 0) == 0)) {
                         // Continuous 3D galvanized steel W-beam guardrail + vertical I-posts every ~6m
                         for (int side = -1; side <= 1; side += 2) {
                             const float gOff = static_cast<float>(side) * (hw + spec.shoulderM - 0.30f);
@@ -2512,16 +2604,20 @@ bool ContinentalTerrainWorld::sampleGroundSurface(double x, double z, double ref
 
     if ((layerMask & GroundLayerMask::TUNNEL) != 0) {
         double td = 0.0;
-        if (tunnelBridgeManager.sampleTunnelDeck(x, z, effectiveRefY, td)) {
+        float tNorm[3] = {0.0f, 1.0f, 0.0f};
+        if (tunnelBridgeManager.sampleTunnelDeckInfo(x, z, effectiveRefY, td, tNorm)) {
             outHit.hit = true; outHit.hitY = td; outHit.surfaceType = SurfaceType::CONCRETE;
+            outHit.normalX = tNorm[0]; outHit.normalY = tNorm[1]; outHit.normalZ = tNorm[2];
             outHit.frictionMu = surfaceTypeFriction(SurfaceType::CONCRETE); outHit.inTunnel = true;
             return true;
         }
     }
     if ((layerMask & GroundLayerMask::BRIDGE) != 0) {
         double bd = 0.0;
-        if (tunnelBridgeManager.sampleBridgeDeck(x, z, effectiveRefY, bd)) {
+        float bNorm[3] = {0.0f, 1.0f, 0.0f};
+        if (tunnelBridgeManager.sampleBridgeDeckInfo(x, z, effectiveRefY, bd, bNorm)) {
             outHit.hit = true; outHit.hitY = bd; outHit.surfaceType = SurfaceType::ASPHALT_DRY;
+            outHit.normalX = bNorm[0]; outHit.normalY = bNorm[1]; outHit.normalZ = bNorm[2];
             outHit.frictionMu = surfaceTypeFriction(SurfaceType::ASPHALT_DRY); outHit.onBridge = true;
             return true;
         }
@@ -2549,6 +2645,7 @@ bool ContinentalTerrainWorld::sampleGroundSurface(double x, double z, double ref
         RoadSample rs;
         if (roadNetwork.sampleRoadAt(x, z, rs, true) && rs.onRoadSurface) {
             outHit.hit = true; outHit.hitY = rs.roadDeckY; outHit.surfaceType = rs.surfaceType;
+            outHit.normalX = rs.normalX; outHit.normalY = rs.normalY; outHit.normalZ = rs.normalZ;
             outHit.frictionMu = surfaceTypeFriction(rs.surfaceType);
             return true;
         }

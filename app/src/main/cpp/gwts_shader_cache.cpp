@@ -481,7 +481,17 @@ out vec4 fragColor;
 void main() {
     float mode = vModeParam.x;
     float innerRatio = vModeParam.y;
-    if (mode > 1.5) {
+    if (mode > 3.5) {
+        float a = texture(uFontTex, vUv).a;
+        if (a < 0.015) discard;
+        fragColor = vec4(vColor.rgb, vColor.a * a);
+        return;
+    }
+    if (mode > 2.5) {
+        fragColor = texture(uFontTex, vUv) * vColor;
+        return;
+    }
+    if (mode > 1.5 && mode < 2.5) {
         float dist = texture(uFontTex, vUv).a;
         float w = max(fwidth(dist) * 0.85, 0.045);
         float a = smoothstep(0.50 - w, 0.50 + w, dist);

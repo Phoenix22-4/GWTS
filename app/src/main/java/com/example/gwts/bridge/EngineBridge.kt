@@ -158,6 +158,7 @@ data class TelemetrySnapshot(
 class EngineBridge {
     val inputRing = LockFreeInputRing(256)
     private val publishedTelemetry = AtomicReference(TelemetrySnapshot())
+    @Volatile var actionListener: ((String) -> Unit)? = null
 
     fun publishTelemetry(snapshot: TelemetrySnapshot) {
         publishedTelemetry.set(snapshot)
@@ -176,6 +177,14 @@ class EngineBridge {
                 ev.arg2,
                 ev.intArg
             )
+        }
+        val listener = actionListener
+        if (listener != null) {
+            while (true) {
+                val action = GwtsNativeEngine.nativePollCareerAction(engineHandle)
+                if (action.isEmpty()) break
+                listener.invoke(action)
+            }
         }
     }
 }
