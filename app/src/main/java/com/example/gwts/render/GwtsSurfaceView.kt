@@ -1,25 +1,29 @@
 package com.example.gwts.render
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.Context
-import android.opengl.GLSurfaceView
+import android.os.Build
+import android.os.PowerManager
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.SurfaceHolder
+import android.view.SurfaceView
 import com.example.gwts.bridge.EngineBridge
+import com.example.gwts.bridge.GwtsNativeEngine
 import com.example.gwts.bridge.InputActionType
 
 /**
- * OpenGL ES 3.0 GLSurfaceView forwarding multi-touch orbit & pinch-zoom gestures
- * through the lock-free EngineBridge InputRing and Surface handle for Frame Pacing.
+ * Minimal SurfaceView host passing Surface lifecycle directly to the C++ EGL/GLES3 renderer
+ * (`gwts_renderer.cpp`) and forwarding touch/pinch gestures into EngineBridge's lock-free ring.
  */
 @SuppressLint("ViewConstructor")
 class GwtsSurfaceView(
     context: Context,
     private val bridge: EngineBridge
-) : GLSurfaceView(context) {
+) : SurfaceView(context), SurfaceHolder.Callback {
 
-    val gwtsRenderer: GwtsRenderer
+    private var nativeRendererHandle: Long = 0L
 
     private val scaleDetector = ScaleGestureDetector(
         context,
@@ -33,14 +37,24 @@ class GwtsSurfaceView(
     )
 
     init {
-        setEGLContextClientVersion(3)
-        preserveEGLContextOnPause = true
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            setSurfaceLifecycle(SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT)
+        holder.addCallback(this)
+        if (GwtsNativeEngine.isNativeLoaded) {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val memInfo = ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(memInfo)
+            val totalRamMb = if (memInfo.totalMem > 0L) memInfo.totalMem / (1024L * 1024L) else 6144L
+            nativeRendererHandle = GwtsNativeEngine.nativeCreateRenderer(bridge, totalRamMb, context.assets)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    val headroom = pm?.getThermalHeadroom(5) ?: 0.5f
+                    if (!headroom.isNaN() && headroom >= 0f && nativeRendererHandle != 0L) {
+                        GwtsNativeEngine.nativeSetThermalHeadroom(nativeRendererHandle, headroom)
+                    }
+                } catch (_: Throwable) {
+                }
+            }
         }
-        gwtsRenderer = GwtsRenderer(context, bridge)
-        setRenderer(gwtsRenderer)
-        renderMode = RENDERMODE_CONTINUOUSLY
         bridge.inputRing.tryPush(
             InputActionType.SET_DISPLAY_METRICS,
             arg0 = context.resources.displayMetrics.density.toDouble(),
@@ -50,18 +64,26 @@ class GwtsSurfaceView(
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
-        super.surfaceCreated(holder)
-        gwtsRenderer.attachSurface(holder.surface)
+        if (nativeRendererHandle != 0L && holder.surface.isValid) {
+            GwtsNativeEngine.nativeOnNativeSurfaceCreated(nativeRendererHandle, holder.surface)
+        }
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
-        super.surfaceChanged(holder, format, w, h)
-        gwtsRenderer.attachSurface(holder.surface)
+        if (nativeRendererHandle != 0L && holder.surface.isValid) {
+            GwtsNativeEngine.nativeOnNativeSurfaceChanged(
+                nativeRendererHandle,
+                holder.surface,
+                w.coerceAtLeast(1),
+                h.coerceAtLeast(1)
+            )
+        }
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
-        gwtsRenderer.attachSurface(null)
-        super.surfaceDestroyed(holder)
+        if (nativeRendererHandle != 0L) {
+            GwtsNativeEngine.nativeOnNativeSurfaceDestroyed(nativeRendererHandle)
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -101,19 +123,23 @@ class GwtsSurfaceView(
         return true
     }
 
-    override fun onPause() {
-        gwtsRenderer.onHostPause()
-        super.onPause()
+    fun onPause() {
+        if (nativeRendererHandle != 0L) {
+            GwtsNativeEngine.nativeOnRendererPause(nativeRendererHandle)
+        }
     }
 
-    override fun onResume() {
-        super.onResume()
-        gwtsRenderer.onHostResume()
+    fun onResume() {
+        if (nativeRendererHandle != 0L) {
+            GwtsNativeEngine.nativeOnRendererResume(nativeRendererHandle)
+        }
     }
 
     fun release() {
-        queueEvent {
-            gwtsRenderer.release()
+        val handle = nativeRendererHandle
+        nativeRendererHandle = 0L
+        if (handle != 0L && GwtsNativeEngine.isNativeLoaded) {
+            GwtsNativeEngine.nativeDestroyRenderer(handle)
         }
     }
 }

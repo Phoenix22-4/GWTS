@@ -52,6 +52,24 @@ object GwtsNativeEngine {
 
     @JvmStatic external fun nativeSampleTerrainHeight(handle: Long, x: Double, z: Double): Double
 
+    @JvmStatic external fun nativeCreateRenderer(
+        bridge: EngineBridge,
+        totalRamMb: Long,
+        assetManager: AssetManager
+    ): Long
+    @JvmStatic external fun nativeDestroyRenderer(rendererHandle: Long)
+    @JvmStatic external fun nativeOnNativeSurfaceCreated(rendererHandle: Long, surface: android.view.Surface)
+    @JvmStatic external fun nativeOnNativeSurfaceChanged(
+        rendererHandle: Long,
+        surface: android.view.Surface,
+        width: Int,
+        height: Int
+    )
+    @JvmStatic external fun nativeOnNativeSurfaceDestroyed(rendererHandle: Long)
+    @JvmStatic external fun nativeOnRendererPause(rendererHandle: Long)
+    @JvmStatic external fun nativeOnRendererResume(rendererHandle: Long)
+    @JvmStatic external fun nativeSetThermalHeadroom(rendererHandle: Long, headroom: Float)
+
     fun buildTelemetrySnapshot(
         floats: FloatArray,
         doubles: DoubleArray,

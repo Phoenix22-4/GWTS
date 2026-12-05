@@ -244,7 +244,7 @@ void NativeGpuMesh::updateInstancesAndDraw(const InstanceBatcher& batcher) {
     glBindVertexArray(0);
 }
 
-void NativeGpuMesh::drawSingle() {
+void NativeGpuMesh::drawSingle() const {
     if (!vaoId || indexCount <= 0) return;
     glBindVertexArray(vaoId);
     glDrawElements(GL_TRIANGLES, indexCount, useIntIndices ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT, nullptr);
@@ -294,6 +294,10 @@ GwtsNativeEngine::~GwtsNativeEngine() {
     for (auto& c : cellBundles_) c.release();
     for (auto& m : propMeshes_) m.release();
     playerRigMesh_.release();
+    wheelMesh_.release();
+    bayMarkerMesh_.release();
+    aiTrainLocoMesh_.release();
+    aiTrainCarMesh_.release();
     fullscreenQuadMesh_.release();
     farContinentMesh_.release();
     tbdrTarget_.release();
@@ -378,35 +382,84 @@ void GwtsNativeEngine::buildPropUnitMeshes() {
     boxB.addBox(-0.50f,-0.50f,-0.50f, 0.50f,0.50f,0.50f);
     propMeshes_[3].uploadIndexedUnitMesh(boxB.verts.data(), static_cast<int32_t>(boxB.verts.size() / 6), boxB.inds.data(), static_cast<int32_t>(boxB.inds.size()), 1024);
 
-    // Visible 3D Player Heavy Transit Rig (local +X forward, Y up from 0 on ground)
-    RichMeshBuilder rig;
-    rig.addBox(-4.4f, 0.55f, -1.05f,  4.3f, 0.95f,  1.05f, 0.14f, 0.16f, 0.20f);
-    rig.addBox( 4.25f, 0.42f, -1.25f, 4.55f, 0.90f,  1.25f, 0.72f, 0.74f, 0.78f);
-    rig.addBox(-4.55f, 0.48f, -1.25f,-4.35f, 0.88f,  1.25f, 0.25f, 0.27f, 0.30f);
-    rig.addBox( 1.55f, 0.95f, -1.26f, 4.35f, 3.25f,  1.26f, 0.14f, 0.44f, 0.82f);
-    rig.addBox( 1.60f, 3.25f, -1.16f, 3.70f, 3.68f,  1.16f, 0.90f, 0.92f, 0.95f);
-    rig.addBox( 4.28f, 1.95f, -1.10f, 4.39f, 2.95f,  1.10f, 0.12f, 0.22f, 0.32f);
-    rig.addBox( 2.40f, 2.00f, -1.29f, 3.85f, 2.88f,  1.29f, 0.12f, 0.22f, 0.32f);
-    rig.addBox( 4.33f, 1.08f, -0.78f, 4.42f, 1.78f,  0.78f, 0.22f, 0.25f, 0.29f);
-    rig.addBox( 4.35f, 0.98f, -1.18f, 4.45f, 1.24f, -0.84f, 1.00f, 0.96f, 0.78f);
-    rig.addBox( 4.35f, 0.98f,  0.84f, 4.45f, 1.24f,  1.18f, 1.00f, 0.96f, 0.78f);
-    rig.addBox( 3.10f, 3.68f, -0.82f, 3.45f, 3.88f, -0.25f, 0.98f, 0.64f, 0.10f);
-    rig.addBox( 3.10f, 3.68f,  0.25f, 3.45f, 3.88f,  0.82f, 0.98f, 0.64f, 0.10f);
-    rig.addBox(-4.35f, 1.02f, -1.30f, 1.35f, 3.72f,  1.30f, 0.88f, 0.90f, 0.92f);
-    rig.addBox(-4.37f, 1.90f, -1.32f, 1.37f, 2.28f,  1.32f, 0.94f, 0.42f, 0.10f);
-    rig.addBox(-4.42f, 1.10f, -1.16f,-4.34f, 1.42f, -0.78f, 0.96f, 0.14f, 0.12f);
-    rig.addBox(-4.42f, 1.10f,  0.78f,-4.34f, 1.42f,  1.16f, 0.96f, 0.14f, 0.12f);
-    // Wing mirror arms on cab sides
-    rig.addBox( 3.55f, 2.15f, -1.52f, 3.75f, 2.75f, -1.28f, 0.16f, 0.18f, 0.22f);
-    rig.addBox( 3.55f, 2.15f,  1.28f, 3.75f, 2.75f,  1.52f, 0.16f, 0.18f, 0.22f);
-
-    const float wheelX[3] = { 3.15f, -1.75f, -3.35f };
-    for (float wx : wheelX) {
-        rig.addBox(wx - 0.56f, 0.00f, -1.36f, wx + 0.56f, 1.12f, -0.96f, 0.08f, 0.09f, 0.10f);
-        rig.addBox(wx - 0.56f, 0.00f,  0.96f, wx + 0.56f, 1.12f,  1.36f, 0.08f, 0.09f, 0.10f);
-        rig.addBox(wx - 0.28f, 0.28f, -1.38f, wx + 0.28f, 0.84f, -1.34f, 0.68f, 0.72f, 0.76f);
-        rig.addBox(wx - 0.28f, 0.28f,  1.34f, wx + 0.28f, 0.84f,  1.38f, 0.68f, 0.72f, 0.76f);
+    // High-detail cylindrical Wheel + Alloy Rim unit mesh (radius=1.0, Z width=[-0.5, +0.5], spin around Z)
+    {
+        RichMeshBuilder wb;
+        constexpr int kSegs = 20;
+        constexpr float kHalfW = 0.50f;
+        constexpr float kRimR = 0.56f;
+        constexpr float kHubR = 0.22f;
+        for (int i = 0; i < kSegs; ++i) {
+            const float a0 = (2.0f * 3.14159265f * i) / kSegs;
+            const float a1 = (2.0f * 3.14159265f * (i + 1)) / kSegs;
+            const float c0 = std::cos(a0), s0 = std::sin(a0);
+            const float c1 = std::cos(a1), s1 = std::sin(a1);
+            const float trCol = (i % 2 == 0) ? 0.08f : 0.11f;
+            // Outer rubber tread band (CCW facing outward)
+            wb.addQuad(c0, s0,  kHalfW,  c1, s1,  kHalfW,
+                       c1, s1, -kHalfW,  c0, s0, -kHalfW, trCol, trCol + 0.01f, trCol + 0.02f);
+            // Left (-Z) and Right (+Z) tire sidewalls (kRimR -> 1.0)
+            wb.addQuad(c0 * kRimR, s0 * kRimR, -kHalfW,  c1 * kRimR, s1 * kRimR, -kHalfW,
+                       c1,         s1,         -kHalfW,  c0,         s0,         -kHalfW, 0.10f, 0.11f, 0.13f);
+            wb.addQuad(c1 * kRimR, s1 * kRimR,  kHalfW,  c0 * kRimR, s0 * kRimR,  kHalfW,
+                       c0,         s0,          kHalfW,  c1,         s1,          kHalfW, 0.10f, 0.11f, 0.13f);
+            // Left and Right metallic alloy rim inner rings (kHubR -> kRimR)
+            const float rimShade = (i % 4 == 0) ? 0.84f : 0.52f;
+            wb.addQuad(c0 * kHubR, s0 * kHubR, -kHalfW * 0.94f, c1 * kHubR, s1 * kHubR, -kHalfW * 0.94f,
+                       c1 * kRimR, s1 * kRimR, -kHalfW * 0.94f, c0 * kRimR, s0 * kRimR, -kHalfW * 0.94f,
+                       rimShade, rimShade + 0.02f, rimShade + 0.05f);
+            wb.addQuad(c1 * kHubR, s1 * kHubR,  kHalfW * 0.94f, c0 * kHubR, s0 * kHubR,  kHalfW * 0.94f,
+                       c0 * kRimR, s0 * kRimR,  kHalfW * 0.94f, c1 * kRimR, s1 * kRimR,  kHalfW * 0.94f,
+                       rimShade, rimShade + 0.02f, rimShade + 0.05f);
+        }
+        // Center axle lug cap protruding slightly past sidewalls
+        wb.addBox(-0.20f, -0.20f, -kHalfW * 1.04f, 0.20f, 0.20f, kHalfW * 1.04f, 0.72f, 0.76f, 0.82f);
+        wheelMesh_.uploadRichMesh(wb.data);
     }
+
+    // Highlighted 3D HQ Pickup / Destination Bay Marker (chevron frame + corner light bollards)
+    {
+        RichMeshBuilder bm;
+        // Glowing emerald/amber floor frame strips sitting just above road (0.04..0.11m)
+        bm.addBox(-5.6f, 0.03f, -2.8f,  5.6f, 0.11f, -2.4f, 0.16f, 0.92f, 0.44f);
+        bm.addBox(-5.6f, 0.03f,  2.4f,  5.6f, 0.11f,  2.8f, 0.16f, 0.92f, 0.44f);
+        bm.addBox(-5.6f, 0.03f, -2.4f, -5.2f, 0.11f,  2.4f, 0.16f, 0.92f, 0.44f);
+        bm.addBox( 5.2f, 0.03f, -2.4f,  5.6f, 0.11f,  2.4f, 0.98f, 0.68f, 0.16f);
+        // Center loading bay pad stripes
+        bm.addBox(-3.6f, 0.02f, -1.8f,  3.6f, 0.06f,  1.8f, 0.10f, 0.32f, 0.22f);
+        // 4 Illuminated safety bollards at bay corners
+        const float bx[2] = {-5.4f, 5.4f};
+        const float bz[2] = {-2.6f, 2.6f};
+        for (float x : bx) {
+            for (float z : bz) {
+                bm.addBox(x - 0.14f, 0.05f, z - 0.14f, x + 0.14f, 1.10f, z + 0.14f, 0.18f, 0.22f, 0.28f);
+                bm.addBox(x - 0.17f, 1.10f, z - 0.17f, x + 0.17f, 1.48f, z + 0.17f, 0.24f, 0.96f, 0.52f);
+            }
+        }
+        bayMarkerMesh_.uploadRichMesh(bm.data);
+    }
+
+    // Autonomous AI European Freight Locomotive + Container Wagon meshes (Y=0 sits on rail crown)
+    {
+        RichMeshBuilder lb;
+        lb.addBox(-9.20f, 0.75f, -1.46f,  9.20f, 3.85f,  1.46f, 0.84f, 0.14f, 0.16f); // Vectron Red body
+        lb.addBox(-9.10f, 2.25f, -1.48f,  9.10f, 2.62f,  1.48f, 0.95f, 0.96f, 0.98f); // White stripe
+        lb.addBox( 9.00f, 2.38f, -1.24f,  9.26f, 3.30f,  1.24f, 0.10f, 0.18f, 0.28f); // Front cab glass
+        lb.addBox(-9.26f, 2.38f, -1.24f, -9.00f, 3.30f,  1.24f, 0.10f, 0.18f, 0.28f); // Rear cab glass
+        lb.addBox(-4.10f, 3.85f, -0.72f, -2.30f, 4.45f,  0.72f, 0.62f, 0.66f, 0.72f); // Pantograph
+        lb.addBox(-7.40f, 0.00f, -1.08f, -4.00f, 0.85f,  1.08f, 0.12f, 0.14f, 0.16f); // Rear bogie
+        lb.addBox( 4.00f, 0.00f, -1.08f,  7.40f, 0.85f,  1.08f, 0.12f, 0.14f, 0.16f); // Front bogie
+        aiTrainLocoMesh_.uploadRichMesh(lb.data);
+
+        RichMeshBuilder cb;
+        cb.addBox(-8.00f, 0.72f, -1.40f,  8.00f, 1.05f,  1.40f, 0.20f, 0.22f, 0.26f); // Flatcar frame
+        cb.addBox(-7.60f, 1.05f, -1.32f, -0.15f, 3.55f,  1.32f, 0.14f, 0.44f, 0.80f); // Blue ISO container
+        cb.addBox( 0.15f, 1.05f, -1.32f,  7.60f, 3.55f,  1.32f, 0.92f, 0.46f, 0.12f); // Amber ISO container
+        cb.addBox(-6.60f, 0.00f, -1.05f, -4.10f, 0.76f,  1.05f, 0.12f, 0.14f, 0.16f); // Bogie R
+        cb.addBox( 4.10f, 0.00f, -1.05f,  6.60f, 0.76f,  1.05f, 0.12f, 0.14f, 0.16f); // Bogie F
+        aiTrainCarMesh_.uploadRichMesh(cb.data);
+    }
+
     rebuildPlayerVehicleMesh(activeVehicleClass_);
 
     const float fsVerts[] = {
@@ -437,15 +490,6 @@ const char* GwtsNativeEngine::fleetClassShortName(FleetVehicleClass cls) {
 
 void GwtsNativeEngine::rebuildPlayerVehicleMesh(FleetVehicleClass cls) {
     RichMeshBuilder rig;
-    auto addWheels = [&](const float* wx, int count, float wr, float trackHalfZ) {
-        for (int i = 0; i < count; ++i) {
-            const float x = wx[i];
-            rig.addBox(x - wr, 0.0f, -trackHalfZ - 0.16f, x + wr, wr * 2.0f, -trackHalfZ + 0.14f, 0.08f, 0.09f, 0.10f);
-            rig.addBox(x - wr, 0.0f,  trackHalfZ - 0.14f, x + wr, wr * 2.0f,  trackHalfZ + 0.16f, 0.08f, 0.09f, 0.10f);
-            rig.addBox(x - wr * 0.52f, wr * 0.48f, -trackHalfZ - 0.18f, x + wr * 0.52f, wr * 1.52f, -trackHalfZ - 0.14f, 0.72f, 0.76f, 0.80f);
-            rig.addBox(x - wr * 0.52f, wr * 0.48f,  trackHalfZ + 0.14f, x + wr * 0.52f, wr * 1.52f,  trackHalfZ + 0.18f, 0.72f, 0.76f, 0.80f);
-        }
-    };
 
     switch (cls) {
         case FleetVehicleClass::DELIVERY_VAN: {
@@ -454,34 +498,26 @@ void GwtsNativeEngine::rebuildPlayerVehicleMesh(FleetVehicleClass cls) {
             rig.addBox( 2.86f, 0.65f, -0.92f,  2.95f, 0.92f, -0.64f, 1.00f, 0.96f, 0.82f);
             rig.addBox( 2.86f, 0.65f,  0.64f,  2.95f, 0.92f,  0.92f, 1.00f, 0.96f, 0.82f);
             rig.addBox(-2.92f, 1.15f, -1.00f,  2.20f, 1.38f,  1.00f, 0.14f, 0.46f, 0.84f); // Blue fleet stripe
-            const float wx[2] = {1.82f, -1.82f};
-            addWheels(wx, 2, 0.38f, 0.88f);
             break;
         }
         case FleetVehicleClass::MINIVAN: {
             rig.addBox(-2.40f, 0.38f, -0.92f,  2.35f, 1.35f,  0.92f, 0.28f, 0.36f, 0.48f);
             rig.addBox(-2.15f, 1.35f, -0.82f,  1.60f, 1.88f,  0.82f, 0.32f, 0.42f, 0.56f);
             rig.addBox( 1.55f, 1.35f, -0.78f,  1.95f, 1.80f,  0.78f, 0.12f, 0.22f, 0.34f);
-            const float wx[2] = {1.50f, -1.50f};
-            addWheels(wx, 2, 0.34f, 0.82f);
             break;
         }
         case FleetVehicleClass::EXECUTIVE_SEDAN: {
-            rig.addBox(-2.45f, 0.34f, -0.90f,  2.45f, 0.94f,  0.90f, 0.16f, 0.20f, 0.28f); // Metallic slate body
+            rig.addBox(-2.45f, 0.36f, -0.90f,  2.45f, 0.94f,  0.90f, 0.16f, 0.20f, 0.28f); // Metallic slate body
             rig.addBox(-1.35f, 0.94f, -0.78f,  0.95f, 1.44f,  0.78f, 0.18f, 0.22f, 0.30f); // Cabin roof
             rig.addBox( 0.88f, 0.96f, -0.72f,  1.25f, 1.38f,  0.72f, 0.10f, 0.20f, 0.32f); // Windshield
             rig.addBox( 2.40f, 0.52f, -0.86f,  2.48f, 0.72f, -0.56f, 0.96f, 0.98f, 1.00f); // LED matrix L
             rig.addBox( 2.40f, 0.52f,  0.56f,  2.48f, 0.72f,  0.86f, 0.96f, 0.98f, 1.00f); // LED matrix R
-            const float wx[2] = {1.48f, -1.48f};
-            addWheels(wx, 2, 0.33f, 0.81f);
             break;
         }
         case FleetVehicleClass::CITY_BUS: {
             rig.addBox(-5.95f, 0.48f, -1.24f,  5.95f, 3.12f,  1.24f, 0.90f, 0.72f, 0.16f); // Yellow/amber city coach
             rig.addBox(-5.80f, 1.45f, -1.26f,  5.85f, 2.55f,  1.26f, 0.10f, 0.18f, 0.28f); // Panoramic windows
             rig.addBox( 5.88f, 2.60f, -0.85f,  6.00f, 2.95f,  0.85f, 0.98f, 0.52f, 0.12f); // LED destination board
-            const float wx[3] = {3.95f, -2.10f, -3.55f};
-            addWheels(wx, 3, 0.48f, 1.08f);
             break;
         }
         case FleetVehicleClass::MOTORCYCLE: {
@@ -489,8 +525,8 @@ void GwtsNativeEngine::rebuildPlayerVehicleMesh(FleetVehicleClass cls) {
             rig.addBox(-0.85f, 0.56f, -0.44f, -0.35f, 0.95f, -0.20f, 0.14f, 0.16f, 0.20f); // Left pannier
             rig.addBox(-0.85f, 0.56f,  0.20f, -0.35f, 0.95f,  0.44f, 0.14f, 0.16f, 0.20f); // Right pannier
             rig.addBox( 0.35f, 0.96f, -0.38f,  0.52f, 1.12f,  0.38f, 0.20f, 0.22f, 0.25f); // Handlebars
-            rig.addBox( 0.48f, 0.00f, -0.09f,  1.08f, 0.62f,  0.09f, 0.08f, 0.09f, 0.10f); // Front wheel
-            rig.addBox(-1.08f, 0.00f, -0.11f, -0.44f, 0.64f,  0.11f, 0.08f, 0.09f, 0.10f); // Rear wheel
+            rig.addBox( 0.62f, 0.31f, -0.10f,  0.80f, 0.96f,  0.10f, 0.68f, 0.72f, 0.76f); // Front fork
+            rig.addBox(-0.78f, 0.31f, -0.11f, -0.25f, 0.56f,  0.11f, 0.22f, 0.24f, 0.28f); // Rear swingarm
             break;
         }
         case FleetVehicleClass::RAIL_TRAIN: {
@@ -517,9 +553,9 @@ void GwtsNativeEngine::rebuildPlayerVehicleMesh(FleetVehicleClass cls) {
             rig.addBox(-11.2f, 7.20f, -3.60f, -9.20f, 7.45f,  3.60f, 0.88f, 0.90f, 0.94f); // T-Tail elevator
             rig.addBox( 0.80f, 2.70f, -4.60f,  3.90f, 3.40f, -3.80f, 0.24f, 0.28f, 0.34f); // Left turboprop nacelle
             rig.addBox( 0.80f, 2.70f,  3.80f,  3.90f, 3.40f,  4.60f, 0.24f, 0.28f, 0.34f); // Right turboprop nacelle
-            rig.addBox( 8.20f, 0.00f, -0.20f,  8.75f, 1.35f,  0.20f, 0.14f, 0.16f, 0.18f); // Nose gear
-            rig.addBox(-0.90f, 0.00f, -2.15f, -0.20f, 1.35f, -1.65f, 0.14f, 0.16f, 0.18f); // Main gear L
-            rig.addBox(-0.90f, 0.00f,  1.65f, -0.20f, 1.35f,  2.15f, 0.14f, 0.16f, 0.18f); // Main gear R
+            rig.addBox( 8.32f, 0.34f, -0.14f,  8.58f, 1.35f,  0.14f, 0.62f, 0.66f, 0.72f); // Nose strut
+            rig.addBox(-0.70f, 0.34f, -2.02f, -0.40f, 1.35f, -1.78f, 0.62f, 0.66f, 0.72f); // Main strut L
+            rig.addBox(-0.70f, 0.34f,  1.78f, -0.40f, 1.35f,  2.02f, 0.62f, 0.66f, 0.72f); // Main strut R
             break;
         }
         case FleetVehicleClass::SEMI_TRUCK:
@@ -542,8 +578,6 @@ void GwtsNativeEngine::rebuildPlayerVehicleMesh(FleetVehicleClass cls) {
             rig.addBox(-4.42f, 1.10f,  0.78f,-4.34f, 1.42f,  1.16f, 0.96f, 0.14f, 0.12f);
             rig.addBox( 3.55f, 2.15f, -1.52f, 3.75f, 2.75f, -1.28f, 0.16f, 0.18f, 0.22f);
             rig.addBox( 3.55f, 2.15f,  1.28f, 3.75f, 2.75f,  1.52f, 0.16f, 0.18f, 0.22f);
-            const float wx[3] = {3.15f, -1.75f, -3.35f};
-            addWheels(wx, 3, 0.56f, 1.18f);
             break;
         }
     }
@@ -595,6 +629,7 @@ void GwtsNativeEngine::refreshHudLayout() {
         inputMapper_.settings().steeringInputMode,
         inputMapper_.settings().pedalSwapLeftRight
     );
+    careerHudRects_ = GwtsCareerSystem::computeLayout(hudLayout_);
     if (!touchStickActive_) {
         touchStickOriginX_ = hudLayout_.stickRestX;
         touchStickOriginY_ = hudLayout_.stickRestY;
@@ -608,6 +643,10 @@ void GwtsNativeEngine::onSurfaceCreated(const std::string& gpuRendererName, int6
     for (auto& b : cellBundles_) b.release();
     for (auto& m : propMeshes_) m.release();
     playerRigMesh_.release();
+    wheelMesh_.release();
+    bayMarkerMesh_.release();
+    aiTrainLocoMesh_.release();
+    aiTrainCarMesh_.release();
     fullscreenQuadMesh_.release();
     farContinentMesh_.release();
     tbdrTarget_.release();
@@ -641,16 +680,16 @@ void GwtsNativeEngine::onSurfaceCreated(const std::string& gpuRendererName, int6
 
     totalRamMb_ = totalRamMb;
     if (totalRamMb >= 7500) {
-        worldPartition_.configure(12, 56);
+        worldPartition_.configure(12, 128);
         lodBias_ = 1.15f;
         gpuLabel_ = "Native C++20 Flagship 60FPS";
     } else if (totalRamMb < 4500) {
-        worldPartition_.configure(9, 28);
+        worldPartition_.configure(9, 128);
         lodBias_ = 0.78f;
         renderScale_ = 0.67f;
         gpuLabel_ = "Native C++20 Eco 30/60";
     } else {
-        worldPartition_.configure(9, 40);
+        worldPartition_.configure(9, 128);
         lodBias_ = 1.0f;
         renderScale_ = 0.85f;
         gpuLabel_ = "Native C++20 " + gpuRendererName.substr(0, std::min<size_t>(18, gpuRendererName.size()));
@@ -703,7 +742,7 @@ void GwtsNativeEngine::onSurfaceChanged(int32_t width, int32_t height) {
 
 void GwtsNativeEngine::buildAndUploadCell(CellGpuBundle& b, int cx, int cz, int64_t key, int64_t frameStamp) {
     b.release();
-    const double ox = -10000.0 + cx * 500.0, oz = -10000.0 + cz * 500.0;
+    const double ox = -32000.0 + cx * 500.0, oz = -32000.0 + cz * 500.0;
     b.cellKey = key; b.cellOriginX = ox; b.cellOriginZ = oz; b.lastUsedFrame = frameStamp;
 
     TerrainCellPackage pkg;
@@ -768,8 +807,8 @@ void GwtsNativeEngine::buildAndUploadCell(CellGpuBundle& b, int cx, int cz, int6
 }
 
 void GwtsNativeEngine::refreshCenterCellDynamicMeshes(double camX, double camZ, bool refreshInteractives, bool refreshDecals) {
-    const int centerCx = std::clamp(static_cast<int>(std::floor((camX + 10000.0) / 500.0)), 0, 39);
-    const int centerCz = std::clamp(static_cast<int>(std::floor((camZ + 10000.0) / 500.0)), 0, 39);
+    const int centerCx = std::clamp(static_cast<int>(std::floor((camX + 32000.0) / 500.0)), 0, 127);
+    const int centerCz = std::clamp(static_cast<int>(std::floor((camZ + 32000.0) / 500.0)), 0, 127);
     const int64_t key = (static_cast<int64_t>(centerCz) << 16) | static_cast<int64_t>(centerCx);
     for (auto& b : cellBundles_) {
         if (b.cellKey != key) continue;
@@ -792,16 +831,16 @@ void GwtsNativeEngine::refreshCenterCellDynamicMeshes(double camX, double camZ, 
 }
 
 void GwtsNativeEngine::updateActiveCellsAndUpload(double camX, double camZ, int64_t frameStamp, int maxUploads) {
-    const int centerCx = std::clamp(static_cast<int>(std::floor((camX + 10000.0) / 500.0)), 0, 39);
-    const int centerCz = std::clamp(static_cast<int>(std::floor((camZ + 10000.0) / 500.0)), 0, 39);
+    const int centerCx = std::clamp(static_cast<int>(std::floor((camX + 32000.0) / 500.0)), 0, 127);
+    const int centerCz = std::clamp(static_cast<int>(std::floor((camZ + 32000.0) / 500.0)), 0, 127);
     static constexpr int kRadialOffsets[9][2] = {
         {0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, 1}, {1, -1}, {-1, -1}
     };
     int uploads = 0;
 
     for (const auto& off : kRadialOffsets) {
-        const int cx = std::clamp(centerCx + off[0], 0, 39);
-        const int cz = std::clamp(centerCz + off[1], 0, 39);
+        const int cx = std::clamp(centerCx + off[0], 0, 127);
+        const int cz = std::clamp(centerCz + off[1], 0, 127);
         const int64_t key = (static_cast<int64_t>(cz) << 16) | static_cast<int64_t>(cx);
         CellGpuBundle* found = nullptr;
         for (auto& b : cellBundles_) { if (b.cellKey == key) { found = &b; break; } }
@@ -953,6 +992,44 @@ void GwtsNativeEngine::renderShadowCsmPass(int32_t* outStats) {
             playerRigMesh_.drawSingle();
             outStats[0]++;
             outStats[1] += playerRigMesh_.triangleCount;
+        }
+
+        if (wheelMesh_.indexCount > 0 &&
+            activeVehicleClass_ != FleetVehicleClass::RAIL_TRAIN &&
+            activeVehicleClass_ != FleetVehicleClass::FERRY_SHIP &&
+            playerSuspension_.specs.size() == playerSuspension_.states.size()) {
+            float wModel[16];
+            for (size_t wi = 0; wi < playerSuspension_.specs.size(); ++wi) {
+                buildWheelModelMatrix(
+                    playerSuspension_.specs[wi], playerSuspension_.states[wi],
+                    static_cast<float>(floatingOrigin_.cameraWorldPos.x),
+                    static_cast<float>(floatingOrigin_.cameraWorldPos.y),
+                    static_cast<float>(floatingOrigin_.cameraWorldPos.z),
+                    wModel);
+                glUniformMatrix4fv(locShadowModel_, 1, GL_FALSE, wModel);
+                wheelMesh_.drawSingle();
+                outStats[0]++;
+                outStats[1] += wheelMesh_.triangleCount;
+            }
+        }
+
+        if (ambientTrainInitialized_ && !ambientTrain_.cars.empty()) {
+            float tModel[16];
+            for (size_t ci = 0; ci < ambientTrain_.cars.size(); ++ci) {
+                const auto& car = ambientTrain_.cars[ci];
+                const NativeGpuMesh& mesh = (ci == 0) ? aiTrainLocoMesh_ : aiTrainCarMesh_;
+                if (mesh.indexCount <= 0) continue;
+                buildWorldYawPitchModelMatrix(
+                    car.centerX, car.centerY, car.centerZ, car.yawRad, car.pitchRad,
+                    static_cast<float>(floatingOrigin_.cameraWorldPos.x),
+                    static_cast<float>(floatingOrigin_.cameraWorldPos.y),
+                    static_cast<float>(floatingOrigin_.cameraWorldPos.z),
+                    tModel);
+                glUniformMatrix4fv(locShadowModel_, 1, GL_FALSE, tModel);
+                mesh.drawSingle();
+                outStats[0]++;
+                outStats[1] += mesh.triangleCount;
+            }
         }
 
         for (auto& b : cellBundles_) {
@@ -1136,6 +1213,8 @@ void GwtsNativeEngine::renderMirrorCapturePass(double camX, double camY, double 
 
 void GwtsNativeEngine::renderWingMirrorOverlays() {
     if (gpuWarmupStage_ < 3 || !worldPostInitApplied_ || !sideMirrorRenderer_.isActive() ||
+        (career_.screenMode != CareerScreenMode::IN_WORLD &&
+         career_.screenMode != CareerScreenMode::PICKUP_JOB_BOARD) ||
         showNativeProfiler_ || showNativeFastTravel_ || showNativeEnvPanel_ || showNativeSettings_) return;
     const GLuint mirProg = shaderCache_.getIfCompiled(ShaderFeatures::MIRROR_BLIT);
     if (!mirProg) return;
@@ -1245,6 +1324,63 @@ void GwtsNativeEngine::renderNearPass(int64_t frameStamp, float offX, float offY
             playerRigMesh_.drawSingle();
             outStats[0]++;
             outStats[1] += playerRigMesh_.triangleCount;
+        }
+
+        // Draw dynamic per-wheel cylindrical meshes synced with suspension hub heights, steer, and spin
+        if (wheelMesh_.indexCount > 0 &&
+            activeVehicleClass_ != FleetVehicleClass::RAIL_TRAIN &&
+            activeVehicleClass_ != FleetVehicleClass::FERRY_SHIP &&
+            playerSuspension_.specs.size() == playerSuspension_.states.size()) {
+            for (size_t wi = 0; wi < playerSuspension_.specs.size(); ++wi) {
+                buildWheelModelMatrix(playerSuspension_.specs[wi], playerSuspension_.states[wi], offX, offY, offZ, modelM);
+                glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                wheelMesh_.drawSingle();
+                outStats[0]++;
+                outStats[1] += wheelMesh_.triangleCount;
+            }
+        }
+
+        // Draw moving AI freight consist along European ballasted railway
+        if (ambientTrainInitialized_ && !ambientTrain_.cars.empty()) {
+            for (size_t ci = 0; ci < ambientTrain_.cars.size(); ++ci) {
+                const auto& car = ambientTrain_.cars[ci];
+                const NativeGpuMesh& mesh = (ci == 0) ? aiTrainLocoMesh_ : aiTrainCarMesh_;
+                if (mesh.indexCount <= 0) continue;
+                buildWorldYawPitchModelMatrix(car.centerX, car.centerY, car.centerZ, car.yawRad, car.pitchRad, offX, offY, offZ, modelM);
+                glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                mesh.drawSingle();
+                outStats[0]++;
+                outStats[1] += mesh.triangleCount;
+            }
+        }
+
+        // Draw highlighted 3D HQ Pickup Bay & Active Freight Destination Unload Bay markers
+        if (worldPostInitApplied_ && bayMarkerMesh_.indexCount > 0 &&
+            (career_.screenMode == CareerScreenMode::IN_WORLD ||
+             career_.screenMode == CareerScreenMode::PICKUP_JOB_BOARD)) {
+            GroundHit bayHit{};
+            world_.sampleGroundSurface(GwtsCareerSystem::kPickupBayX, GwtsCareerSystem::kPickupBayZ,
+                                       ContinentalTerrainWorld::kNoRefY, GroundLayerMask::ALL_SOLID, bayHit);
+            const double bayY = std::isfinite(bayHit.hitY) ? bayHit.hitY : 14.0;
+            buildWorldYawPitchModelMatrix(GwtsCareerSystem::kPickupBayX, bayY + 0.03, GwtsCareerSystem::kPickupBayZ,
+                                          0.0, 0.0, offX, offY, offZ, modelM);
+            glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+            bayMarkerMesh_.drawSingle();
+            outStats[0]++;
+            outStats[1] += bayMarkerMesh_.triangleCount;
+
+            if (career_.hasActiveJob) {
+                GroundHit destHit{};
+                world_.sampleGroundSurface(career_.activeJob.destX, career_.activeJob.destZ,
+                                           ContinentalTerrainWorld::kNoRefY, GroundLayerMask::ALL_SOLID, destHit);
+                const double destY = std::isfinite(destHit.hitY) ? destHit.hitY : 14.0;
+                buildWorldYawPitchModelMatrix(career_.activeJob.destX, destY + 0.03, career_.activeJob.destZ,
+                                              0.0, 0.0, offX, offY, offZ, modelM);
+                glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                bayMarkerMesh_.drawSingle();
+                outStats[0]++;
+                outStats[1] += bayMarkerMesh_.triangleCount;
+            }
         }
     }
 
@@ -1455,6 +1591,11 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
             farContinentCpuMesh_.indices.shrink_to_fit();
             farContinentUploaded_ = true;
         }
+        if (!ambientTrainInitialized_) {
+            ambientTrain_.configureFreightConsist(world_.railNetwork, 7, 320.0);
+            ambientTrain_.throttleNotch = 5;
+            ambientTrainInitialized_ = true;
+        }
         worldPostInitApplied_ = true;
     }
 
@@ -1507,9 +1648,47 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
     double frameSimDt = 0.0;
     engineLoop_.tickWallClock(frameStartNs, [&](double fixedDt) {
         frameSimDt += fixedDt;
-        if (!playerHasInteracted_) orbitYawRad_ += 0.008 * fixedDt;
-        stepPlayerPhysics(fixedDt);
+        if (career_.screenMode == CareerScreenMode::SHOWROOM) {
+            if (!touchOrbitActive_) {
+                orbitYawRad_ += 0.35 * fixedDt;
+            }
+        } else if (career_.screenMode == CareerScreenMode::SPLASH_HOME ||
+                   career_.screenMode == CareerScreenMode::COMPANY_SETUP) {
+            if (!touchOrbitActive_) {
+                orbitYawRad_ += 0.12 * fixedDt;
+            }
+        } else {
+            if (!playerHasInteracted_) orbitYawRad_ += 0.008 * fixedDt;
+            stepPlayerPhysics(fixedDt);
+        }
     });
+
+    if (career_.screenMode == CareerScreenMode::SHOWROOM) {
+        const auto& cat = career_.catalog();
+        if (!cat.empty()) {
+            const int idx = std::clamp(career_.showroomIndex, 0, static_cast<int>(cat.size()) - 1);
+            const FleetVehicleClass previewCls = cat[idx].vehicleClass;
+            if (previewCls != showroomPreviewClass_ ||
+                std::hypot(targetX_ - GwtsCareerSystem::kShowroomTurntableX,
+                           targetZ_ - GwtsCareerSystem::kShowroomTurntableZ) > 2.0) {
+                showroomPreviewClass_ = previewCls;
+                activeVehicleClass_ = previewCls;
+                targetX_ = GwtsCareerSystem::kShowroomTurntableX;
+                targetZ_ = GwtsCareerSystem::kShowroomTurntableZ;
+                playerYawRad_ = 0.25;
+                speedMps_ = 0.0;
+                world_.sampleGroundSurface(targetX_, targetZ_, ContinentalTerrainWorld::kNoRefY, GroundLayerMask::ALL_SOLID, groundHit_);
+                targetY_ = std::isfinite(groundHit_.hitY) ? groundHit_.hitY : 14.0;
+                initPlayerPhysicsAt(targetX_, targetY_, targetZ_, playerYawRad_);
+                rebuildPlayerVehicleMesh(previewCls);
+                orbitDistM_ = (previewCls == FleetVehicleClass::FERRY_SHIP) ? 68.0 :
+                              (previewCls == FleetVehicleClass::AIRPLANE ? 28.0 : 14.5);
+                orbitPitchRad_ = 0.24;
+            }
+        }
+    } else if (career_.screenMode == CareerScreenMode::IN_WORLD) {
+        career_.updateProximityAndDeliveries(targetX_, targetZ_, speedMps_, frameSimDt);
+    }
 
     const double refGroundY = std::isfinite(playerBody_.pos.y) ? (playerBody_.pos.y + 1.5) : ContinentalTerrainWorld::kNoRefY;
     world_.sampleGroundSurface(targetX_, targetZ_, refGroundY, GroundLayerMask::ALL_WITH_WATER, groundHit_);
@@ -1562,8 +1741,16 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
     wetnessFx_.update(fxDt, weatherEngine_.state().rainIntensity, weatherEngine_.state().wetness);
     cloudLayer_.update(fxDt, weatherPreset_, weatherEngine_.state().windX, weatherEngine_.state().windZ);
 
-    // Phase 04 Dynamic Signals, Toll/Rail Barriers, Live Wind Sway & Tire Skid Marks
+    // Phase 04 Dynamic Signals, Toll/Rail Barriers, Live Wind Sway, AI Freight Train & Tire Skid Marks
     if (!engineLoop_.isPaused) {
+        if (ambientTrainInitialized_ && !ambientTrain_.chain.segmentIndices.empty()) {
+            ambientTrain_.throttleNotch = 5;
+            ambientTrain_.pneumaticBrakeCmd01 = 0.0;
+            if (ambientTrain_.headArcSM >= ambientTrain_.chain.totalLengthM - 35.0) {
+                ambientTrain_.headArcSM = 280.0;
+            }
+            ambientTrain_.step(world_.railNetwork, camX, camZ, fxDt);
+        }
         const auto& ws = weatherEngine_.state();
         const float wLen = std::sqrt(ws.windX * ws.windX + ws.windZ * ws.windZ);
         if (wLen > 0.05f) {
@@ -1847,17 +2034,194 @@ void GwtsNativeEngine::publishTelemetry(float physMs, float cullMs, float render
 const char* GwtsNativeEngine::resolveRegionName(double x, double z, bool inTunnel, bool onBridge) {
     if (inTunnel) return "Alpine Tunnel (1.2 km)";
     if (onBridge) return "River Viaduct";
-    if (x < -5800.0 && z >= -900.0 && z <= 900.0) return "West Seaport";
-    if (x < -6400.0) return "Atlantic Ocean";
+    if (x < -5800.0 && z >= -900.0 && z <= 900.0) return "Calais Seaport";
+    if (x < -7600.0) return "Atlantic Ocean";
     if (x >= -3900.0 && x <= -1100.0 && z >= -4000.0 && z <= -2800.0) return "Regional Airport";
+    if (x >= -700.0 && x <= -150.0 && z >= 80.0 && z <= 360.0) return "Company HQ Yard";
     if (x >= -1100.0 && x <= 1100.0 && z >= -1100.0 && z <= 1100.0) return "Metro Central";
+    if (x < -2000.0 && z < -8000.0) return "Lille Plains";
+    if (x > 6500.0 && z < -6000.0) return "Brussels / Ruhr";
+    if (x > 11000.0 && z > 18000.0) return "Milan South";
+    if (x > 9000.0 && z > 8000.0) return "Zurich Piedmont";
     if (x > 3400.0 || z > 4200.0) return "High Alps";
     if (z >= 1300.0 && z <= 2600.0 && x >= -4800.0 && x <= 3400.0) return "River Basin";
-    return "Countryside";
+    return "Continental Europe";
 }
 
 void GwtsNativeEngine::handleTouchDown(int32_t pointerId, float x, float y) {
     playerHasInteracted_ = true;
+
+    // 0. Career Flow Screens (Home Splash -> Company Setup -> Showroom -> Pickup Bay Job Board)
+    if (worldPostInitApplied_) {
+        if (career_.screenMode == CareerScreenMode::SPLASH_HOME) {
+            if (careerHudRects_.homePlayBtn.contains(x, y)) {
+                career_.screenMode = career_.companyFounded
+                    ? (career_.ownedMask != 0 ? CareerScreenMode::IN_WORLD : CareerScreenMode::SHOWROOM)
+                    : CareerScreenMode::COMPANY_SETUP;
+            }
+            return;
+        }
+        if (career_.screenMode == CareerScreenMode::COMPANY_SETUP) {
+            static const char* kPresets[6] = {
+                "EUROTRANS", "ALPINE HAUL", "NORDIC LINE",
+                "RHINE CARGO", "CALAIS PORT", "MILAN FREIGHT"
+            };
+            for (int i = 0; i < 6; ++i) {
+                if (careerHudRects_.companyPresetBtn[i].contains(x, y)) {
+                    career_.companyName = kPresets[i];
+                    return;
+                }
+            }
+            for (int i = 0; i < 16; ++i) {
+                if (careerHudRects_.companyEmblemBtn[i].contains(x, y)) {
+                    career_.selectedEmblemId = i;
+                    return;
+                }
+            }
+            for (int i = 0; i < 28; ++i) {
+                if (careerHudRects_.companyKeyBtn[i].contains(x, y)) {
+                    if (i < 26) {
+                        if (career_.companyName.size() < 18) {
+                            career_.companyName.push_back(static_cast<char>('A' + i));
+                        }
+                    } else if (i == 26) {
+                        if (!career_.companyName.empty() && career_.companyName.size() < 18 &&
+                            career_.companyName.back() != ' ') {
+                            career_.companyName.push_back(' ');
+                        }
+                    } else {
+                        if (!career_.companyName.empty()) {
+                            career_.companyName.pop_back();
+                        }
+                    }
+                    return;
+                }
+            }
+            if (careerHudRects_.companyConfirmBtn.contains(x, y)) {
+                if (career_.companyName.empty()) {
+                    career_.companyName = "EUROTRANS";
+                }
+                career_.companyFounded = true;
+                career_.screenMode = CareerScreenMode::SHOWROOM;
+                showroomPreviewClass_ = static_cast<FleetVehicleClass>(-1);
+                return;
+            }
+            return;
+        }
+        if (career_.screenMode == CareerScreenMode::SHOWROOM) {
+            const auto& cat = career_.catalog();
+            const int count = static_cast<int>(cat.size());
+            if (count > 0 && careerHudRects_.showroomPrevBtn.contains(x, y)) {
+                career_.showroomIndex = (career_.showroomIndex - 1 + count) % count;
+                return;
+            }
+            if (count > 0 && careerHudRects_.showroomNextBtn.contains(x, y)) {
+                career_.showroomIndex = (career_.showroomIndex + 1) % count;
+                return;
+            }
+            if (career_.ownedMask != 0 && careerHudRects_.showroomBackBtn.contains(x, y)) {
+                FleetVehicleClass chosen = activeVehicleClass_;
+                if (!career_.isVehicleOwned(chosen)) {
+                    for (const auto& item : cat) {
+                        if (career_.isVehicleOwned(item.vehicleClass)) {
+                            chosen = item.vehicleClass;
+                            break;
+                        }
+                    }
+                }
+                targetX_ = GwtsCareerSystem::kHqSpawnX;
+                targetZ_ = GwtsCareerSystem::kHqSpawnZ;
+                playerYawRad_ = 0.0;
+                orbitYawRad_ = kPi;
+                orbitDistM_ = 22.0;
+                career_.screenMode = CareerScreenMode::IN_WORLD;
+                switchFleetClass(chosen, chosen == FleetVehicleClass::FERRY_SHIP || chosen == FleetVehicleClass::AIRPLANE);
+                return;
+            }
+            if (count > 0 && careerHudRects_.showroomActionBtn.contains(x, y)) {
+                const auto& item = cat[std::clamp(career_.showroomIndex, 0, count - 1)];
+                const bool owned = career_.isVehicleOwned(item.vehicleClass);
+                if (!owned && career_.balanceEur >= item.priceEur) {
+                    career_.balanceEur -= item.priceEur;
+                    career_.markVehicleOwned(item.vehicleClass);
+                }
+                if (career_.isVehicleOwned(item.vehicleClass)) {
+                    targetX_ = GwtsCareerSystem::kHqSpawnX;
+                    targetZ_ = GwtsCareerSystem::kHqSpawnZ;
+                    playerYawRad_ = 0.0;
+                    orbitYawRad_ = kPi;
+                    orbitDistM_ = 22.0;
+                    career_.screenMode = CareerScreenMode::IN_WORLD;
+                    switchFleetClass(item.vehicleClass,
+                                     item.vehicleClass == FleetVehicleClass::FERRY_SHIP ||
+                                     item.vehicleClass == FleetVehicleClass::AIRPLANE);
+                }
+                return;
+            }
+            if (!touchOrbitActive_) {
+                touchOrbitActive_ = true;
+                touchOrbitPointerId_ = pointerId;
+                touchLastOrbitX_ = x;
+                touchLastOrbitY_ = y;
+            }
+            return;
+        }
+        if (career_.screenMode == CareerScreenMode::PICKUP_JOB_BOARD) {
+            if (careerHudRects_.jobCloseBtn.contains(x, y)) {
+                career_.screenMode = CareerScreenMode::IN_WORLD;
+                return;
+            }
+            const auto& offers = career_.jobOffers();
+            for (int i = 0; i < 5 && i < static_cast<int>(offers.size()); ++i) {
+                if (careerHudRects_.jobCardBtn[i].contains(x, y)) {
+                    career_.activeJob = offers[i];
+                    career_.hasActiveJob = true;
+                    career_.screenMode = CareerScreenMode::IN_WORLD;
+                    return;
+                }
+            }
+            return;
+        }
+        if (career_.screenMode == CareerScreenMode::IN_WORLD) {
+            if (careerHudRects_.showroomQuickBtn.contains(x, y)) {
+                career_.screenMode = CareerScreenMode::SHOWROOM;
+                showroomPreviewClass_ = static_cast<FleetVehicleClass>(-1);
+                showNativeProfiler_ = false;
+                showNativeFastTravel_ = false;
+                showNativeEnvPanel_ = false;
+                showNativeSettings_ = false;
+                return;
+            }
+            if (!career_.hasActiveJob && career_.insidePickupBay && careerHudRects_.pickupPromptBtn.contains(x, y)) {
+                career_.screenMode = CareerScreenMode::PICKUP_JOB_BOARD;
+                return;
+            }
+            if (careerHudRects_.blinkerLeftBtn.contains(x, y)) {
+                career_.leftBlinkerOn = !career_.leftBlinkerOn;
+                if (career_.leftBlinkerOn) career_.rightBlinkerOn = false;
+                return;
+            }
+            if (careerHudRects_.hazardBtn.contains(x, y)) {
+                career_.hazardOn = !career_.hazardOn;
+                return;
+            }
+            if (careerHudRects_.blinkerRightBtn.contains(x, y)) {
+                career_.rightBlinkerOn = !career_.rightBlinkerOn;
+                if (career_.rightBlinkerOn) career_.leftBlinkerOn = false;
+                return;
+            }
+            if (careerHudRects_.lightsQuickBtn.contains(x, y)) {
+                if (!headlightsOn_) { headlightsOn_ = true; highBeamOn_ = false; }
+                else if (!highBeamOn_) { highBeamOn_ = true; }
+                else { headlightsOn_ = false; highBeamOn_ = false; }
+                return;
+            }
+            if (careerHudRects_.hornBtn.contains(x, y)) {
+                career_.hornHeld = true;
+                return;
+            }
+        }
+    }
 
     // 1. Top-Right Action Bar (shared 1:1 with hudLayout_ draw rectangles, >= 48dp)
     if (hudLayout_.pauseBtn.contains(x, y)) {
@@ -1911,7 +2275,7 @@ void GwtsNativeEngine::handleTouchDown(int32_t pointerId, float x, float y) {
         return;
     }
 
-    // 1b. Upper-Left Fleet Switcher / Enter-Exit / Door Strip
+    // 1b. Upper-Left Fleet Switcher (cycles ONLY purchased vehicles, or opens Showroom if <= 1 owned)
     if (hudLayout_.fleetSwitchBtn.contains(x, y)) {
         if (!worldPostInitApplied_) return;
         static constexpr FleetVehicleClass kDrivable[9] = {
@@ -1929,8 +2293,15 @@ void GwtsNativeEngine::handleTouchDown(int32_t pointerId, float x, float y) {
         for (int i = 0; i < 9; ++i) {
             if (kDrivable[i] == activeVehicleClass_) { curIdx = i; break; }
         }
-        const FleetVehicleClass nextCls = kDrivable[(curIdx + 1) % 9];
-        switchFleetClass(nextCls, true);
+        for (int step = 1; step <= 9; ++step) {
+            const FleetVehicleClass cand = kDrivable[(curIdx + step) % 9];
+            if (career_.isVehicleOwned(cand) && cand != activeVehicleClass_) {
+                switchFleetClass(cand, true);
+                return;
+            }
+        }
+        career_.screenMode = CareerScreenMode::SHOWROOM;
+        showroomPreviewClass_ = static_cast<FleetVehicleClass>(-1);
         return;
     }
     if (hudLayout_.enterExitBtn.contains(x, y)) {
@@ -2067,18 +2438,18 @@ void GwtsNativeEngine::handleTouchDown(int32_t pointerId, float x, float y) {
     if (showNativeFastTravel_ && hudLayout_.fastTravelPanel.contains(x, y)) {
         struct Dest { double x, y, z, yaw; };
         static constexpr Dest kDests[SlateHudLayout::kFastTravelCount] = {
-            {    0.0,   14.0,     0.0, 0.68 },  // 0: Metro Central
-            { 4515.0,  420.0,  6200.0, kPi  },  // 1: Alpine Tunnel W (facing East into portal!)
-            { 6720.0, 2780.0,  7740.0, 0.85 },  // 2: High Alps Peak (2800m)
-            { 3920.0,  235.0,  3920.0, 2.35 },  // 3: Waterfall Gorge
-            {-1200.0,   45.0,  2100.0, 0.00 },  // 4: River Viaduct
-            {-2400.0,   18.0, -3560.0, 0.25 },  // 5: Regional Airport
-            {-6050.0,    2.4,   -50.0, 1.57 }   // 6: West Seaport
+            {  -525.0,   14.0,   210.0, kPi  },  // 0: Company HQ Yard
+            { 14200.0,  280.0, 12800.0, 0.85 },  // 1: Zurich Piedmont (E50)
+            { -5200.0,   42.0,-14200.0, 0.00 },  // 2: Lille Plains (M1 North)
+            {  4515.0,  420.0,  6200.0, kPi  },  // 3: Alpine Tunnel W
+            {  3920.0,  235.0,  3920.0, 2.35 },  // 4: Strasbourg Gorge
+            { -2400.0,   18.0, -3560.0, 0.25 },  // 5: Regional Airport
+            { -6050.0,    2.4,   -50.0, 1.57 }   // 6: Calais Seaport
         };
         for (int i = 0; i < SlateHudLayout::kFastTravelCount; ++i) {
             if (hudLayout_.fastTravelItems[i].contains(x, y)) {
                 orbitYawRad_ = kDests[i].yaw;
-                orbitPitchRad_ = (i == 1) ? 0.16 : 0.26;
+                orbitPitchRad_ = (i == 3) ? 0.16 : 0.26;
                 pushInput(InputActionType::TELEPORT, kDests[i].x, kDests[i].y, kDests[i].z, 0);
                 showNativeFastTravel_ = false;
                 return;
@@ -2296,6 +2667,7 @@ void GwtsNativeEngine::handleTouchMove(int32_t pointerId, float x, float y) {
 }
 
 void GwtsNativeEngine::handleTouchUp(int32_t pointerId, float /*x*/, float /*y*/) {
+    career_.hornHeld = false;
     if (accelPedalHeld_ && (pointerId == accelPedalPtrId_ || pointerId == -1)) {
         accelPedalHeld_ = false;
         accelPedalPtrId_ = -1;
@@ -2348,19 +2720,51 @@ void GwtsNativeEngine::renderNativeSlateHud() {
     const int hh = static_cast<int>(todH) % 24;
     const int mm = static_cast<int>((todH - std::floor(todH)) * 60.0) % 60;
 
+    if (!worldPostInitApplied_) {
+        const HudRect& b = hudLayout_.topLeftBadge;
+        slateBatcher_.addEtsCard(b.x, b.y, b.w, b.h, dp(10.0f), false, 0.22f, 0.68f, 1.00f);
+        slateBatcher_.addText(b.x + dp(12.0f), b.y + dp(9.0f), smallH, "GWTS EUROPE 64KM", 0.96f, 0.98f, 1.00f, 1.0f);
+        slateBatcher_.addText(b.x + dp(12.0f), b.y + dp(24.0f), microH, "LOADING EU DEM...", 0.35f, 0.84f, 1.00f, 0.95f);
+        const float barW = b.w - dp(24.0f);
+        const float phase = 0.5f + 0.5f * std::sin(static_cast<float>(frameCounter_) * 0.16f);
+        slateBatcher_.addRoundedRect(b.x + dp(12.0f), b.y + b.h - dp(10.0f), barW, dp(4.0f), dp(2.0f), 0.14f, 0.20f, 0.28f, 0.85f);
+        slateBatcher_.addRoundedRect(b.x + dp(12.0f), b.y + b.h - dp(10.0f), barW * (0.28f + 0.68f * phase), dp(4.0f), dp(2.0f), 0.24f, 0.78f, 1.00f, 0.96f);
+
+        const GLuint slateProg = shaderCache_.getIfCompiled(ShaderFeatures::NATIVE_SLATE_UI);
+        if (slateProg) {
+            if (locSlateViewport_ < 0) {
+                locSlateViewport_ = glGetUniformLocation(slateProg, "uViewportSize");
+                locSlateFontTex_  = glGetUniformLocation(slateProg, "uFontTex");
+            }
+            slateBatcher_.flush(slateProg, locSlateViewport_, locSlateFontTex_);
+        }
+        return;
+    }
+
+    if (career_.screenMode == CareerScreenMode::SPLASH_HOME ||
+        career_.screenMode == CareerScreenMode::COMPANY_SETUP ||
+        career_.screenMode == CareerScreenMode::SHOWROOM) {
+        career_.renderCareerOverlay(slateBatcher_, hudLayout_, careerHudRects_,
+                                    engineLoop_.totalSimTimeSec, targetX_, targetZ_,
+                                    static_cast<float>(playerYawRad_), activeVehicleClass_,
+                                    headlightsOn_, highBeamOn_);
+        const GLuint slateProg = shaderCache_.getIfCompiled(ShaderFeatures::NATIVE_SLATE_UI);
+        if (slateProg) {
+            if (locSlateViewport_ < 0) {
+                locSlateViewport_ = glGetUniformLocation(slateProg, "uViewportSize");
+                locSlateFontTex_  = glGetUniformLocation(slateProg, "uFontTex");
+            }
+            slateBatcher_.flush(slateProg, locSlateViewport_, locSlateFontTex_);
+        }
+        return;
+    }
+
     // 1. Top-Left ETS2 1.58 Modular Route Advisor / Speed & Dashboard Widget
     {
         const HudRect& b = hudLayout_.topLeftBadge;
         slateBatcher_.addEtsCard(b.x, b.y, b.w, b.h, dp(10.0f), false, 0.22f, 0.68f, 1.00f);
 
-        if (!worldPostInitApplied_) {
-            slateBatcher_.addText(b.x + dp(12.0f), b.y + dp(9.0f), smallH, "GWTS EUROPE 1.58", 0.96f, 0.98f, 1.00f, 1.0f);
-            slateBatcher_.addText(b.x + dp(12.0f), b.y + dp(24.0f), microH, "LOADING EU DEM...", 0.35f, 0.84f, 1.00f, 0.95f);
-            const float barW = b.w - dp(24.0f);
-            const float phase = 0.5f + 0.5f * std::sin(static_cast<float>(frameCounter_) * 0.16f);
-            slateBatcher_.addRoundedRect(b.x + dp(12.0f), b.y + b.h - dp(10.0f), barW, dp(4.0f), dp(2.0f), 0.14f, 0.20f, 0.28f, 0.85f);
-            slateBatcher_.addRoundedRect(b.x + dp(12.0f), b.y + b.h - dp(10.0f), barW * (0.28f + 0.68f * phase), dp(4.0f), dp(2.0f), 0.24f, 0.78f, 1.00f, 0.96f);
-        } else {
+        {
             RoadContextInfo rinfo{};
             world_.roadNetwork.findNearestRoadInfo(targetX_, targetZ_, rinfo, 85.0);
             const int kmhInt = static_cast<int>(std::round(speedMps_ * 3.6));
@@ -3027,13 +3431,13 @@ void GwtsNativeEngine::renderNativeSlateHud() {
         const HudRect& fp = hudLayout_.fastTravelPanel;
         slateBatcher_.addEtsCard(fp.x, fp.y, fp.w, fp.h, dp(12.0f), false, 0.34f, 0.54f, 0.94f);
         static const char* kNames[SlateHudLayout::kFastTravelCount] = {
-            "Metro Central",
+            "Company HQ Yard",
+            "Zurich Piedmont",
+            "Lille Plains",
             "Alpine Tunnel W",
-            "High Alps 2800m",
-            "Waterfall Gorge",
-            "River Viaduct",
+            "Strasbourg Gorge",
             "Regional Airport",
-            "West Seaport"
+            "Calais Seaport"
         };
         static const float kColors[SlateHudLayout::kFastTravelCount][3] = {
             {0.25f, 0.65f, 1.00f},
@@ -3052,6 +3456,11 @@ void GwtsNativeEngine::renderNativeSlateHud() {
             slateBatcher_.addText(item.x + dp(30.0f), item.y + (item.h - smallH) * 0.5f, smallH, kNames[i], 0.95f, 0.97f, 1.00f, 1.0f);
         }
     }
+
+    career_.renderCareerOverlay(slateBatcher_, hudLayout_, careerHudRects_,
+                                engineLoop_.totalSimTimeSec, targetX_, targetZ_,
+                                static_cast<float>(playerYawRad_), activeVehicleClass_,
+                                headlightsOn_, highBeamOn_);
 
     const GLuint slateProg = shaderCache_.getIfCompiled(ShaderFeatures::NATIVE_SLATE_UI);
     if (slateProg) {
@@ -3081,7 +3490,7 @@ void GwtsNativeEngine::initPlayerPhysicsAt(double x, double groundY, double z, d
         case FleetVehicleClass::DELIVERY_VAN:
             playerBody_.configureBoxMass(3400.0, {2.9, 1.05, 0.98});
             halfY = 1.05;
-            playerSuspension_.configureSedan4x4(3400.0);
+            playerSuspension_.configureDeliveryVan(3400.0);
             playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::VAN_DIESEL_150HP);
             playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
             inputMapper_.setContext(InputContextKind::CAR_VAN);
@@ -3091,7 +3500,7 @@ void GwtsNativeEngine::initPlayerPhysicsAt(double x, double groundY, double z, d
         case FleetVehicleClass::MINIVAN:
             playerBody_.configureBoxMass(2350.0, {2.4, 0.92, 0.92});
             halfY = 0.92;
-            playerSuspension_.configureSedan4x4(2350.0);
+            playerSuspension_.configureMinivan(2350.0);
             playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::VAN_DIESEL_150HP);
             playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
             inputMapper_.setContext(InputContextKind::CAR_VAN);
@@ -3109,7 +3518,7 @@ void GwtsNativeEngine::initPlayerPhysicsAt(double x, double groundY, double z, d
         case FleetVehicleClass::CITY_BUS:
             playerBody_.configureBoxMass(15800.0, {5.95, 1.55, 1.24});
             halfY = 1.55;
-            playerSuspension_.configureSemiTruck4x2(15800.0);
+            playerSuspension_.configureCityBus(15800.0);
             playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::BUS_360HP);
             playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
             inputMapper_.setContext(InputContextKind::BUS);
@@ -3145,7 +3554,7 @@ void GwtsNativeEngine::initPlayerPhysicsAt(double x, double groundY, double z, d
         case FleetVehicleClass::AIRPLANE:
             playerBody_.configureBoxMass(19500.0, {11.2, 2.2, 1.5});
             halfY = 1.35;
-            playerSuspension_.configureSedan4x4(19500.0);
+            playerSuspension_.configureAirplane(19500.0);
             playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::SCANIA_V8_730HP);
             playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
             inputMapper_.setContext(InputContextKind::AIRPLANE);
@@ -3188,6 +3597,11 @@ void GwtsNativeEngine::initPlayerPhysicsAt(double x, double groundY, double z, d
     lastGoodRoadZ_ = z;
     doorAnimator_.configureForClass(activeVehicleClass_);
     entryExit_.resetSeated(activeVehicleClass_, playerBody_);
+    if (!playerSuspension_.specs.empty() && worldPostInitApplied_) {
+        playerSuspension_.update(playerBody_, world_, 0.016, 0.0f, true);
+        playerBody_.forceAccum = {};
+        playerBody_.torqueAccum = {};
+    }
     playerPhysicsInitialized_ = true;
 }
 
@@ -3229,6 +3643,50 @@ void GwtsNativeEngine::buildPlayerRigModelMatrix(float offX, float offY, float o
     out16[12] = static_cast<float>(baseWorldX - offX);
     out16[13] = static_cast<float>(baseWorldY - offY);
     out16[14] = static_cast<float>(baseWorldZ - offZ);
+}
+
+void GwtsNativeEngine::buildWheelModelMatrix(const WheelSpec& sp, const WheelState& ws,
+                                             float offX, float offY, float offZ, float out16[16]) const {
+    Mat4f::setIdentity(out16);
+    const double csSteer = std::cos(ws.steerAngleRad);
+    const double snSteer = std::sin(ws.steerAngleRad);
+    const Vec3d wFwdLoc{csSteer, 0.0, -snSteer};
+    const Vec3d wRgtLoc{snSteer, 0.0,  csSteer};
+
+    const double csSpin = std::cos(ws.spinAngleRad);
+    const double snSpin = std::sin(ws.spinAngleRad);
+    const Vec3d col0Loc{csSpin * wFwdLoc.x, -snSpin, csSpin * wFwdLoc.z};
+    const Vec3d col1Loc{snSpin * wFwdLoc.x,  csSpin, snSpin * wFwdLoc.z};
+
+    const Vec3d ax = playerBody_.orientation.rotate(col0Loc);
+    const Vec3d ay = playerBody_.orientation.rotate(col1Loc);
+    const Vec3d az = playerBody_.orientation.rotate(wRgtLoc);
+
+    const double r = sp.radiusM;
+    const double w = sp.widthM;
+    out16[0] = static_cast<float>(ax.x * r); out16[1] = static_cast<float>(ax.y * r); out16[2]  = static_cast<float>(ax.z * r);
+    out16[4] = static_cast<float>(ay.x * r); out16[5] = static_cast<float>(ay.y * r); out16[6]  = static_cast<float>(ay.z * r);
+    out16[8] = static_cast<float>(az.x * w); out16[9] = static_cast<float>(az.y * w); out16[10] = static_cast<float>(az.z * w);
+
+    out16[12] = static_cast<float>(ws.worldHubX - offX);
+    out16[13] = static_cast<float>(ws.worldHubY - offY);
+    out16[14] = static_cast<float>(ws.worldHubZ - offZ);
+}
+
+void GwtsNativeEngine::buildWorldYawPitchModelMatrix(double wx, double wy, double wz,
+                                                     double yawRad, double pitchRad,
+                                                     float offX, float offY, float offZ, float out16[16]) {
+    Mat4f::setIdentity(out16);
+    const Quatd q = Quatd::fromYawPitchRoll(yawRad, pitchRad, 0.0);
+    const Vec3d ax = q.rotate({1.0, 0.0, 0.0});
+    const Vec3d ay = q.rotate({0.0, 1.0, 0.0});
+    const Vec3d az = q.rotate({0.0, 0.0, 1.0});
+    out16[0] = static_cast<float>(ax.x); out16[1] = static_cast<float>(ax.y); out16[2]  = static_cast<float>(ax.z);
+    out16[4] = static_cast<float>(ay.x); out16[5] = static_cast<float>(ay.y); out16[6]  = static_cast<float>(ay.z);
+    out16[8] = static_cast<float>(az.x); out16[9] = static_cast<float>(az.y); out16[10] = static_cast<float>(az.z);
+    out16[12] = static_cast<float>(wx - offX);
+    out16[13] = static_cast<float>(wy - offY);
+    out16[14] = static_cast<float>(wz - offZ);
 }
 
 void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
@@ -3285,8 +3743,8 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
                 const double camFwdX = -std::cos(orbitYawRad_), camFwdZ = -std::sin(orbitYawRad_);
                 const double camRightX = std::sin(orbitYawRad_), camRightZ = -std::cos(orbitYawRad_);
                 const double stepDist = 4.8 * std::min(1.0, wMag) * dtSec;
-                const double candX = std::clamp(targetX_ + (camFwdX * mappedInput_.walkForward + camRightX * mappedInput_.walkStrafe) / wMag * stepDist, -9900.0, 9900.0);
-                const double candZ = std::clamp(targetZ_ + (camFwdZ * mappedInput_.walkForward + camRightZ * mappedInput_.walkStrafe) / wMag * stepDist, -9900.0, 9900.0);
+                const double candX = std::clamp(targetX_ + (camFwdX * mappedInput_.walkForward + camRightX * mappedInput_.walkStrafe) / wMag * stepDist, -31800.0, 31800.0);
+                const double candZ = std::clamp(targetZ_ + (camFwdZ * mappedInput_.walkForward + camRightZ * mappedInput_.walkStrafe) / wMag * stepDist, -31800.0, 31800.0);
                 GroundHit gh{};
                 world_.sampleGroundSurface(candX, candZ, targetY_ + 2.5, GroundLayerMask::ALL_WITH_WATER, gh);
                 if (gh.hit && gh.waterDepthM <= 1.0 && gh.surfaceType != SurfaceType::WATER) {
@@ -3389,14 +3847,10 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
     const double forwardSpeedMps = playerBody_.vel.x * fwdWorld.x + playerBody_.vel.z * fwdWorld.z;
     const double absSpeed = std::abs(forwardSpeedMps);
 
-    if (!touchOrbitActive_ && playerHasInteracted_) {
-        if (std::abs(mappedInput_.steerNormalized) > 0.05 && absSpeed < 0.8) {
-            orbitYawRad_ += mappedInput_.steerNormalized * 1.45 * dtSec;
-        } else if (absSpeed > 1.0) {
-            const double camErr = wrapAngleDiff(kPi - playerYawRad_, orbitYawRad_);
-            const double followRate = (std::abs(mappedInput_.steerNormalized) > 0.05) ? 2.4 : 1.55;
-            orbitYawRad_ += camErr * std::min(1.0, followRate * dtSec);
-        }
+    if (!touchOrbitActive_ && playerHasInteracted_ && absSpeed > 1.2) {
+        const double camErr = wrapAngleDiff(kPi - playerYawRad_, orbitYawRad_);
+        const double followRate = (std::abs(mappedInput_.steerNormalized) > 0.05) ? 2.1 : 1.45;
+        orbitYawRad_ += camErr * std::min(1.0, followRate * dtSec);
     }
 
     // Strict ETS2 separation: Accelerator drives throttle01, Brake pedal strictly applies brake01 (NEVER reverses!)
@@ -3431,7 +3885,7 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
         );
     }
 
-    const double steerRad = std::clamp(-steerCtrl * 0.52, -0.52, 0.52);
+    const double steerRad = std::clamp(-steerCtrl * (0.52 / (1.0 + absSpeed * 0.035)), -0.52, 0.52);
 
     // 1. Multi-wheel sphere-cast suspension & zero-sink ground alignment
     playerSuspension_.update(playerBody_, world_, dtSec, weatherEngine_.state().blackIceMask, true);
@@ -3462,7 +3916,7 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
         }
     }
     const double avgDrivenOmega = (drivenCount > 0) ? (drivenOmegaSum / drivenCount) : 0.0;
-    if (anyOnRoad && !playerHydro_.inWater && std::abs(playerBody_.pos.x) < 6200.0) {
+    if (anyOnRoad && !playerHydro_.inWater && std::abs(playerBody_.pos.x) < 31500.0) {
         lastGoodRoadX_ = playerBody_.pos.x;
         lastGoodRoadZ_ = playerBody_.pos.z;
     }
@@ -3584,11 +4038,11 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
         const double corrZ = -upBody.x * (-3.8);
         playerBody_.angVel.x = playerBody_.angVel.x * (1.0 - std::min(1.0, dtSec * 5.2)) + corrX * dtSec;
         playerBody_.angVel.z = playerBody_.angVel.z * (1.0 - std::min(1.0, dtSec * 5.2)) + corrZ * dtSec;
-        playerBody_.angVel.y *= std::max(0.0, 1.0 - dtSec * 3.8);
+        playerBody_.angVel.y = std::clamp(playerBody_.angVel.y * std::max(0.0, 1.0 - dtSec * 3.8), -1.65, 1.65);
 
-        playerBody_.pos.x = std::clamp(playerBody_.pos.x + playerBody_.vel.x * dtSec, -9900.0, 9900.0);
+        playerBody_.pos.x = std::clamp(playerBody_.pos.x + playerBody_.vel.x * dtSec, -31800.0, 31800.0);
         playerBody_.pos.y += playerBody_.vel.y * dtSec;
-        playerBody_.pos.z = std::clamp(playerBody_.pos.z + playerBody_.vel.z * dtSec, -9900.0, 9900.0);
+        playerBody_.pos.z = std::clamp(playerBody_.pos.z + playerBody_.vel.z * dtSec, -31800.0, 31800.0);
 
         const double wx = playerBody_.angVel.x, wy = playerBody_.angVel.y, wz = playerBody_.angVel.z;
         const Quatd q = playerBody_.orientation;
@@ -3599,6 +4053,22 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
             q.w + 0.5 * (-wx * q.x - wy * q.y - wz * q.z) * dtSec
         };
         playerBody_.orientation = nextQ.normalized();
+
+        if (!playerHydro_.inWater) {
+            double floorY = -1e9;
+            for (const auto& ws : playerSuspension_.states) {
+                if (ws.inContact) {
+                    floorY = std::max(floorY, ws.groundHitY);
+                }
+            }
+            if (floorY > -1e8) {
+                const double minBodyCenterY = floorY + playerBody_.halfExtents.y - 0.12;
+                if (playerBody_.pos.y < minBodyCenterY) {
+                    playerBody_.pos.y = minBodyCenterY;
+                    if (playerBody_.vel.y < 0.0) playerBody_.vel.y = 0.0;
+                }
+            }
+        }
     }
     playerBody_.forceAccum = {};
     playerBody_.torqueAccum = {};

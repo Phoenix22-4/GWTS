@@ -84,10 +84,10 @@ class Phase01And02VerificationTest {
 
         assertEquals(513, width)
         assertEquals(513, height)
-        assertEquals(-10000f, minX, 0.1f)
-        assertEquals(10000f, maxX, 0.1f)
-        assertEquals(-10000f, minZ, 0.1f)
-        assertEquals(10000f, maxZ, 0.1f)
+        assertEquals(-32000f, minX, 0.1f)
+        assertEquals(32000f, maxX, 0.1f)
+        assertEquals(-32000f, minZ, 0.1f)
+        assertEquals(32000f, maxZ, 0.1f)
         assertEquals(-250f, minElev, 0.5f)
         assertEquals(2800f, maxElev, 0.5f)
     }

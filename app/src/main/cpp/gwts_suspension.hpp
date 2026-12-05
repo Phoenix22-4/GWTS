@@ -64,8 +64,12 @@ public:
     std::vector<WheelState> states;
 
     void configureSemiTruck4x2(double massKg);
+    void configureDeliveryVan(double massKg);
+    void configureMinivan(double massKg);
     void configureSedan4x4(double massKg);
+    void configureCityBus(double massKg);
     void configureMotorcycle(double massKg);
+    void configureAirplane(double massKg);
     void configureCustomWheels(const std::vector<WheelSpec>& customSpecs);
 
     // Sphere-casts each wheel onto solid ground surfaces (seabed/bridge/tunnel/road/terrain),

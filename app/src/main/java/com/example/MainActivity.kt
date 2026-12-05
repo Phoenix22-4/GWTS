@@ -9,19 +9,18 @@ import android.os.Bundle
 import android.view.Surface
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
-import androidx.activity.viewModels
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.example.gwts.bridge.EngineBridge
 import com.example.gwts.bridge.InputActionType
 import com.example.gwts.render.GwtsSurfaceView
-import com.example.gwts.ui.GwtsViewModel
 import kotlin.math.atan2
 
 class MainActivity : ComponentActivity(), SensorEventListener {
 
-    private val viewModel: GwtsViewModel by viewModels()
+    private val bridge: EngineBridge by lazy { EngineBridge() }
     private var glSurfaceView: GwtsSurfaceView? = null
     private var sensorManager: SensorManager? = null
     private var tiltSensor: Sensor? = null
@@ -37,7 +36,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         tiltSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
             ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
-        val surfaceView = GwtsSurfaceView(this, viewModel.bridge).apply {
+        val surfaceView = GwtsSurfaceView(this, bridge).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -51,13 +50,13 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             val safe = insets.getInsets(
                 WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemBars()
             )
-            viewModel.bridge.inputRing.tryPush(
+            bridge.inputRing.tryPush(
                 InputActionType.SET_DISPLAY_METRICS,
                 arg0 = density,
                 arg1 = safe.left.toDouble(),
                 arg2 = safe.top.toDouble()
             )
-            viewModel.bridge.inputRing.tryPush(
+            bridge.inputRing.tryPush(
                 InputActionType.SET_SAFE_INSETS,
                 arg0 = safe.right.toDouble(),
                 arg1 = safe.bottom.toDouble()
@@ -104,7 +103,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             atan2(ay, kotlin.math.sqrt(ax * ax + az * az))
         }
 
-        viewModel.bridge.inputRing.tryPush(InputActionType.TILT_STEER_INPUT, arg0 = rollRad)
+        bridge.inputRing.tryPush(InputActionType.TILT_STEER_INPUT, arg0 = rollRad)
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit

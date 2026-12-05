@@ -100,12 +100,18 @@ void UrbanBuilder::buildCityParcels(const ContinentalTerrainWorld& world) {
         {0.68f, 0.64f, 0.60f}, // Zurich warm sandstone
         {0.58f, 0.64f, 0.70f}  // Glass & steel office blue-slate
     };
-
-    // 1. Planar city-block cycles inside Metro Central grid (streets lie at k*210m)
-    //    Subdivide blocks into varied typologies: Courtyard Perimeters, Twin Office Plazas, Pocket Parks & Rowhouses
     int colorIdx = 0;
     constexpr float kHalfPi = 1.5707963f;
     constexpr float kPiF = 3.1415926f;
+
+    // 0. Iconic Company HQ Depot & Glass Vehicle Showroom bordering the HQ street (z=210)
+    const float hqSlate[3] = {0.34f, 0.39f, 0.45f};
+    const float showroomGlass[3] = {0.50f, 0.64f, 0.76f};
+    placeBuilding(BuildingType::FREIGHT_DEPOT, -525.0, 272.0, 64.0, 28.0, 12.0, kPiF, hqSlate, false, true, world);
+    placeBuilding(BuildingType::GLASS_OFFICE,  -295.0, 272.0, 54.0, 28.0, 16.5, kPiF, showroomGlass, true, false, world);
+
+    // 1. Planar city-block cycles inside Metro Central grid (streets lie at k*210m)
+    //    Subdivide blocks into varied typologies: Courtyard Perimeters, Twin Office Plazas, Pocket Parks & Rowhouses
 
     for (int bz = -4; bz <= 3; ++bz) {
         for (int bx = -4; bx <= 3; ++bx) {
@@ -196,42 +202,81 @@ void UrbanBuilder::buildCityParcels(const ContinentalTerrainWorld& world) {
                               aptColors[isOffice ? 4 : (colorIdx % 4)], true, false, world);
                 colorIdx++;
             }
-        } else if (seg.routeName == "North_Farmland_Loop" || seg.routeName == "Coastal_South") {
+        } else if (seg.routeName == "North_Farmland_Loop" || seg.routeName == "Coastal_South" ||
+                   seg.routeName == "E50_EastPass" || seg.routeName == "M1_Lille_North" ||
+                   seg.routeName == "M2_Ruhr_NE" || seg.routeName == "E50_Milan_Corridor") {
             const double distVillage = std::hypot(midX - (-2600.0), midZ - 2900.0);
             const double distSeaportTown = std::hypot(midX - (-5960.0), midZ - (-1400.0));
-            if (distVillage < 360.0 || distSeaportTown < 420.0) {
+            const double distZurich = std::hypot(midX - 14200.0, midZ - 12800.0);
+            const double distLille = std::hypot(midX - (-5200.0), midZ - (-14200.0));
+            const double distRuhr = std::hypot(midX - 11500.0, midZ - (-12500.0));
+            const double distMilan = std::hypot(midX - 17500.0, midZ - 22500.0);
+            if (distVillage < 360.0 || distSeaportTown < 420.0 ||
+                distZurich < 750.0 || distLille < 750.0 || distRuhr < 750.0 || distMilan < 750.0) {
                 distSinceTownParcel += seg.lengthM;
                 if (distSinceTownParcel >= 85.0) {
                     distSinceTownParcel = 0.0;
                     const double side = (colorIdx % 2 == 0) ? 1.0 : -1.0;
-                    const double lotDepth = 18.0;
-                    const double lotWidth = 28.0;
-                    const double off = spec.halfWidthM + 10.0 + lotDepth * 0.5;
+                    const double lotDepth = 20.0;
+                    const double lotWidth = 30.0;
+                    const double off = spec.halfWidthM + 12.0 + lotDepth * 0.5;
                     const double cx = midX + seg.rightX * side * off;
                     const double cz = midZ + seg.rightZ * side * off;
                     const double toRoadX = -seg.rightX * side;
                     const double toRoadZ = -seg.rightZ * side;
                     const float rotRad = static_cast<float>(std::atan2(-toRoadX, toRoadZ));
-                    placeBuilding(BuildingType::CENTRAL_APARTMENT,
-                                  cx, cz, lotWidth, lotDepth, 13.5 + (colorIdx % 2) * 3.5, rotRad,
-                                  aptColors[colorIdx % 4], true, false, world);
+                    const bool isGlass = (colorIdx % 5 == 0);
+                    placeBuilding(isGlass ? BuildingType::GLASS_OFFICE : BuildingType::CENTRAL_APARTMENT,
+                                  cx, cz, lotWidth, lotDepth, isGlass ? 26.0 : (14.5 + (colorIdx % 3) * 3.5), rotRad,
+                                  aptColors[isGlass ? 4 : (colorIdx % 4)], true, false, world);
                     colorIdx++;
                 }
             }
         }
     }
 
-    // 3. Industrial Logistics Park & Warehouses (East of E50 Logistics Approach X=1200, south of South_Foothill_Link)
+    // 3. Industrial Logistics Park & Regional Freight Hubs (East Logistics Park + Zurich, Lille, Ruhr, Milan)
     const float steelGrey[3] = {0.42f, 0.45f, 0.48f};
     const float steelBlue[3] = {0.32f, 0.40f, 0.52f};
     placeBuilding(BuildingType::LOGISTICS_WAREHOUSE, 1340.0, 1460.0, 105.0, 70.0, 12.5, kHalfPi, steelGrey, false, true, world);
     placeBuilding(BuildingType::LOGISTICS_WAREHOUSE, 1340.0, 1620.0, 115.0, 76.0, 13.0, kHalfPi, steelBlue, false, true, world);
     placeBuilding(BuildingType::FREIGHT_DEPOT,       1340.0, 1780.0, 95.0,  64.0, 11.0, kHalfPi, steelGrey, false, true, world);
 
-    // 4. Highway Service / Petrol Station off Metro Ring West-North (-1120, -1350) & East Alpine Gateway
+    // Regional town & warehouse clusters around the 64x64 km European logistics corridors
+    auto placeRegionalCluster = [&](double hubX, double hubZ, int cityColorBias) {
+        const double offsets[6][4] = {
+            {-130.0, -90.0, 36.0, 26.0},
+            { 130.0, -90.0, 38.0, 26.0},
+            {-130.0,  95.0, 40.0, 28.0},
+            { 130.0,  95.0, 34.0, 24.0},
+            {   0.0,-165.0, 58.0, 34.0},
+            {   0.0, 175.0, 62.0, 36.0}
+        };
+        for (int k = 0; k < 6; ++k) {
+            const double px = hubX + offsets[k][0];
+            const double pz = hubZ + offsets[k][1];
+            const bool depot = (k >= 4);
+            const BuildingType bt = depot ? BuildingType::FREIGHT_DEPOT
+                                          : ((k % 2 == 0) ? BuildingType::CENTRAL_APARTMENT : BuildingType::GLASS_OFFICE);
+            const double hy = depot ? 11.5 : (bt == BuildingType::GLASS_OFFICE ? 28.0 : 18.0);
+            const float rot = (offsets[k][1] < 0.0) ? 0.0f : kPiF;
+            placeBuilding(bt, px, pz, offsets[k][2], offsets[k][3], hy, rot,
+                          depot ? steelBlue : aptColors[(cityColorBias + k) % 4],
+                          !depot, depot, world);
+        }
+    };
+    placeRegionalCluster(14200.0,  12800.0, 3); // Zurich Piedmont
+    placeRegionalCluster(-5200.0, -14200.0, 1); // Lille Plains
+    placeRegionalCluster(11500.0, -12500.0, 2); // Brussels / Ruhr
+    placeRegionalCluster(17500.0,  22500.0, 0); // Milan South
+    placeBuilding(BuildingType::FREIGHT_DEPOT, 3860.0, 3830.0, 44.0, 26.0, 10.5, 0.785f, steelGrey, false, true, world);
+
+    // 4. Highway Service / Petrol Stations across Metro & Regional Corridors
     const float petrolYellow[3] = {0.88f, 0.72f, 0.22f};
     placeBuilding(BuildingType::PETROL_STATION, -1120.0, -1350.0, 48.0, 30.0, 6.5, 0.0f, petrolYellow, true, false, world);
-    placeBuilding(BuildingType::PETROL_STATION, 1480.0, 2720.0, 46.0, 28.0, 6.5, -0.68f, petrolYellow, true, false, world);
+    placeBuilding(BuildingType::PETROL_STATION,  1480.0,  2720.0, 46.0, 28.0, 6.5, -0.68f, petrolYellow, true, false, world);
+    placeBuilding(BuildingType::PETROL_STATION, -5090.0,-14060.0, 46.0, 28.0, 6.5, 0.0f, petrolYellow, true, false, world);
+    placeBuilding(BuildingType::PETROL_STATION, 14080.0, 12920.0, 46.0, 28.0, 6.5, 0.65f, petrolYellow, true, false, world);
 }
 
 bool UrbanBuilder::checkBuildingCollision(double x, double y, double z, double radiusM, double& pushX, double& pushZ) const {

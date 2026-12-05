@@ -164,4 +164,18 @@ class EngineBridge {
     }
 
     fun readLatestTelemetry(): TelemetrySnapshot = publishedTelemetry.get()
+
+    fun drainToNative(engineHandle: Long) {
+        if (engineHandle == 0L) return
+        inputRing.drainAll { ev ->
+            GwtsNativeEngine.nativePushInput(
+                engineHandle,
+                ev.type.ordinal,
+                ev.arg0,
+                ev.arg1,
+                ev.arg2,
+                ev.intArg
+            )
+        }
+    }
 }

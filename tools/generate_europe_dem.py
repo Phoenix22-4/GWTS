@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Generate a realistic European continental 20x20 km DEM asset (europe_dem_20km.gwtdem).
+"""Generate a realistic European continental 64x64 km DEM asset (europe_dem_20km.gwtdem).
 
 Inspired by Copernicus GLO-30 / EU-DEM elevation distributions:
-- Grid: 513 x 513 postings over [-10000, +10000] meters X & Z (~39.0625 m resolution)
+- Grid: 513 x 513 postings over [-32000, +32000] meters X & Z (125.0 m resolution + bicubic C++ micro-relief)
 - Elevation range: [-250.0 m abyss, +2800.0 m Mont Blanc / Matterhorn Alpine peaks]
 - Encoding: "GWTD" binary header + zlib-compressed uint16 delta stream
 """
@@ -14,10 +14,10 @@ import zlib
 
 WIDTH = 513
 HEIGHT = 513
-MIN_X = -10000.0
-MAX_X = 10000.0
-MIN_Z = -10000.0
-MAX_Z = 10000.0
+MIN_X = -32000.0
+MAX_X = 32000.0
+MIN_Z = -32000.0
+MAX_Z = 32000.0
 MIN_ELEV = -250.0
 MAX_ELEV = 2800.0
 
@@ -120,15 +120,20 @@ def sample_europe_dem(x: float, z: float) -> float:
     alpine_mask_x = smoothstep(2000.0, 4900.0, x)
     alpine_mask_z = smoothstep(2400.0, 5400.0, z)
     alpine_region = max(alpine_mask_x * 0.62, alpine_mask_x * alpine_mask_z)
+    po_valley_fade = smoothstep(14500.0, 21500.0, z)
+    zurich_basin = math.exp(-((x - 14200.0) ** 2 + (z - 12800.0) ** 2) / (2600.0 ** 2))
+    alpine_region *= (1.0 - 0.78 * po_valley_fade) * (1.0 - 0.65 * zurich_basin)
     if alpine_region > 0.001:
         ridged = ridged_fbm(warp_x * 0.00052 + 3.1, warp_z * 0.00052 + 7.9, 5)
         spur = ridged_fbm(x * 0.0016, z * 0.0016, 3) * 195.0
         h += alpine_region * (390.0 + ridged * 1360.0 + spur)
 
-    # Signature Alpine massifs up to 2,800 m (Mont Blanc / Matterhorn / Monte Rosa)
+    # Signature Alpine massifs up to 2,800 m (Mont Blanc / Matterhorn / Monte Rosa + Eastern Alps)
     h += peak_gauss(x, z, 6800.0, 7800.0, 1450.0, 2800.0 - max(h, 520.0))
     h += peak_gauss(x, z, 8400.0, 5400.0, 1300.0, 2720.0 - max(h, 520.0))
     h += peak_gauss(x, z, 5400.0, 8800.0, 1200.0, 2660.0 - max(h, 520.0))
+    h += peak_gauss(x, z, 19500.0, 8800.0, 1800.0, 2680.0 - max(h, 520.0))
+    h += peak_gauss(x, z, 23500.0, 14200.0, 1750.0, 2600.0 - max(h, 520.0))
 
     d_mont = math.hypot(x - 6800.0, z - 7800.0)
     if d_mont < 1600.0:

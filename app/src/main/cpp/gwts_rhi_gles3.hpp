@@ -4,6 +4,7 @@
 #include "gwts_atmosphere.hpp"
 #include "gwts_braking.hpp"
 #include "gwts_buoyancy.hpp"
+#include "gwts_career.hpp"
 #include "gwts_class_bus.hpp"
 #include "gwts_class_car.hpp"
 #include "gwts_class_moto.hpp"
@@ -215,7 +216,7 @@ public:
                                const uint16_t* indices, int32_t idxCount, int32_t maxInstances);
     void uploadRichMesh(const RichMeshData& mesh);
     void updateInstancesAndDraw(const InstanceBatcher& batcher);
-    void drawSingle();
+    void drawSingle() const;
     void release();
 };
 
@@ -362,8 +363,8 @@ private:
     bool crosswindsEnabled_ = true;
     float simWheelDust_ = 0.0f;
     float simWheelSnowSpray_ = 0.0f;
-    double lastGoodRoadX_ = 0.0;
-    double lastGoodRoadZ_ = 140.0;
+    double lastGoodRoadX_ = GwtsCareerSystem::kHqSpawnX;
+    double lastGoodRoadZ_ = GwtsCareerSystem::kHqSpawnZ;
     bool playerPhysicsInitialized_ = false;
 
     // Phase 06: Multi-Modal Fleet Controllers, Door Animator, Climb-In Transition & ETS2 InputMapper
@@ -387,8 +388,8 @@ private:
 
     float dynamicPropsRefreshTimer_ = 0.0f;
     size_t lastSkidCount_ = 0;
-    double prevSkidX_ = 0.0;
-    double prevSkidZ_ = 140.0;
+    double prevSkidX_ = GwtsCareerSystem::kHqSpawnX;
+    double prevSkidZ_ = GwtsCareerSystem::kHqSpawnZ;
     bool prevSkidValid_ = false;
     double prevSpeedMps_ = 0.0;
     float simWindDirX_ = 0.85f;
@@ -403,13 +404,22 @@ private:
     };
     std::array<NativeGpuMesh, 4> propMeshes_{};
     NativeGpuMesh playerRigMesh_;
+    NativeGpuMesh wheelMesh_;
+    NativeGpuMesh bayMarkerMesh_;
+    NativeGpuMesh aiTrainLocoMesh_;
+    NativeGpuMesh aiTrainCarMesh_;
     NativeGpuMesh fullscreenQuadMesh_;
     NativeGpuMesh farContinentMesh_;
     std::array<CellGpuBundle, kMaxResidentGpuCells> cellBundles_{};
 
     ContinentalTerrainWorld world_{false};
-    WorldPartitionManager worldPartition_{9, 40};
+    WorldPartitionManager worldPartition_{9, 128};
     std::vector<MeshletCluster> worldProps_;
+    TrainDynamicsSystem ambientTrain_{};
+    bool ambientTrainInitialized_ = false;
+    GwtsCareerSystem career_{};
+    CareerHudRects careerHudRects_{};
+    FleetVehicleClass showroomPreviewClass_ = FleetVehicleClass::SEMI_TRUCK;
 
     NativeLockFreeInputRing inputRing_;
     mutable std::atomic<int> activeTelemetryIdx_{0};
@@ -421,16 +431,16 @@ private:
     int frameTimeCount_ = 0;
 
     // Game & camera runtime state
-    double targetX_ = 0.0;
+    double targetX_ = GwtsCareerSystem::kHqSpawnX;
     double targetY_ = 14.0;
-    double targetZ_ = 140.0;
+    double targetZ_ = GwtsCareerSystem::kHqSpawnZ;
     double moveStrafe_ = 0.0;
     double moveForward_ = 0.0;
     double speedMps_ = 0.0;
     bool playerHasInteracted_ = false;
     double orbitYawRad_ = 0.68;
     double orbitPitchRad_ = 0.26;
-    double orbitDistM_ = 58.0;
+    double orbitDistM_ = 28.0;
     double playerYawRad_ = 0.0;
     int32_t viewportWidth_ = 2400;
     int32_t viewportHeight_ = 1080;
@@ -514,6 +524,9 @@ private:
     void recoverSubmergedPlayerVehicle();
     void stepPlayerPhysics(double dtSec);
     void buildPlayerRigModelMatrix(float offX, float offY, float offZ, float out16[16]) const;
+    void buildWheelModelMatrix(const WheelSpec& sp, const WheelState& ws, float offX, float offY, float offZ, float out16[16]) const;
+    static void buildWorldYawPitchModelMatrix(double wx, double wy, double wz, double yawRad, double pitchRad,
+                                              float offX, float offY, float offZ, float out16[16]);
     void evaluateGroundedProps(float projY);
     void handleTouchDown(int32_t pointerId, float x, float y);
     void handleTouchMove(int32_t pointerId, float x, float y);

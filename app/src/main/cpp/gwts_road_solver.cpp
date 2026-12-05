@@ -203,10 +203,10 @@ void RoadIntersectionSolver::solve(std::vector<RoadPolySegment>& segments,
         segIsRamp[i] = isRampRouteName(segments[i].routeName);
     }
 
-    // Build spatial hash grid for segments (100m cells)
-    constexpr double kHashCell = 100.0;
-    constexpr double kWorldMin = -10000.0;
-    constexpr int kHashDim = 200;
+    // Build spatial hash grid for segments (250m cells over 64x64 km)
+    constexpr double kHashCell = 250.0;
+    constexpr double kWorldMin = -32000.0;
+    constexpr int kHashDim = 256;
     std::unordered_map<int64_t, std::vector<size_t>> segGrid;
     segGrid.reserve(segments.size() * 2);
     for (size_t i = 0; i < segments.size(); ++i) {
@@ -747,9 +747,9 @@ int32_t RoadIntersectionSolver::auditSurfaceOverlaps(const std::vector<RoadPolyS
         return false;
     };
 
-    constexpr double kCell = 100.0;
-    constexpr double kMin = -10000.0;
-    constexpr int kDim = 200;
+    constexpr double kCell = 250.0;
+    constexpr double kMin = -32000.0;
+    constexpr int kDim = 256;
     std::unordered_map<int64_t, std::vector<size_t>> grid;
     grid.reserve(segments.size() * 2);
     for (size_t i = 0; i < segments.size(); ++i) {

@@ -1,6 +1,8 @@
 #include "gwts_rhi_gles3.hpp"
+#include "gwts_renderer.hpp"
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
+#include <android/native_window_jni.h>
 #include <jni.h>
 #include <string>
 #include <vector>
@@ -137,6 +139,83 @@ JNIEXPORT jdouble JNICALL
 Java_com_example_gwts_bridge_GwtsNativeEngine_nativeSampleTerrainHeight(JNIEnv*, jclass, jlong handle, jdouble x, jdouble z) {
     auto* engine = reinterpret_cast<gwts::GwtsNativeEngine*>(handle);
     return engine ? engine->world().sampleTerrainHeight(x, z) : 0.0;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_example_gwts_bridge_GwtsNativeEngine_nativeCreateRenderer(JNIEnv* env, jclass, jobject bridge,
+                                                                   jlong totalRamMb, jobject assetManager) {
+    JavaVM* jvm = nullptr;
+    env->GetJavaVM(&jvm);
+
+    jobject bridgeGlobal = nullptr;
+    jmethodID drainMethod = nullptr;
+    if (bridge != nullptr) {
+        bridgeGlobal = env->NewGlobalRef(bridge);
+        jclass bridgeCls = env->GetObjectClass(bridge);
+        if (bridgeCls != nullptr) {
+            drainMethod = env->GetMethodID(bridgeCls, "drainToNative", "(J)V");
+            env->DeleteLocalRef(bridgeCls);
+        }
+    }
+
+    std::vector<uint8_t> demBytes = readDemAssetBytes(env, assetManager);
+    auto* renderer = new gwts::GwtsEglRenderer(
+        jvm, bridgeGlobal, drainMethod, static_cast<int64_t>(totalRamMb), std::move(demBytes));
+    return reinterpret_cast<jlong>(renderer);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_gwts_bridge_GwtsNativeEngine_nativeDestroyRenderer(JNIEnv*, jclass, jlong rendererHandle) {
+    delete reinterpret_cast<gwts::GwtsEglRenderer*>(rendererHandle);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_gwts_bridge_GwtsNativeEngine_nativeOnNativeSurfaceCreated(JNIEnv* env, jclass,
+                                                                             jlong rendererHandle, jobject surface) {
+    auto* renderer = reinterpret_cast<gwts::GwtsEglRenderer*>(rendererHandle);
+    if (!renderer || !surface) return;
+    ANativeWindow* win = ANativeWindow_fromSurface(env, surface);
+    if (win) {
+        renderer->onNativeSurfaceCreated(win);
+        ANativeWindow_release(win); // onNativeSurfaceCreated retains its own ref
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_gwts_bridge_GwtsNativeEngine_nativeOnNativeSurfaceChanged(JNIEnv* env, jclass,
+                                                                             jlong rendererHandle, jobject surface,
+                                                                             jint width, jint height) {
+    auto* renderer = reinterpret_cast<gwts::GwtsEglRenderer*>(rendererHandle);
+    if (!renderer) return;
+    ANativeWindow* win = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
+    renderer->onNativeSurfaceChanged(win, width, height);
+    if (win) {
+        ANativeWindow_release(win);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_gwts_bridge_GwtsNativeEngine_nativeOnNativeSurfaceDestroyed(JNIEnv*, jclass, jlong rendererHandle) {
+    auto* renderer = reinterpret_cast<gwts::GwtsEglRenderer*>(rendererHandle);
+    if (renderer) renderer->onNativeSurfaceDestroyed();
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_gwts_bridge_GwtsNativeEngine_nativeOnRendererPause(JNIEnv*, jclass, jlong rendererHandle) {
+    auto* renderer = reinterpret_cast<gwts::GwtsEglRenderer*>(rendererHandle);
+    if (renderer) renderer->onHostPause();
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_gwts_bridge_GwtsNativeEngine_nativeOnRendererResume(JNIEnv*, jclass, jlong rendererHandle) {
+    auto* renderer = reinterpret_cast<gwts::GwtsEglRenderer*>(rendererHandle);
+    if (renderer) renderer->onHostResume();
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_gwts_bridge_GwtsNativeEngine_nativeSetThermalHeadroom(JNIEnv*, jclass, jlong rendererHandle, jfloat headroom) {
+    auto* renderer = reinterpret_cast<gwts::GwtsEglRenderer*>(rendererHandle);
+    if (renderer) renderer->setThermalHeadroom(headroom);
 }
 
 } // extern "C"

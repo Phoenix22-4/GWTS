@@ -136,9 +136,9 @@ public:
                             const ContinentalTerrainWorld& world, RichMeshData& outMesh) const;
 
 private:
-    static constexpr double kBucketCellM = 500.0;
-    static constexpr double kGridMin = -10000.0;
-    static constexpr int kGridCells = 40;
+    static constexpr double kBucketCellM = 800.0;
+    static constexpr double kGridMin = -32000.0;
+    static constexpr int kGridCells = 80;
     std::vector<std::vector<int32_t>> buckets_;
 };
 
@@ -183,10 +183,10 @@ public:
 private:
     int width_ = 0;
     int height_ = 0;
-    double minX_ = -10000.0;
-    double maxX_ = 10000.0;
-    double minZ_ = -10000.0;
-    double maxZ_ = 10000.0;
+    double minX_ = -32000.0;
+    double maxX_ = 32000.0;
+    double minZ_ = -32000.0;
+    double maxZ_ = 32000.0;
     float minElevM_ = -250.0f;
     float maxElevM_ = 2800.0f;
     std::vector<float> heightsM_;
@@ -334,8 +334,8 @@ public:
     bool buildCellRoadMesh(double cellOriginX, double cellOriginZ, double cellSizeM, RichMeshData& outMesh) const;
 
 private:
-    static constexpr double kBucketCellM = 250.0;
-    static constexpr double kGridMin = -10000.0;
+    static constexpr double kBucketCellM = 800.0;
+    static constexpr double kGridMin = -32000.0;
     static constexpr int kGridCells = 80;
     static constexpr double kEmbankmentSkirtM = 7.5;
     std::vector<std::vector<int32_t>> buckets_;
@@ -381,7 +381,7 @@ public:
     static constexpr double kGaugeM = 1.435;
     static constexpr double kBallastHalfWidthM = 2.6;
     static constexpr double kBallastHeightM = 0.26;
-    static constexpr double kRailCrownOffsetM = 0.17;
+    static constexpr double kRailCrownOffsetM = 0.28;
     static constexpr double kMaxGradeSlope = 0.0245;
 
     std::vector<RailSegment> segments;
@@ -396,8 +396,8 @@ public:
                            const ContinentalTerrainWorld& world, RichMeshData& outMesh) const;
 
 private:
-    static constexpr double kBucketCellM = 250.0;
-    static constexpr double kGridMin = -10000.0;
+    static constexpr double kBucketCellM = 800.0;
+    static constexpr double kGridMin = -32000.0;
     static constexpr int kGridCells = 80;
     std::vector<std::vector<int32_t>> buckets_;
 };
@@ -451,9 +451,9 @@ inline double computeEmbeddedFoundationY(double groundY, double embedDepthM = 0.
 
 class WorldPartitionManager {
 public:
-    static constexpr double kWorldHalfExtentM = 10000.0;
+    static constexpr double kWorldHalfExtentM = 32000.0;
     static constexpr double kCellSizeM = 500.0;
-    static constexpr int kGridDim = 40;
+    static constexpr int kGridDim = 128;
 
     int maxFullCells = 9;
     int maxHlodCells = 40;
@@ -473,8 +473,8 @@ private:
         int64_t lastUsedFrame = 0;
     };
     std::array<CellRecord, kGridDim * kGridDim> cells_{};
-    int centerCx_ = 20;
-    int centerCz_ = 20;
+    int centerCx_ = 64;
+    int centerCz_ = 64;
 
     void enforceMemoryBudgets();
 };

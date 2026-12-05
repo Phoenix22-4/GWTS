@@ -6,171 +6,185 @@ namespace gwts {
 
 void FoliageSystem::populateWorldFoliage(const ContinentalTerrainWorld& world) {
     instances.clear();
-    instances.reserve(8192);
+    instances.reserve(16384);
 
-    // Sample across countryside, forests, alpine slopes & coastal hills (excluding ocean & urban core)
-    for (double z = -7800.0; z <= 7800.0; z += 95.0) {
-        for (double x = -5600.0; x <= 7800.0; x += 95.0) {
-            // Deterministic golden-ratio-style spatial jitter
-            const double jx = x + std::sin(x * 0.031 + z * 0.017) * 38.0;
-            const double jz = z + std::cos(z * 0.029 - x * 0.019) * 38.0;
+    auto sampleRegion = [&](double minX, double maxX, double minZ, double maxZ, double stepM, bool outerRingOnly) {
+        const double jitterAmp = stepM * 0.36;
+        for (double z = minZ; z <= maxZ; z += stepM) {
+            for (double x = minX; x <= maxX; x += stepM) {
+                if (outerRingOnly && x >= -5800.0 && x <= 8200.0 && z >= -8000.0 && z <= 8000.0) continue;
 
-            // Keep Metro Central road grid clear; allow courtyard pocket parks inside block centers ([+-24m])
-            if (std::abs(jx) < 1200.0 && std::abs(jz) < 1200.0) {
-                const int bx = static_cast<int>(std::floor(jx / 210.0));
-                const int bz = static_cast<int>(std::floor(jz / 210.0));
-                if ((bx == -1 || bx == 0) && (bz == -1 || bz == 0)) continue;
-                const double localCx = jx - (bx * 210.0 + 105.0);
-                const double localCz = jz - (bz * 210.0 + 105.0);
-                if (std::abs(localCx) > 22.0 || std::abs(localCz) > 22.0) continue;
-            }
+                // Deterministic golden-ratio-style spatial jitter
+                const double jx = x + std::sin(x * 0.031 + z * 0.017) * jitterAmp;
+                const double jz = z + std::cos(z * 0.029 - x * 0.019) * jitterAmp;
 
-            // Fast rejections BEFORE expensive terrain fractal evaluations:
-            if (HubAirport::isInsideRunwayPad(jx, jz) || HubAirport::isInsideApronOrTaxiway(jx, jz)) continue;
-            if (HubSeaport::isInsideQuay(jx, jz)) continue;
-
-            RoadSample rs;
-            if (world.roadNetwork.sampleRoadAt(jx, jz, rs)) {
-                if (rs.onRoadSurface || rs.inCarveZone || rs.distanceM < 26.5) continue;
-            }
-
-            RailSample rails;
-            if (world.railNetwork.sampleRailAt(jx, jz, rails)) {
-                if (rails.onRailCorridor || rails.distanceM < 16.5) continue;
-            }
-
-            // Must sit on solid dry land with healthy slope
-            GroundHit gh;
-            if (!world.sampleGroundSurface(jx, jz, ContinentalTerrainWorld::kNoRefY, GroundLayerMask::ALL_WITH_WATER, gh)) {
-                continue;
-            }
-            if (gh.waterDepthM > 0.01f || gh.onBridge || gh.inTunnel || gh.onRunwayOrQuay) continue;
-            if (gh.hitY < 2.5 || gh.hitY > 2150.0) continue;
-
-            // Skip bare cliff faces for full-sized trees
-            if (gh.normalY < 0.62f) continue;
-
-            const double elev = gh.hitY;
-            FoliageInstance inst{};
-            inst.posX = static_cast<float>(jx);
-            inst.posY = static_cast<float>(elev - 0.12); // Slight root embed on slopes
-            inst.posZ = static_cast<float>(jz);
-
-            const float seed = std::abs(std::sin(static_cast<float>(jx * 0.013f + jz * 0.027f)));
-            const float seed2 = std::abs(std::cos(static_cast<float>(jx * 0.021f - jz * 0.011f)));
-            inst.rotationRad = seed * 6.283185f;
-
-            if (elev > 1350.0) {
-                // High Alpine Peaks -> Snow-dusted Conifers & Highland Scrub
-                if (seed > 0.32f) {
-                    inst.species = FoliageSpecies::SNOW_PINE;
-                    inst.scale = 0.85f + seed * 0.50f;
-                    inst.trunkRadius = 0.42f * inst.scale;
-                    inst.trunkHeight = 4.0f * inst.scale;
-                    inst.crownRadius = 3.2f * inst.scale;
-                    inst.crownHeight = 14.0f * inst.scale;
-                    inst.foliageColor[0] = 0.16f; inst.foliageColor[1] = 0.28f; inst.foliageColor[2] = 0.18f;
-                    inst.snowDustAmount = std::clamp(static_cast<float>((elev - 1350.0) / 450.0), 0.25f, 1.0f);
-                    inst.windFlexibility = 0.68f;
-                } else {
-                    inst.species = FoliageSpecies::HIGHLAND_SCRUB;
-                    inst.scale = 0.70f + seed2 * 0.50f;
-                    inst.trunkRadius = 0.12f * inst.scale;
-                    inst.trunkHeight = 0.35f * inst.scale;
-                    inst.crownRadius = 1.6f * inst.scale;
-                    inst.crownHeight = 1.3f * inst.scale;
-                    inst.foliageColor[0] = 0.36f; inst.foliageColor[1] = 0.33f; inst.foliageColor[2] = 0.24f;
-                    inst.snowDustAmount = 0.35f;
-                    inst.windFlexibility = 0.90f;
+                // Keep Metro Central road grid clear; allow courtyard pocket parks inside block centers ([+-24m])
+                if (std::abs(jx) < 1200.0 && std::abs(jz) < 1200.0) {
+                    const int bx = static_cast<int>(std::floor(jx / 210.0));
+                    const int bz = static_cast<int>(std::floor(jz / 210.0));
+                    if ((bx == -1 || bx == 0) && (bz == -1 || bz == 0)) continue;
+                    const double localCx = jx - (bx * 210.0 + 105.0);
+                    const double localCz = jz - (bz * 210.0 + 105.0);
+                    if (std::abs(localCx) > 22.0 || std::abs(localCz) > 22.0) continue;
                 }
-            } else if (elev > 900.0) {
-                // Mid-Alpine Slopes -> Alpine Pine (Norway Spruce / Scots Pine)
-                inst.species = FoliageSpecies::ALPINE_PINE;
-                inst.scale = 0.90f + seed * 0.45f;
-                inst.trunkRadius = 0.48f * inst.scale;
-                inst.trunkHeight = 4.5f * inst.scale;
-                inst.crownRadius = 3.6f * inst.scale;
-                inst.crownHeight = 16.5f * inst.scale;
-                inst.foliageColor[0] = 0.14f; inst.foliageColor[1] = 0.32f; inst.foliageColor[2] = 0.16f;
-                inst.snowDustAmount = 0.0f;
-                inst.windFlexibility = 0.78f;
-            } else {
-                // European Lowlands & River Valleys -> Oak, Birch, Beech, Conifers & Meadow Grass
-                const float specChoice = seed * 4.2f;
-                if (specChoice < 1.1f) {
-                    inst.species = FoliageSpecies::EUROPEAN_OAK;
-                    inst.scale = 0.95f + seed2 * 0.35f;
-                    inst.trunkRadius = 0.62f * inst.scale;
-                    inst.trunkHeight = 5.0f * inst.scale;
-                    inst.crownRadius = 6.2f * inst.scale;
-                    inst.crownHeight = 12.0f * inst.scale;
-                    inst.foliageColor[0] = 0.21f; inst.foliageColor[1] = 0.41f; inst.foliageColor[2] = 0.14f;
-                    inst.snowDustAmount = 0.0f;
-                    inst.windFlexibility = 0.85f;
-                } else if (specChoice < 2.1f) {
-                    inst.species = FoliageSpecies::SILVER_BIRCH;
-                    inst.scale = 1.0f + seed2 * 0.32f;
-                    inst.trunkRadius = 0.36f * inst.scale;
-                    inst.trunkHeight = 6.5f * inst.scale;
-                    inst.crownRadius = 4.2f * inst.scale;
-                    inst.crownHeight = 14.0f * inst.scale;
-                    inst.foliageColor[0] = 0.34f; inst.foliageColor[1] = 0.54f; inst.foliageColor[2] = 0.20f;
-                    inst.snowDustAmount = 0.0f;
-                    inst.windFlexibility = 1.20f;
-                } else if (specChoice < 3.0f) {
-                    inst.species = FoliageSpecies::EUROPEAN_BEECH;
-                    inst.scale = 0.92f + seed2 * 0.38f;
-                    inst.trunkRadius = 0.55f * inst.scale;
-                    inst.trunkHeight = 5.5f * inst.scale;
-                    inst.crownRadius = 5.5f * inst.scale;
-                    inst.crownHeight = 13.5f * inst.scale;
-                    inst.foliageColor[0] = 0.26f; inst.foliageColor[1] = 0.45f; inst.foliageColor[2] = 0.17f;
-                    inst.snowDustAmount = 0.0f;
-                    inst.windFlexibility = 0.82f;
-                } else {
-                    inst.species = FoliageSpecies::MEADOW_GRASS;
-                    inst.scale = 0.9f + seed2 * 0.6f;
-                    inst.trunkRadius = 0.06f;
-                    inst.trunkHeight = 0.0f;
-                    inst.crownRadius = 1.4f * inst.scale;
-                    inst.crownHeight = 1.05f * inst.scale;
-                    inst.foliageColor[0] = 0.28f; inst.foliageColor[1] = 0.56f; inst.foliageColor[2] = 0.20f;
-                    inst.snowDustAmount = 0.0f;
-                    inst.windFlexibility = 1.55f;
+
+                // Fast rejections BEFORE expensive terrain fractal evaluations:
+                if (HubAirport::isInsideRunwayPad(jx, jz) || HubAirport::isInsideApronOrTaxiway(jx, jz)) continue;
+                if (HubSeaport::isInsideQuay(jx, jz)) continue;
+
+                RoadSample rs;
+                if (world.roadNetwork.sampleRoadAt(jx, jz, rs)) {
+                    if (rs.onRoadSurface || rs.inCarveZone || rs.distanceM < 26.5) continue;
                 }
-            }
 
-            instances.push_back(inst);
+                RailSample rails;
+                if (world.railNetwork.sampleRailAt(jx, jz, rails)) {
+                    if (rails.onRailCorridor || rails.distanceM < 16.5) continue;
+                }
 
-            // Add surrounding understory meadow grass tufts around lowland trees
-            if (elev < 1100.0 && inst.species != FoliageSpecies::MEADOW_GRASS) {
-                for (int g = 0; g < 2; ++g) {
-                    const double ga = inst.rotationRad + g * 2.4;
-                    const double gx = jx + std::cos(ga) * 5.2;
-                    const double gz = jz + std::sin(ga) * 5.2;
-                    RoadSample grassRs;
-                    if (world.roadNetwork.sampleRoadAt(gx, gz, grassRs)) {
-                        if (grassRs.onRoadSurface || grassRs.distanceM < 12.0) continue;
+                // Must sit on solid dry land with healthy slope
+                GroundHit gh;
+                if (!world.sampleGroundSurface(jx, jz, ContinentalTerrainWorld::kNoRefY, GroundLayerMask::ALL_WITH_WATER, gh)) {
+                    continue;
+                }
+                if (gh.waterDepthM > 0.01f || gh.onBridge || gh.inTunnel || gh.onRunwayOrQuay) continue;
+                if (gh.hitY < 2.5 || gh.hitY > 2150.0) continue;
+
+                // Skip bare cliff faces for full-sized trees
+                if (gh.normalY < 0.62f) continue;
+
+                const double elev = gh.hitY;
+                FoliageInstance inst{};
+                inst.posX = static_cast<float>(jx);
+                inst.posY = static_cast<float>(elev - 0.12); // Slight root embed on slopes
+                inst.posZ = static_cast<float>(jz);
+
+                const float seed = std::abs(std::sin(static_cast<float>(jx * 0.013f + jz * 0.027f)));
+                const float seed2 = std::abs(std::cos(static_cast<float>(jx * 0.021f - jz * 0.011f)));
+                inst.rotationRad = seed * 6.283185f;
+
+                if (elev > 1350.0) {
+                    // High Alpine Peaks -> Snow-dusted Conifers & Highland Scrub
+                    if (seed > 0.32f) {
+                        inst.species = FoliageSpecies::SNOW_PINE;
+                        inst.scale = 0.85f + seed * 0.50f;
+                        inst.trunkRadius = 0.42f * inst.scale;
+                        inst.trunkHeight = 4.0f * inst.scale;
+                        inst.crownRadius = 3.2f * inst.scale;
+                        inst.crownHeight = 14.0f * inst.scale;
+                        inst.foliageColor[0] = 0.16f; inst.foliageColor[1] = 0.28f; inst.foliageColor[2] = 0.18f;
+                        inst.snowDustAmount = std::clamp(static_cast<float>((elev - 1350.0) / 450.0), 0.25f, 1.0f);
+                        inst.windFlexibility = 0.68f;
+                    } else {
+                        inst.species = FoliageSpecies::HIGHLAND_SCRUB;
+                        inst.scale = 0.70f + seed2 * 0.50f;
+                        inst.trunkRadius = 0.12f * inst.scale;
+                        inst.trunkHeight = 0.35f * inst.scale;
+                        inst.crownRadius = 1.6f * inst.scale;
+                        inst.crownHeight = 1.3f * inst.scale;
+                        inst.foliageColor[0] = 0.36f; inst.foliageColor[1] = 0.33f; inst.foliageColor[2] = 0.24f;
+                        inst.snowDustAmount = 0.35f;
+                        inst.windFlexibility = 0.90f;
                     }
-                    FoliageInstance grass{};
-                    grass.species = FoliageSpecies::MEADOW_GRASS;
-                    grass.posX = static_cast<float>(gx);
-                    grass.posY = static_cast<float>(elev - 0.05);
-                    grass.posZ = static_cast<float>(gz);
-                    grass.scale = 0.85f + seed2 * 0.45f;
-                    grass.rotationRad = static_cast<float>(ga);
-                    grass.trunkRadius = 0.05f;
-                    grass.trunkHeight = 0.0f;
-                    grass.crownRadius = 1.3f * grass.scale;
-                    grass.crownHeight = 0.95f * grass.scale;
-                    grass.foliageColor[0] = 0.30f; grass.foliageColor[1] = 0.54f; grass.foliageColor[2] = 0.21f;
-                    grass.snowDustAmount = 0.0f;
-                    grass.windFlexibility = 1.60f;
-                    instances.push_back(grass);
+                } else if (elev > 900.0) {
+                    // Mid-Alpine Slopes -> Alpine Pine (Norway Spruce / Scots Pine)
+                    inst.species = FoliageSpecies::ALPINE_PINE;
+                    inst.scale = 0.90f + seed * 0.45f;
+                    inst.trunkRadius = 0.48f * inst.scale;
+                    inst.trunkHeight = 4.5f * inst.scale;
+                    inst.crownRadius = 3.6f * inst.scale;
+                    inst.crownHeight = 16.5f * inst.scale;
+                    inst.foliageColor[0] = 0.14f; inst.foliageColor[1] = 0.32f; inst.foliageColor[2] = 0.16f;
+                    inst.snowDustAmount = 0.0f;
+                    inst.windFlexibility = 0.78f;
+                } else {
+                    // European Lowlands & River Valleys -> Oak, Birch, Beech, Conifers & Meadow Grass
+                    const float specChoice = seed * 4.2f;
+                    if (specChoice < 1.1f) {
+                        inst.species = FoliageSpecies::EUROPEAN_OAK;
+                        inst.scale = 0.95f + seed2 * 0.35f;
+                        inst.trunkRadius = 0.62f * inst.scale;
+                        inst.trunkHeight = 5.0f * inst.scale;
+                        inst.crownRadius = 6.2f * inst.scale;
+                        inst.crownHeight = 12.0f * inst.scale;
+                        inst.foliageColor[0] = 0.21f; inst.foliageColor[1] = 0.41f; inst.foliageColor[2] = 0.14f;
+                        inst.snowDustAmount = 0.0f;
+                        inst.windFlexibility = 0.85f;
+                    } else if (specChoice < 2.1f) {
+                        inst.species = FoliageSpecies::SILVER_BIRCH;
+                        inst.scale = 1.0f + seed2 * 0.32f;
+                        inst.trunkRadius = 0.36f * inst.scale;
+                        inst.trunkHeight = 6.5f * inst.scale;
+                        inst.crownRadius = 4.2f * inst.scale;
+                        inst.crownHeight = 14.0f * inst.scale;
+                        inst.foliageColor[0] = 0.34f; inst.foliageColor[1] = 0.54f; inst.foliageColor[2] = 0.20f;
+                        inst.snowDustAmount = 0.0f;
+                        inst.windFlexibility = 1.20f;
+                    } else if (specChoice < 3.0f) {
+                        inst.species = FoliageSpecies::EUROPEAN_BEECH;
+                        inst.scale = 0.92f + seed2 * 0.38f;
+                        inst.trunkRadius = 0.55f * inst.scale;
+                        inst.trunkHeight = 5.5f * inst.scale;
+                        inst.crownRadius = 5.5f * inst.scale;
+                        inst.crownHeight = 13.5f * inst.scale;
+                        inst.foliageColor[0] = 0.26f; inst.foliageColor[1] = 0.45f; inst.foliageColor[2] = 0.17f;
+                        inst.snowDustAmount = 0.0f;
+                        inst.windFlexibility = 0.82f;
+                    } else {
+                        inst.species = FoliageSpecies::MEADOW_GRASS;
+                        inst.scale = 0.9f + seed2 * 0.6f;
+                        inst.trunkRadius = 0.06f;
+                        inst.trunkHeight = 0.0f;
+                        inst.crownRadius = 1.4f * inst.scale;
+                        inst.crownHeight = 1.05f * inst.scale;
+                        inst.foliageColor[0] = 0.28f; inst.foliageColor[1] = 0.56f; inst.foliageColor[2] = 0.20f;
+                        inst.snowDustAmount = 0.0f;
+                        inst.windFlexibility = 1.55f;
+                    }
+                }
+
+                instances.push_back(inst);
+
+                // Add surrounding understory meadow grass tufts around lowland trees in fine zones
+                if (!outerRingOnly && elev < 1100.0 && inst.species != FoliageSpecies::MEADOW_GRASS) {
+                    for (int g = 0; g < 2; ++g) {
+                        const double ga = inst.rotationRad + g * 2.4;
+                        const double gx = jx + std::cos(ga) * 5.2;
+                        const double gz = jz + std::sin(ga) * 5.2;
+                        RoadSample grassRs;
+                        if (world.roadNetwork.sampleRoadAt(gx, gz, grassRs)) {
+                            if (grassRs.onRoadSurface || grassRs.distanceM < 12.0) continue;
+                        }
+                        FoliageInstance grass{};
+                        grass.species = FoliageSpecies::MEADOW_GRASS;
+                        grass.posX = static_cast<float>(gx);
+                        grass.posY = static_cast<float>(elev - 0.05);
+                        grass.posZ = static_cast<float>(gz);
+                        grass.scale = 0.85f + seed2 * 0.45f;
+                        grass.rotationRad = static_cast<float>(ga);
+                        grass.trunkRadius = 0.05f;
+                        grass.trunkHeight = 0.0f;
+                        grass.crownRadius = 1.3f * grass.scale;
+                        grass.crownHeight = 0.95f * grass.scale;
+                        grass.foliageColor[0] = 0.30f; grass.foliageColor[1] = 0.54f; grass.foliageColor[2] = 0.21f;
+                        grass.snowDustAmount = 0.0f;
+                        grass.windFlexibility = 1.60f;
+                        instances.push_back(grass);
+                    }
                 }
             }
         }
-    }
+    };
+
+    // Core Metro / Alpine / Seaport detailed woodlands
+    sampleRegion(-5600.0, 7800.0, -7800.0, 7800.0, 105.0, false);
+    // Regional European hub pockets (Zurich Piedmont, Lille Plains, Brussels/Ruhr, Milan South)
+    sampleRegion( 12600.0, 15800.0,  11200.0, 14400.0, 145.0, true);
+    sampleRegion( -5900.0, -3400.0, -15800.0,-12600.0, 145.0, true);
+    sampleRegion(  9900.0, 13100.0, -14100.0,-10900.0, 145.0, true);
+    sampleRegion( 15900.0, 19100.0,  20900.0, 24100.0, 145.0, true);
+    // Continental outer forest belt across 64x64 km Europe
+    sampleRegion(-5900.0, 26000.0, -26000.0, 26000.0, 440.0, true);
 
     // 2. Metro Central courtyard & pocket park deciduous greenery inside city blocks
     for (int bz = -4; bz <= 3; ++bz) {

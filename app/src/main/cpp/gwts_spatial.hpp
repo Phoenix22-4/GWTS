@@ -47,7 +47,7 @@ struct RaycastHit {
  */
 class SpatialGrid {
 public:
-    static constexpr double kWorldMin = -10000.0;
+    static constexpr double kWorldMin = -32000.0;
     static constexpr double kCoarseCellM = 64.0;
     static constexpr int kHashBuckets = 4096;
 

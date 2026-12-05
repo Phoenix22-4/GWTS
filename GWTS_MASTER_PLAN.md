@@ -9,17 +9,18 @@
   - **60 FPS (Default Performance on Redmi Note 14 4G / Mali-G57 MC2):** `16.67 ms` frame budget using `0.75x–0.90x` dynamic render scale and TBDR single-pass forward shading.
   - **120 FPS (Flagship GPU Tier):** `8.33 ms` frame budget for high-tier Adreno 7xx / Immortalis / Xclipse GPUs with full high-refresh panel pacing.
 - **Memory & Draw-Call Budgets:** `<= 650 MB` active PSS RAM, `<= 400` GPU draw calls per frame, `<= 350k` visible triangles in near-view, zero per-frame heap allocations in the simulation hot loop.
-- **World Scale:** Continuous **20 km × 20 km (400 km²)** European multi-biome landmass with motorways, cities, farms, forests, 2,800 m snow-capped Alpine peaks, waterfalls, rivers, `-250 m` deep ocean abyss, tunnels, bridges, ports, airports, and grounded railways.
+- **World Scale:** Continuous **64 km × 64 km (4,096 km², `[-32000, +32000]` m)** European multi-biome landmass with motorways, cities, farms, forests, 2,800 m snow-capped Alpine peaks, waterfalls, rivers, `-250 m` deep ocean abyss, tunnels, bridges, ports, airports, and grounded 3D ballasted railways.
 - **Time Scale:** Real-world continuous ephemeris compressed to **1 real hour = 24 in-game hours** (1:24 scale, configurable for long-haul realism).
 
-### 0.2 Pure Native C++20 Engine Core & Thin Android EGL/JNI Host
-- **Native C++20 Engine Core (`app/src/main/cpp/*.cpp` -> `libgwts_engine.so` via Android NDK r27c + CMake 3.22.1 + OpenGL ES 3.0 + zlib + AAssetManager):** Fixed-timestep loop (`EngineLoop`), double-precision `FloatingOrigin`, `SpatialGrid` two-level DDA + raycast kernel, `VirtualGeoEvaluator` (`zeux/meshoptimizer` normal-cone + Gribb-Hartmann 6-plane frustum culling), `EuropeDemAsset` zlib-compressed 16-bit European DEM (`europe_dem_20km.gwtdem`), `ContinentalTerrainWorld`, `HydrologySystem`, Catmull-Rom `RoadNetwork`, `RailNetwork`, `TunnelAndBridgeManager`, `NativeShaderCache` (`sebh/UnrealEngineSkyAtmosphere` Hillaire Rayleigh/Mie + Filament TBDR ACES + Beer-Lambert `SingleLayerWater`), `SlateHudRenderer` (`gwts_slate_hud.cpp` with embedded bitmap font, DPI + safe-area insets, ergonomic controls, and visible 3D player transit rig), and `GwtsNativeEngine` GLES 3.0 TBDR RHI.
+### 0.2 Pure Native C++20 Engine Core & Minimal Android Build/Host Shell
+- **Strict Pure C++20 Policy:** **100% of game simulation, physics, suspension, career, world generation, rendering (`gwts_renderer.cpp` / `gwts_rhi_gles3.cpp`), and UI (`gwts_slate_hud.cpp` / `gwts_career.cpp`) are implemented exclusively in C++20.** Kotlin is restricted strictly to the minimal Android build/host wrapper (`MainActivity.kt`, `GwtsSurfaceView.kt`, `GwtsNativeEngine.kt`, `EngineBridge.kt`) and never implements gameplay, rendering, or UI logic.
+- **Native C++20 Engine Core (`app/src/main/cpp/*.cpp` -> `libgwts_engine.so` via Android NDK r27c + CMake 3.22.1 + OpenGL ES 3.0 + zlib + AAssetManager):** Fixed-timestep loop (`EngineLoop`), double-precision `FloatingOrigin`, `SpatialGrid` two-level DDA + raycast kernel, `VirtualGeoEvaluator` (`zeux/meshoptimizer` normal-cone + Gribb-Hartmann 6-plane frustum culling), `EuropeDemAsset` zlib-compressed 16-bit European DEM (`europe_dem_20km.gwtdem`, 64×64 km extents), `ContinentalTerrainWorld`, `HydrologySystem`, Catmull-Rom `RoadNetwork`, `RailNetwork`, `TunnelAndBridgeManager`, `NativeShaderCache` (`sebh/UnrealEngineSkyAtmosphere` Hillaire Rayleigh/Mie + Filament TBDR ACES + Beer-Lambert `SingleLayerWater`), `SlateHudRenderer` (`gwts_slate_hud.cpp` with embedded bitmap font, DPI + safe-area insets, ergonomic controls, and visible 3D player transit rig), and `GwtsNativeEngine` GLES 3.0 TBDR RHI.
 - **Data-Driven Asset & Scripting Layer (`glTF 2.0 / .glb + KTX2 + .gwtmeshlet + .gwtdem + Binary Registry`):** Replaces all primitive boxes with real-world meshes, Copernicus GLO-30-posting elevation tiles, and PBR textures exported from Fab.com / Quixel Megascans / Poly Haven.
-- **Thin Android Native Host (`MainActivity.kt`, `GwtsSurfaceView.kt`, `GwtsRenderer.kt`, `GwtsNativeEngine.kt`):** Strictly binds Android `ComponentActivity` edge-to-edge display-cutout insets, DPI scale, `AssetManager`, landscape `GLSurfaceView` EGL context, `Surface.setFrameRate`, `PowerManager.getThermalHeadroom`, and zero-copy multi-touch events into C++ (never running gameplay logic or a competing HUD in Kotlin).
+- **Minimal Android Host Shell (`MainActivity.kt`, `GwtsSurfaceView.kt`, `GwtsNativeEngine.kt`, `EngineBridge.kt`):** Strictly binds Android `ComponentActivity` edge-to-edge display-cutout insets, DPI scale, `AssetManager`, landscape `GLSurfaceView` EGL context, `Surface.setFrameRate`, `PowerManager.getThermalHeadroom`, and zero-copy multi-touch events directly into C++ via JNI (`gwts_renderer.cpp`).
 - **Lock-Free Native JNI Bridge:** Lock-free SPSC `NativeLockFreeInputRing` (`Android Touch/Insets/Assets -> JNI -> C++ Engine & Slate HUD`) and double-buffered `NativeTelemetrySnapshot` (`C++ Engine -> JNI -> Robolectric/Telemetry`) with zero UI-thread stalls or per-frame heap allocations.
 
 ### 0.3 Mobile-First Upgraded Rendering Architecture (Dual-Camera + GWTS-VirtualGeo v2 + GWTS-SkyBounce GI v2)
-- **Camera-Relative Floating Origin:** World coordinates stored in `double` (`f64`) across 20×20 km; rebases every frame relative to active camera eye in `float` (`f32`) to eliminate vertex wobble.
+- **Camera-Relative Floating Origin:** World coordinates stored in `double` (`f64`) across 64×64 km; rebases every frame relative to active camera eye in `float` (`f32`) to eliminate vertex wobble.
 - **Dual-Camera Depth Partitioning:**
   - **Near High-Fidelity Camera (`0.12 m – 550 m`):** Renders cockpit interior, animated character, active vehicle, nearby traffic, detailed curbs, road markings, pedestrians, waterfalls, and close foliage in a single TBDR forward pass with Cascaded Shadows.
   - **Far Environment Camera (`480 m – 25,000 m`):** Renders distant 2,800 m Alpine mountain silhouettes, regional highways, HLOD city blocks, wind-farm/pylon horizons, maritime ships, and atmospheric scattering—clearing only depth between passes so distant 20 km vistas never consume mobile fragment overdraw or cause Z-fighting.
@@ -93,7 +94,7 @@
 - [x] **Task 01.05 — Native C++ OpenGL ES 3.0 TBDR Forward RHI, `glInvalidateFramebuffer` & Dual-Camera Frame Graph**
   - **Objective:** Implement a native C++ TBDR RHI supporting Dual-Camera Near/Far passes without VisBuffer 64-bit atomic round-trips that stall Mali GPUs.
   - **UE5.8 / Open-Source Reference:** UE Mobile TBDR Forward + Google `Filament` RenderGraph (`glInvalidateFramebuffer`) + Dual-Camera depth partitioning.
-  - **Module Targets:** `app/src/main/cpp/gwts_rhi_gles3.hpp`, `app/src/main/cpp/gwts_rhi_gles3.cpp`, thin host `app/src/main/java/com/example/gwts/render/GwtsRenderer.kt` & `GwtsSurfaceView.kt`.
+  - **Module Targets:** `app/src/main/cpp/gwts_rhi_gles3.hpp`, `app/src/main/cpp/gwts_rhi_gles3.cpp`, `app/src/main/cpp/gwts_renderer.hpp`, `app/src/main/cpp/gwts_renderer.cpp`, minimal host `GwtsSurfaceView.kt`.
   - **Data & Math:** Explicit pass DAG: `OffscreenHDR(SkyDome[Hillaire] -> FarCamera[480m..25km] -> DepthClear -> NearCamera[0.12m..550m]) -> glInvalidateFramebuffer(GL_DEPTH_ATTACHMENT) -> PostACES -> NativeSlateHUD`.
   - **Runtime Invariant:** Far and Near cameras share exact `FloatingOrigin` orientation with zero seam gaps and zero View Z-order occlusion (`GwtsSurfaceView` does not call `setZOrderOnTop(true)`).
   - **Performance Budget:** `glInvalidateFramebuffer` discards transient offscreen depth/stencil in tile SRAM, saving ~35% LPDDR4X bandwidth on Mali-G57 MC2.
@@ -801,146 +802,163 @@
 
 ---
 
-## Phase 06: Multi-Modal Fleet Engineering, Animated Doors, Climb-In Sequences & ETS2 Input Mapping
-**Phase Goal:** Implement all 9 drivable transport classes with authentic animated doors/ramps, physical climb-in/step-out transitions, working dashboards/cockpits, dedicated control decks per transport mode, and full ETS2-style sensitivity/non-linearity/deadzone input mapping.
+## Phase 06: Pure C++20 Engine, ETS2/Zuuks/Wanda UI/UX Overhaul, Firebase Cloud Save & Pan-European World
+**Phase Goal:** Upgrade the simulator with a pure C++20 engine and native OpenGL ES 3.0 renderer (Kotlin restricted strictly to Android lifecycle and Firebase Auth/Firestore cloud save bridges), restore Google Sign-In and Firestore cloud career progress without duplicate guest entry, overhaul the entire UI/UX to match Euro Truck Simulator 2, Zuuks Truck Simulator: Ultimate, and Wanda Truckers of Europe 3 (splash with 3D transit vehicle & standing driver, profile founding with driver/company/starting city/emblems, centered 3D truck Home Hub, and in-game cockpit virtual controls matching image_b2383745.png), deliver a real-world Pan-European world (Portugal/UK across the Alps to Russia/Turkey) with Catmull-Rom spline roads, smooth rounded junctions, guarded viaducts, real stone-ballasted railway tracks with sleepers and bogies, dense European forests, and grounded zero-float/zero-sink vehicle physics.
 **Dependencies:** Phase 05 Complete `[x]`.
 
-- [x] **Task 06.01 — Unified Vehicle Door, Ramp & Hatch Animation State Machine**
-  - **Objective:** Animate hinged cab doors, sliding van doors, bi-fold bus doors, cargo tailgates, canopy hatches, and ferry Ro-Ro ramps smoothly.
-  - **UE5.8 Reference:** Control Rig / Procedural Pivot Animation Component.
-  - **Module Targets:** `app/src/main/cpp/gwts_door_animator.hpp`, `app/src/main/cpp/gwts_door_animator.cpp`.
-  - **Data & Math:** Per-door descriptor (`pivotNode`, `openAxis`, `openAngleDeg` or `slideVector`, `durationSec`, `soundTag`, `colliderDetachFlag`) driven by cubic ease-in-out curve.
-  - **Runtime Invariant:** Doors swing smoothly along real hinge pivots (`0° -> 72°`), never detaching or clipping fenders; opening cargo doors allows walking inside vans/trailers.
-  - **Performance Budget:** `< 0.05 ms` for all nearby vehicle door transforms.
-  - **Asset/Data Spec:** Standard pivot rig tags across all Phase 04 `.glb` vehicles.
-  - **Edge Cases:** Attempting to drive off with cab door open warns driver or auto-latches above `12 km/h`.
-  - **Mobile Constraint:** Runs directly in transform buffer without heavy skeletal blending overhead.
-  - **Verification:** Visual & unit test exercises open/close cycle on all 9 vehicle classes confirming exact pivot alignment.
+- [ ] **Task 06.01 — Pure C++20 Engine, Native GLES3 Renderer & Minimal Android Host Lifecycle**
+  - **Objective:** Enforce a strict architectural boundary where 100% of game simulation, physics, world generation, rendering, and UI/UX run in native C++20, while Kotlin is strictly restricted to the minimal Android host shell.
+  - **UE5.8 Reference:** Modular Engine Subsystem Separation (`UEngine`, `UGameViewportClient`, `FSlateApplication` in Native C++).
+  - **Module Targets:** `app/src/main/cpp/gwts_rhi_gles3.hpp`, `app/src/main/cpp/gwts_rhi_gles3.cpp`, `app/src/main/cpp/gwts_jni.cpp`, `app/src/main/java/com/example/gwts/GwtsNativeEngine.kt`, `app/src/main/java/com/example/gwts/GwtsSurfaceView.kt`, `app/src/main/java/com/example/MainActivity.kt`.
+  - **Data & Math:** All rendering commands, Slate UI draw batches, and physics simulation run on the native render loop via JNI hooks (`initEngine`, `stepEngine`, `onSurfaceChanged`, `onTouchEvent`, `onSensorChanged`). Zero Kotlin Jetpack Compose layers for in-game HUD, dashboard, or game menus.
+  - **Runtime Invariant:** Android Activity lifecycle events (`onCreate`, `onPause`, `onResume`, `onDestroy`, `onWindowInsetsChanged`) map cleanly to native engine states without restarting the world or leaking EGL context.
+  - **Performance Budget:** Render loop tick `< 16.6 ms` (60 FPS) / `< 8.3 ms` (120 FPS) with zero per-frame garbage collector pressure from JVM.
+  - **Asset/Data Spec:** Native OpenGL ES 3.0 shader pipelines, UBO buffers, and VBO mesh uploads managed entirely in C++ memory pools.
+  - **Edge Cases:** Rapid device screen rotation or display cutout changes recompute native viewport insets (`safeLeft`, `safeTop`, `safeRight`, `safeBottom`) in 1 frame without black screen flicker.
+  - **Mobile Constraint:** Strictly conforms to Android NDK and OpenGL ES 3.0 specification without requiring proprietary vendor extensions.
+  - **Verification:** Continuous memory profiling verifies zero JVM allocations during active driving and verified compilation via `compile_applet`.
 
-- [x] **Task 06.02 — Climb-In, Step-Up & Disembark Camera + Character Transition Sequence**
-  - **Objective:** Let the player physically walk to any vehicle door, open it, climb up the cab steps into the seat, and step back down cleanly.
-  - **UE5.8 Reference:** Sequencer / Camera Blend + Character Seat Attachment.
-  - **Module Targets:** `app/src/main/cpp/gwts_entry_exit.hpp`, `app/src/main/cpp/gwts_entry_exit.cpp`.
-  - **Data & Math:** 3-stage spline timeline (`WalkToDoorPoint -> StepUpGrabHandle -> SitAndCloseDoor`, `~1.4 s` smooth cubic Hermite camera + character IK blend) with safe ground-verified exit spot search (`leftDoor`, fallback `rightDoor`).
-  - **Runtime Invariant:** Exiting ANY vehicle places the player cleanly on solid ground beside the door—never spinning the parked car or trapping the player inside geometry.
-  - **Performance Budget:** `< 0.05 ms` during transition.
-  - **Asset/Data Spec:** Per-vehicle `EntryAnchor` (ground stand point, step-up rung, driver seat eye point).
-  - **Edge Cases:** Exiting while parked tight against a wall on the left automatically steps out cleanly via passenger-side door or clear offset.
-  - **Mobile Constraint:** Spamming Enter button debounces cleanly via state lock until sequence completes.
-  - **Verification:** Automated Enter/Exit soak test (`50` cycles across all 9 vehicles on slopes/curbs) confirms `0` stuck states and `0` vehicle rotation glitches.
+- [ ] **Task 06.02 — Firebase Auth & Firestore Cloud Career Save (Google Sign-In & Seamless Continue)**
+  - **Objective:** Restore Firebase Authentication and Firestore persistent cloud saving so players can founding their company, log driving hours, and seamlessly continue their real-life career across devices without losing progress, eliminating duplicate guest entry flows.
+  - **UE5.8 Reference:** Cloud Storage Subsystem (`IOnlineTitleFile` / Cloud Save Game Provider).
+  - **Module Targets:** `app/src/main/java/com/example/gwts/auth/GoogleAuthHost.kt`, `app/src/main/java/com/example/gwts/data/CareerRepository.kt`, `app/src/main/cpp/gwts_career_save.hpp`, `app/src/main/cpp/gwts_career_save.cpp`, `app/src/main/cpp/gwts_jni.cpp`, `firestore.rules`, `firebase-blueprint.json`.
+  - **Data & Math:** Seamless Google Sign-In powered by Jetpack Credential Manager (`GetSignInWithGoogleOption`) passing authenticated UID into C++ via JNI. Career state (driver name, company name, starting city, emblem ID, bank balance, XP, level, fleet ownership mask, vehicle wear, active contract, and world coordinates) saved to `users/{uid}/career/save` using server timestamps (`FieldValue.serverTimestamp()`).
+  - **Runtime Invariant:** A returning player launches the game and automatically resumes their saved truck, location, and balance; cloud save is synchronized on job completion, vehicle purchase, settings change, and app pause.
+  - **Performance Budget:** Network operations run asynchronously off the main thread; JNI state serialization `< 2.5 ms`.
+  - **Asset/Data Spec:** Strict Firestore security rules enforcing user-isolated read/write (`request.auth.uid == userId`) with complete schema validation in `isValidCareerSave()`.
+  - **Edge Cases:** Network offline state caches career progress locally in device storage and automatically queues Firestore sync when connectivity is restored.
+  - **Mobile Constraint:** Never uses parameterless `FirebaseFirestore.getInstance()`—always passes named database ID from string resources.
+  - **Verification:** Unit tests in `firestore.test.js` verify authenticated owner access, cross-user denial, and payload validation against the local Firestore emulator.
 
-- [x] **Task 06.03 — Heavy Semi-Truck (Scania S730 V8 Class) Cockpit & ETS2 Mechanics**
-  - **Objective:** Deliver full SCS Euro Truck Simulator-level semi-truck systems: ignition, air-brake release, axle lift, differential lock, retarder, cruise control, cab lights, and trailer coupling.
-  - **UE5.8 Reference:** Interactive Cockpit Instrument Cluster & Truck Pawn.
-  - **Module Targets:** `app/src/main/cpp/gwts_class_truck.hpp`, `app/src/main/cpp/gwts_class_truck.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
-  - **Data & Math:** Live dashboard needle angles (`RPM`, `Speed`, `TurboBar`, `Fuel`, `AirPressure`, `CoolantTemp`), steering wheel rotation (`900°` lock-to-lock), hazard/left/right blinkers, high-beam, beacons, horn, air-horn, lift axle, diff lock, and trailer latch.
-  - **Runtime Invariant:** Starting engine requires `Ignition On` -> starter crank (`0.9 s`) -> air pressure build before releasing parking brake.
-  - **Performance Budget:** Full detailed interior cockpit + mirrors holds target FPS on baseline device.
-  - **Asset/Data Spec:** Scania S730-inspired cab `.glb` with illuminated LCD cluster, steering column stalks, and sleeper cab interior.
-  - **Edge Cases:** Cruise control (`CC Set / + / - / Resume`) disengages immediately on Brake tap or Retarder engagement.
-  - **Mobile Constraint:** Compact collapsible ETS2-style button strip keeps windshield visibility unobstructed.
-  - **Verification:** Full cold-start -> couple trailer -> highway cruise -> retarder descent -> dock uncouple test passes cleanly.
+- [ ] **Task 06.03 — ETS2 & Mobile Transit Splash Screen & Profile Founding Flow**
+  - **Objective:** Create an atmospheric opening splash screen featuring a 3D transit vehicle with the driver standing beside it, transitioning into a comprehensive SCS-style Profile & Company Founding wizard.
+  - **UE5.8 Reference:** Cinematic Title Sequence + New Game Setup Wizard.
+  - **Module Targets:** `app/src/main/cpp/gwts_career.hpp`, `app/src/main/cpp/gwts_career.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`, `app/src/main/cpp/gwts_rhi_gles3.cpp`.
+  - **Data & Math:** Title screen displays game logo, transit backdrop with 3D Scania S730 truck and articulated driver avatar, and a single clean "START / CONTINUE CAREER" action button. New driver setup collects: Driver Name, Company Name, Starting European City (selected from Lisbon, Madrid, London, Paris, Brussels, Amsterdam, Berlin, Zurich, Milan, Rome, Vienna, Prague, Warsaw, Budapest, Bucharest, Istanbul, Moscow), and a selectable transport emblem.
+  - **Runtime Invariant:** Players must enter Driver Name, Company Name, and select a Starting City before entering the game world; account credentials link to Google Play Games / Google Account so progress is permanent.
+  - **Performance Budget:** UI layout and vector emblem batching `< 0.3 ms` on Slate rendering pass.
+  - **Asset/Data Spec:** 24+ rich procedural vector emblems representing transport archetypes (Euro star crest, Alpine peak, lightning freight, twin chevrons, crown haul, maritime anchor, Viking shield, dual pistons, pine forestry, meridian globe, condor wings, steel gear, laurel highway, bridge arch, diamond logistics, golden eagle, roaring lion, turbo charger, compass rose, heavy hauler, container stack, motorway cloverleaf, high-speed rail, cargo propeller).
+  - **Edge Cases:** Virtual keyboard allows direct touch input with tactile key feedback, backspace, and quick European preset company names.
+  - **Mobile Constraint:** All interactive elements respect 48dp minimum touch target size and adapt cleanly to phone landscape screens.
+  - **Verification:** New game setup flow verified to validate input fields, assign starting city coordinates, and persist profile to disk and cloud.
 
-- [x] **Task 06.04 — Delivery Van & Minivan: Walk-In Cargo Bay & Sliding Doors**
-  - **Objective:** Implement commercial panel vans (`Sprinter`-class) and passenger minivans with sliding side doors, opening rear doors, and walk-in cargo loading.
-  - **UE5.8 Reference:** Enterable Multi-Compartment Vehicle Pawn.
-  - **Module Targets:** `app/src/main/cpp/gwts_class_van.hpp`, `app/src/main/cpp/gwts_class_van.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
-  - **Data & Math:** Independent toggles for `Driver Door`, `Sliding Side Door`, and `Rear Double Doors`; walkable interior floor collider allowing player to step inside back bay and inspect/stack parcels.
-  - **Runtime Invariant:** Closing rear doors secures cargo parcels inside; driving with rear doors open risks loose cargo sliding out under hard acceleration.
-  - **Performance Budget:** `< 0.1 ms` extra for interior floor collider when player is within `8 m`.
-  - **Asset/Data Spec:** European Sprinter-class Van + 7-seat Minivan `.glb` rigs with interior seats, steering wheel, and cargo floor rails.
-  - **Edge Cases:** Sliding door tracks backward along body rail without intersecting rear fender.
-  - **Mobile Constraint:** Interior rear bay culls cleanly when doors are closed.
-  - **Verification:** Walk-in bay test confirms player steps onto van floor, opens/closes sliding door, and drives away cleanly.
+- [ ] **Task 06.04 — ETS2-Style Home Hub Menu & Vehicle Showcase Turntable**
+  - **Objective:** Build an authentic Euro Truck Simulator 2 Home Hub screen where players view their truck in a 3D showroom turntable along with full company, fleet, and driver stats before hitting the road.
+  - **UE5.8 Reference:** Main Menu Garage Stage (`AGameModeBase` with Showroom Pawn turntable).
+  - **Module Targets:** `app/src/main/cpp/gwts_career.hpp`, `app/src/main/cpp/gwts_career.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`, `app/src/main/cpp/gwts_rhi_gles3.cpp`.
+  - **Data & Math:** Centered 3D camera showcasing the currently selected vehicle with smooth orbit rotation. Hub HUD displays: Company Name, Driver Name, Transport Emblem, Bank Balance (€), Current XP and Level, Selected Starting City, Fleet Garage, European Dealership Showroom, Pan-European Map, Game Settings, Cloud Sync Status, and a prominent "DRIVE" CTA button.
+  - **Runtime Invariant:** Player cannot drive a vehicle they do not own—they must first purchase a vehicle in the European Showroom using their starting capital (€180,000) or take a company starter quick-job.
+  - **Performance Budget:** Turntable camera and Slate UI draw pass `< 1.2 ms` total frame time.
+  - **Asset/Data Spec:** Industrial-luxury ETS2 styling with dark translucent acrylic cards, gold/cyan accent borders, and crisp typography.
+  - **Edge Cases:** Returning players land on Home Hub with their last driven vehicle, active cargo contract, and current city highlighted immediately.
+  - **Mobile Constraint:** Landscape layout with clean safe-inset margins ensuring zero button clipping on notched displays.
+  - **Verification:** UI automated tests verify button hitboxes, vehicle model swapping on turntable, and seamless transition from Hub to Driving mode.
 
-- [x] **Task 06.05 — Executive Car / Sedan: Passenger Comfort, Trunk & Real Urban Driving**
-  - **Objective:** Implement responsive everyday sedans/executive cars with 4 doors, opening hood/trunk, sport/eco drive modes, and smooth urban steering.
-  - **UE5.8 Reference:** Standard 4-Wheel Passenger Vehicle Pawn.
-  - **Module Targets:** `app/src/main/cpp/gwts_class_car.hpp`, `app/src/main/cpp/gwts_class_car.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
-  - **Data & Math:** Speed-sensitive steering curve, `Eco / Normal / Sport` throttle & shift maps, electronic stability control (`ESC`), trunk cargo slots.
-  - **Runtime Invariant:** Smooth realistic city driving (`0–50 km/h` traffic pace, `130 km/h` motorway) with crisp braking and zero spin-out glitches.
-  - **Performance Budget:** Minimal overhead (`<= 32k` tris `LOD0` with interior).
-  - **Asset/Data Spec:** European executive sedan `.glb` with leather interior, digital speedo, LED matrix headlights, and opening hood/trunk.
-  - **Edge Cases:** Opening hood reveals engine block for Phase 09 oil/coolant maintenance checks.
-  - **Mobile Constraint:** Shares unified PBR clear-coat shader with customizable metallic fleet paint.
-  - **Verification:** City traffic loop & highway overtake test confirms smooth steering feel and trunk/door animations.
+- [ ] **Task 06.05 — Truck Simulator Ultimate & Truckers of Europe 3 Cockpit HUD & Virtual Controls**
+  - **Objective:** Overhaul the in-game cockpit and driving controls to match the exact visual layout from image_b2383745.png, blending Zuuks Truck Simulator: Ultimate and Wanda Truckers of Europe 3 virtual ergonomics.
+  - **UE5.8 Reference:** Custom Slate Viewport Overlay with Modular Cockpit Instruments and Multi-Touch Input Mapping.
+  - **Module Targets:** `app/src/main/cpp/gwts_slate_hud.hpp`, `app/src/main/cpp/gwts_slate_hud.cpp`, `app/src/main/cpp/gwts_rhi_gles3.cpp`, `app/src/main/cpp/gwts_input_context.hpp`, `app/src/main/cpp/gwts_input_context.cpp`.
+  - **Data & Math:** Exact visual placement matching reference image:
+    1. **Top-Left Vertical Rail:** Circular glossy buttons for Pause (`||`), Camera View toggle (`Interior / Exterior Orbit / Bumper / Wheel`), On-Foot / Driver Walk toggle, and Cargo Door / Ramp trigger.
+    2. **Bottom-Center Integrated BCM / SatNav Tablet Pod:** Combined unit featuring a GPS navigation display with road map and vehicle chevron, overlapping circular digital speedometer and RPM gauge arc with numeric readouts, fuel level bar, engine health bar, and flanked by quick-touch function icons: Left Blinker, Hazard Warning, Right Blinker, Windshield Wipers, Settings, Lights (Low/High/Off), Horn, and Air Conditioning.
+    3. **Bottom-Left Virtual Steering:** Responsive virtual steering wheel with smooth hand rotation (switchable in Settings to Tilt Steering or Left/Right Directional Buttons).
+    4. **Right-Side Control Stack:** Circular gear selector (`D / N / R`), Engine Key Ignition switch, Cruise Control, Retarder / Exhaust Brake, plus dedicated textured Accelerator and Brake pedals.
+    5. **A-Pillar Wing Mirror:** Functional real-time side mirror inset rendered on the left windshield pillar.
+  - **Runtime Invariant:** Pedals are strictly dedicated (Accelerator accelerates forward; Brake decelerates and stops—never reverses unless R is selected); windshield view remains over 70% clear of visual clutter.
+  - **Performance Budget:** Combined BCM tablet, speedometer arc, and button rail draw in `< 0.8 ms` using batched 2D Slate mesh buffers.
+  - **Asset/Data Spec:** Vector-drawn metallic dials, illuminated LED telltales, glossy circular touch buttons, and high-contrast digital fonts.
+  - **Edge Cases:** Multi-touch tracking ensures rapid pedal pressing never interferes with steering wheel rotation or function toggles.
+  - **Mobile Constraint:** Touch targets exceed 48dp with tactile haptic feedback on touch devices.
+  - **Verification:** Multi-touch test suite verifies concurrent steering, throttle, braking, and cockpit toggle responses with zero input drop.
 
-- [x] **Task 06.06 — City & Touring Bus: Pneumatic Doors, Kneeling Suspension & Passenger Boarding**
-  - **Objective:** Build articulated/coach buses with front & center pneumatic out-swing doors, curb-kneeling suspension, interior aisle, and passenger boarding.
-  - **UE5.8 Reference:** Articulated/Long-Wheelbase Commercial Vehicle + Passenger Socket Grid.
-  - **Module Targets:** `app/src/main/cpp/gwts_class_bus.hpp`, `app/src/main/cpp/gwts_class_bus.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
-  - **Data & Math:** `Front Door` & `Rear Door` pneumatic switches, `Kneel` button lowering right-side suspension springs by `85 mm`, `Stop Brake` interlock preventing throttle while doors are open, and interior destination LED sign.
-  - **Runtime Invariant:** At city bus stops, opening doors triggers nearby waiting pedestrians to walk up steps and sit in open bus seats.
-  - **Performance Budget:** Passenger seating uses instanced seated pedestrian LODs inside windows (`< 0.3 ms`).
-  - **Asset/Data Spec:** European 12 m Touring Coach / City Bus `.glb` with panoramic windshield, ticket console, and luggage bay doors.
-  - **Edge Cases:** Attempting to shift into Drive while passenger doors are open alerts driver via bus interlock buzzer.
-  - **Mobile Constraint:** Interior seats simplify to low-poly LODs automatically when exterior camera pulls beyond `25 m`.
-  - **Verification:** Bus route stop test confirms kneeling, door opening, pedestrian boarding, interlock safety, and smooth acceleration.
+- [ ] **Task 06.06 — Zero-Float & Zero-Sink Vehicle Rigid Body & Tire Suspension Grounding**
+  - **Objective:** Eliminate vehicle tires floating in the air or chassis sinking into the ground by establishing mathematically exact rigid-body contact and suspension grounding.
+  - **UE5.8 Reference:** Chaos Vehicle Physics Ground Alignment & Suspension Raycast Solver.
+  - **Module Targets:** `app/src/main/cpp/gwts_suspension.hpp`, `app/src/main/cpp/gwts_suspension.cpp`, `app/src/main/cpp/gwts_rhi_gles3.cpp`, `app/src/main/cpp/gwts_vehicle_registry.cpp`.
+  - **Data & Math:** Recalibrate vehicle chassis mesh origins (`y = 0`) to sit exactly flush with tire bottom baseline (`playerBody_.pos.y - halfExtents.y`). Wheel transform matrices (`buildWheelModelMatrix`) place tire hubs at `worldHubY = groundHitY + radiusM` so the bottom of the tire touches ground surface at exact precision (`|tireBottomY - hitY| <= 0.002 m`). Symplectic Euler integration floor safety clamp prevents the chassis from sinking beneath ground contact elevation.
+  - **Runtime Invariant:** Tires roll flush on asphalt, cobblestone, gravel, and dirt surfaces without hovering above or clipping into the road geometry under any acceleration or load.
+  - **Performance Budget:** Multi-wheel suspension solver executes in `< 0.04 ms` per vehicle.
+  - **Asset/Data Spec:** Calibrated wheel radius (`r = 0.54 m` for semi-trucks, `0.38 m` for vans, `0.33 m` for sedans, `0.48 m` for buses) and spring rest lengths.
+  - **Edge Cases:** Traversing high-speed speedbumps, bridge expansion joints, or curb transitions compresses dampers realistically without chassis bottoming out.
+  - **Mobile Constraint:** Anti-roll bar coupling across axle pairs prevents excessive body roll without expensive iterative constraint solvers.
+  - **Verification:** Automated vehicle grounding test across 100 random road coordinates verifies zero floating wheels and zero submerged chassis.
 
-- [x] **Task 06.07 — Tourer Motorcycle: Rider Mount, Visor View, Kickstand & Lean Controls**
-  - **Objective:** Deliver agile motorcycle riding with authentic helmet/handlebar POV, dynamic lean, kickstand toggle, and pannier cargo.
-  - **UE5.8 Reference:** Two-Wheeled Vehicle Pawn with Rider IK.
-  - **Module Targets:** `app/src/main/cpp/gwts_class_moto.hpp`, `app/src/main/cpp/gwts_class_moto.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
-  - **Data & Math:** Counter-steer target lean, rider torso counter-weight shift, kickstand deploy/retract animation, front/rear independent brake bias, and hazard/high-beam switches.
-  - **Runtime Invariant:** Dismounting automatically drops kickstand and tilts bike stably to `-7°` left; riding off auto-retracts kickstand.
-  - **Performance Budget:** `< 0.1 ms` rider IK attachment.
-  - **Asset/Data Spec:** Sport-tourer motorcycle `.glb` with working digital tach, dual panniers, spinning chain/disks, and articulated rider pose.
-  - **Edge Cases:** Rain droplets streak across helmet visor in first-person view with manual glove-wipe button.
-  - **Mobile Constraint:** Smooth tilt/button lean damping prevents jittery over-leaning on touchscreens.
-  - **Verification:** Mountain switchback ride & dismount test confirms natural leaning and stable kickstand park on sloped pullouts.
+- [ ] **Task 06.07 — Pan-European Real-World Continent Map (Portugal & UK to Russia & Turkey)**
+  - **Objective:** Expand the continental world simulation to represent the full European geography spanning from Portugal and the United Kingdom in the west, across France, Benelux, Germany, the Alps, and Italy, to Eastern Europe, Russia, and Turkey.
+  - **UE5.8 Reference:** World Partition Large World Coordinate (LWC) Continental Terrain.
+  - **Module Targets:** `tools/generate_europe_dem.py`, `app/src/main/cpp/gwts_world.hpp`, `app/src/main/cpp/gwts_world.cpp`, `app/src/main/assets/europe_dem_20km.gwtdem`.
+  - **Data & Math:** Generate 64×64 km continental elevation model using real European topography: Atlantic western coastal shelf, Iberian mountain plateaus, French agricultural basins, towering Alpine massifs up to 2,800m (Mont Blanc, Matterhorn), Swiss mountain valleys, Italian Po Valley, Rhine and Danube river plains, Scandinavian coastal fjords, and Eastern European steppes.
+  - **Runtime Invariant:** Player can select their starting company headquarters in any major European hub city and travel seamlessly along realistic continental transit corridors.
+  - **Performance Budget:** Bicubic heightmap evaluation `< 0.005 ms` per sample; compressed binary DEM asset `< 3.5 MB`.
+  - **Asset/Data Spec:** 513×513 DEM grid with 125m base resolution and C++ bicubic filtering for realistic micro-relief and rock formations.
+  - **Edge Cases:** Transitions between lowland river basins and high mountain passes maintain realistic road grades (`<= 7.8%` for motorways, `<= 8.5%` for Alpine passes).
+  - **Mobile Constraint:** Far-camera HLOD terrain rendering maintains smooth 60 FPS across the entire 64km horizon.
+  - **Verification:** Elevation audit verifies correct altitudes for coastal ports (0–5m), central plains (15–45m), and Alpine peaks (2,600–2,800m).
 
-- [x] **Task 06.08 — Heavy Freight & Passenger Train: Notch Throttle, Air Brake & Cab Controls**
-  - **Objective:** Allow players to walk up to docked locomotives, climb into the train cab, raise the pantograph, and operate continental freight/passenger trains.
-  - **UE5.8 Reference:** Rail Locomotive Pawn with Multi-Car Consist Telemetry.
-  - **Module Targets:** `app/src/main/cpp/gwts_class_train.hpp`, `app/src/main/cpp/gwts_class_train.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
-  - **Data & Math:** Reverser (`Forward / Neutral / Reverse`), 8-Notch Master Controller (`N0–N8`), Dynamic Brake slider, Independent Loco Brake, Automatic Train Air Brake (`Release / Lap / Service / Emergency`), Pantograph Raise/Lower, Sander, Horn (`Low / High`), Headlight dimmer, and Track Switch toggle.
-  - **Runtime Invariant:** Train responds with authentic multi-hundred-ton inertia—requiring early braking signals ahead of stations and level crossings.
-  - **Performance Budget:** `< 0.2 ms` cab control logic.
-  - **Asset/Data Spec:** European electric/diesel locomotive cab `.glb` with illuminated ETCS/cab signaling screen and climbable cab side door.
-  - **Edge Cases:** Passing a Red track signal without braking triggers automatic ETCS emergency brake penalty.
-  - **Mobile Constraint:** Wagons beyond `350 m` behind locomotive drop to `LOD2` smoothly.
-  - **Verification:** Freight yard departure -> junction switch -> station stop test confirms smooth notch acceleration and pneumatic braking.
+- [ ] **Task 06.08 — OpenStreetMap-Aligned Spline Roads, Smooth Rounded Junctions & Viaduct Guardrails**
+  - **Objective:** Implement real-world OpenStreetMap-aligned road networks using Catmull-Rom centripetal splines for smooth curve geometry, rounded intersection fillets, and continuous galvanized safety guardrails on all flyovers and bridges.
+  - **UE5.8 Reference:** Spline Mesh Component with Procedural Guardrail Extrusion.
+  - **Module Targets:** `app/src/main/cpp/gwts_world.hpp`, `app/src/main/cpp/gwts_world.cpp`, `app/src/main/cpp/gwts_road_solver.hpp`, `app/src/main/cpp/gwts_road_solver.cpp`.
+  - **Data & Math:** Road centerlines sampled along continuous Catmull-Rom splines with variable banking (superelevation) on sharp curves to eliminate angular corner cuts. Road intersections feature engineered circular fillet transitions, approach aprons, and painted turn markings. All elevated viaducts, flyovers, and river bridges feature solid double-sided concrete Jersey parapets and galvanized steel W-beam safety guardrails with vertical I-posts every 6 meters.
+  - **Runtime Invariant:** Driving through highway interchanges and mountain switchbacks is smooth and natural without sharp polygonal turns; elevated bridges protect vehicles from falling with solid 3D collision guardrails.
+  - **Performance Budget:** Procedural road and guardrail mesh generation `< 1.5 ms` per 500m world cell during streaming uploads.
+  - **Asset/Data Spec:** European motorway profile with 3.75m lane widths, textured asphalt, white dashed lane lines, solid shoulder lines, and reflective road studs.
+  - **Edge Cases:** Ramp diverge and merge gores feature physical crash cushions (attenuators) and hazard chevron signs.
+  - **Mobile Constraint:** Embankment skirts blend smoothly into surrounding terrain geometry without z-fighting or texture seams.
+  - **Verification:** Road geometry verification test confirms zero sharp vertex kinks along curves and 100% guardrail coverage on all elevated bridge spans.
 
-- [x] **Task 06.09 — Ro-Ro Ferry & Cargo Ship: Helm, Bow Thrusters, Anchor & Car-Deck Ramp**
-  - **Objective:** Enable players to captain coastal Ro-Ro ferries and river cargo barges—or drive their own truck straight onto the ferry deck and sail across.
-  - **UE5.8 Reference:** Maritime Vessel Pawn + Walkable Moving Deck Platform.
-  - **Module Targets:** `app/src/main/cpp/gwts_class_ship.hpp`, `app/src/main/cpp/gwts_class_ship.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
-  - **Data & Math:** Engine Telegraph (`Full Astern .. Stop .. Full Ahead`), Helm Rudder Angle (`-35° .. +35°`), Lateral Bow Thruster (`Port / Starboard`), Anchor Drop/Winch, Stern Ro-Ro Ramp (`Raise / Lower`), Foghorn, and Navigation Lights.
-  - **Runtime Invariant:** Players can park a semi-truck onto the ferry car deck, lock wheel chocks, climb stairs to the bridge, raise the ramp, and steer the ship—carrying their truck smoothly with zero sliding.
-  - **Performance Budget:** Moving deck inherits vessel frame transform (`platformVel * dt`) in `< 0.05 ms`.
-  - **Asset/Data Spec:** Coastal Ro-Ro Ferry `.glb` with walkable car deck, exterior stairway to wheelhouse bridge, radar spinner, and hinged stern ramp.
-  - **Edge Cases:** Cannot lower stern ramp while far at sea (`waterDepth > 8 m` / not aligned at quay berth).
-  - **Mobile Constraint:** Bridge windows frame ocean/port vista cleanly via Far Camera.
-  - **Verification:** End-to-end multimodal test: Drive Scania onto Ferry -> Climb to Bridge -> Sail 2 km to Calais Port -> Lower Ramp -> Drive Scania off onto motorway.
+- [ ] **Task 06.09 — European Hydrology: Mountain Torrents, Waterfalls, River Valleys & Deep Ocean Basins**
+  - **Objective:** Build a realistic continental hydrology network with Alpine snowmelt torrents, cascading waterfalls with dynamic foam, meandering river valleys, shoreline lakes, and deep ocean basins (-250m bathymetry).
+  - **UE5.8 Reference:** Water Body Subsystem (River, Lake, Ocean) + Niagara Waterfall Emitter.
+  - **Module Targets:** `app/src/main/cpp/gwts_world.hpp`, `app/src/main/cpp/gwts_world.cpp`, `app/src/main/cpp/gwts_waterfall.hpp`, `app/src/main/cpp/gwts_waterfall.cpp`, `app/src/main/cpp/gwts_buoyancy.hpp`.
+  - **Data & Math:** Multi-tier river spine beginning at Alpine peaks (2,150m), plunging down a 200m vertical rock chute with animated water particles and spray mist into a plunge pool, continuing as a sloped navigable river through the central plains into an estuary lake, and discharging into the Atlantic ocean with shelf and abyss bathymetry.
+  - **Runtime Invariant:** Water surfaces flow naturally down valleys with realistic surface velocity and foam hints; vehicles entering deep water experience realistic hydrodynamic drag and buoyancy physics.
+  - **Performance Budget:** Water surface mesh with animated wave displacement and waterfall particle pass `< 0.6 ms` on mobile GPU.
+  - **Asset/Data Spec:** PBR water shader with dual normal maps, sun specular glint, depth-based absorption color, and white shore foam.
+  - **Edge Cases:** Vehicles submerged in water deeper than 1.5m trigger engine hydro-lock and emergency tow recovery option.
+  - **Mobile Constraint:** Procedural water mesh generated only for cells containing active hydrology nodes, avoiding redundant full-map water planes.
+  - **Verification:** Hydrology continuity test verifies uninterrupted water flow from peak (2,150m) to ocean (0m) and accurate buoyancy buoyant forces.
 
-- [x] **Task 06.10 — Regional Airplane: Flight Stick, Throttle Quadrants, Flaps, Gear & Runway Ops**
-  - **Objective:** Operate a regional cargo/passenger turboprop from airport terminal walk-up to flight across the 20×20 km continent and back.
-  - **UE5.8 Reference:** Aircraft Pawn with Moving Surface Control Rig.
-  - **Module Targets:** `app/src/main/cpp/gwts_class_plane.hpp`, `app/src/main/cpp/gwts_class_plane.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
-  - **Data & Math:** Pitch/Roll virtual yoke (or tilt option), Rudder pedals (`Taxi nosewheel + Yaw`), Twin Throttle (`Idle -> TOGA`, `Reverse Thrust`), Flaps (`0° / 15° / 30°`), Landing Gear (`Down / Up`), Parking Brake, Cabin/Airstair Door, Strobe/Landing Lights, and Altimeter/Airspeed/Artificial Horizon PFD.
-  - **Runtime Invariant:** Airstair door lowers cleanly on apron for player walk-up boarding; gear animates smoothly into nacelles after liftoff; spoilers/reverse thrust decelerate on runway.
-  - **Performance Budget:** `< 0.15 ms` avionics & surface animation.
-  - **Asset/Data Spec:** Twin-turboprop aircraft `.glb` with spinning propeller blur disks, animated ailerons/elevators/rudder, flaps, and glass cockpit PFD.
-  - **Edge Cases:** Stall warning horn + nose-drop recovery triggers cleanly below `V_s` (`85 kt`).
-  - **Mobile Constraint:** High-altitude flight triggers Far-Camera `LOD2/LOD3` streaming smoothly across 20×20 km without hitching.
-  - **Verification:** Airport walk-up -> board airstair -> taxi -> takeoff -> 20 km overflight -> ILS landing -> park at terminal test passes cleanly.
+- [ ] **Task 06.10 — Ballasted European Railway Network, Sleepers, Catenary & Moving Train Consists**
+  - **Objective:** Construct a realistic European railway network with crushed-stone ballasted trackbeds, individual concrete/timber sleepers, extruded steel I-rails, 25kV catenary overhead electrification masts, and autonomous moving freight/passenger trains.
+  - **UE5.8 Reference:** Spline-Mesh Railway Track Builder + Multi-Car Rail Vehicle Chain.
+  - **Module Targets:** `app/src/main/cpp/gwts_world.hpp`, `app/src/main/cpp/gwts_world.cpp`, `app/src/main/cpp/gwts_class_train.hpp`, `app/src/main/cpp/gwts_class_train.cpp`.
+  - **Data & Math:** Real railway track cross-section: 3D raised stone ballast bed (1.95m crown, sloped embankment), spaced sleepers (0.13m tall, spaced every 2.4m along track), extruded steel rails (standard 1435mm gauge), catenary masts with cantilever support arms, and continuous copper contact wire. Autonomous Vectron electric freight train with container wagons operates on scheduled timetables across Europe.
+  - **Runtime Invariant:** Railways look like real train tracks with textured ballast and individual sleepers rather than flat textures; moving train bogies follow rail splines smoothly with functional level-crossing boom gates and warning bells.
+  - **Performance Budget:** Railway mesh generation `< 0.8 ms` per cell; train kinematics update `< 0.05 ms`.
+  - **Asset/Data Spec:** PBR crushed stone ballast material, weathered concrete sleepers, metallic steel rail crown, and articulated locomotive and container wagons.
+  - **Edge Cases:** Road-rail level crossings feature smooth rubber flangeway filler panels allowing road vehicles to cross without suspension snagging.
+  - **Mobile Constraint:** Sleepers and catenary wire simplify to merged LOD geometry beyond 200 meters.
+  - **Verification:** Railway geometry audit verifies exact 1435mm rail gauge and collision-free traversal by autonomous freight train consists.
 
-- [x] **Task 06.11 — ETS2-Style InputMapper (Accelerator, Brake/Reverse & Selectable Tilt/Button/Joystick Steering)**
-  - **Objective:** Bind all ETS2-grade driving pedals (`Accelerator`, `Brake / Reverse`, gear selector `D/N/R`) and user-selectable steering/direction modes (`Tilt`, `Left/Right Buttons`, `Virtual Joystick`, `Touch Wheel`, `Gamepad`) directly into C++ `InputMapper` & Settings, dynamically swapping HUD decks per transport mode.
-  - **UE5.8 Reference:** **Enhanced Input** Subsystem (`IMappingContext` per Pawn + Analog Curve Modifiers).
-  - **Module Targets:** `app/src/main/cpp/gwts_input_context.hpp`, `app/src/main/cpp/gwts_input_context.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
-  - **Data & Math:** Applies live `ControlSettings` directly in C++ input curve pipeline: `steeringSensitivity [0.2..2.5]`, `steeringNonLinearity [1.0..3.0]` (`sign(x) * |x|^nonLin`), `deadzone [0.0..0.25]`, `autoCenterSpeed [0.5..3.0]`, `walkCamLookSensitivity [0.2..2.5]`, `invertYAxis`, `pedalSwapLeftRight`, `steeringInputMode (TILT / BUTTONS / JOYSTICK / WHEEL / GAMEPAD)`, dedicated `>= 56 dp` Accelerator & Brake/Reverse pedals, plus context decks (`OnFoot`, `Truck`, `CarVan`, `Bus`, `Motorcycle`, `Train`, `Ship`, `Airplane`).
-  - **Runtime Invariant:** Switching between `TILT`, `BUTTONS`, and `JOYSTICK` in the Settings drawer updates active steering controls immediately with zero overlapping HUD buttons and dedicated Accelerator/Brake pedal response!
-  - **Performance Budget:** `< 0.02 ms` per frame; zero per-frame object allocations.
-  - **Asset/Data Spec:** Supports Android hardware sensors (accelerometer/rotation-vector tilt), multi-touch virtual joystick / steering wheel / directional buttons, and Bluetooth Gamepads (`InputDevice.SOURCE_GAMEPAD / JOYSTICK`).
-  - **Edge Cases:** Multi-touch pointer tracking guarantees steering drag on left never steals Accelerator/Brake pedal press on right (or swapped side).
-  - **Mobile Constraint:** Respects Android Edge-to-Edge display cutouts/notches cleanly in landscape mode.
-  - **Verification:** Unit tests verify `TILT`/`BUTTONS`/`JOYSTICK` mode switching, exact non-linearity curve, deadzone clamping, auto-center return, Accelerator + Brake/Reverse isolation, and zero HUD overlap across all 9 contexts.
+- [ ] **Task 06.11 — Dense European Forests, Vegetation Clustering & Grounded Architecture**
+  - **Objective:** Populate the European landscape with authentic regional vegetation (dense pine forests, mixed oak/beech woodlands, Alpine scrub) and grounded European architecture with realistic stone foundations, sidewalks, and street lighting.
+  - **UE5.8 Reference:** Foliage Instancing System (Tree Clusters & Undergrowth) + Modular Building Kit.
+  - **Module Targets:** `app/src/main/cpp/gwts_foliage.hpp`, `app/src/main/cpp/gwts_foliage.cpp`, `app/src/main/cpp/gwts_urban_builder.hpp`, `app/src/main/cpp/gwts_urban_builder.cpp`.
+  - **Data & Math:** Density-based foliage distribution based on elevation and soil moisture: Scots pine and Norway spruce in Alpine and northern sectors, deciduous European beech and oak in central lowlands, agricultural hedgerows in farmlands. All trees feature GPU wind vertex animation and solid trunk collision cylinders. European buildings feature stone foundation footings that adapt to sloped terrain, eliminate floating corners, and include curbed sidewalks and street furniture.
+  - **Runtime Invariant:** Forests appear dense and natural with clustered groves rather than scattered individual trees; buildings sit firmly on ground foundations without floating above or sinking into hillsides.
+  - **Performance Budget:** Instanced foliage rendering with GPU indirect draw `< 1.2 ms` for up to 8,000 visible trees.
+  - **Asset/Data Spec:** Multi-LOD tree models with 3D branch cards, bark textures, wind parameters, and regional European architectural facades (half-timbered, brick, stucco, modern logistics warehouses).
+  - **Edge Cases:** Clear zones along road and railway corridors automatically cull trees within 8 meters of road shoulders.
+  - **Mobile Constraint:** Distant trees transition seamlessly to 2D impostor cards beyond 350 meters.
+  - **Verification:** Visual inspection and collision tests verify grounded building foundations and tree trunk collision response.
+
+- [ ] **Task 06.12 — Showroom-to-Company-HQ-to-Pickup-Bay Career Progression Loop**
+  - **Objective:** Implement the complete career loop where players purchase their first vehicle in the European Showroom, spawn at their chosen Company Headquarters yard, drive to the highlighted glowing Pickup Bay, and select real freight jobs from the dispatch board.
+  - **UE5.8 Reference:** Logistics Career GameMode, Depot Spawn Anchors, and Interactive Mission Volumes.
+  - **Module Targets:** `app/src/main/cpp/gwts_career.hpp`, `app/src/main/cpp/gwts_career.cpp`, `app/src/main/cpp/gwts_rhi_gles3.cpp`, `app/src/main/cpp/gwts_slate_hud.cpp`.
+  - **Data & Math:** Dealership showroom presents vehicle catalog with detailed specs and prices. After purchasing a vehicle, the player spawns inside their Company HQ depot yard facing the warehouse. The pickup bay is illuminated with glowing emerald ground markers and corner bollards. Driving inside the pickup bay prompts the player to open the Freight Dispatch Board and choose from realistic cargo offers (origin, destination, cargo type, tonnage, distance, payout in €, and XP).
+  - **Runtime Invariant:** Player cannot access cargo dispatch jobs from the main menu—they must physically drive into the designated yard bay, creating an authentic trucking lifestyle loop.
+  - **Performance Budget:** Proximity check and 3D bay marker rendering `< 0.05 ms`.
+  - **Asset/Data Spec:** Illuminated 3D bay chevron frame mesh, corner safety bollards, interactive clipboard UI, and delivery destination markers.
+  - **Edge Cases:** Delivering cargo to destination within the target zone triggers completion banner, awards Euro payout and XP, updates player level, and syncs to Firestore cloud save.
+  - **Mobile Constraint:** Clean modal overlays with thumb-friendly accept/cancel buttons and clear route distance indicators.
+  - **Verification:** End-to-end playtest: Founding company -> Buy truck in showroom -> Spawn in HQ -> Drive to Pickup Bay -> Accept job -> Haul cargo to destination -> Collect payout and XP.
 
 **Phase 06 Exit Gate:**
-- [x] All Tasks `06.01`–`06.11` implemented, tested, and ticked `[x]`.
-- [x] Player can walk up, open animated doors, climb inside, and authentically operate all 9 transport classes with full ETS2 input curves.
-- [x] **Phase 06 Complete Status:** `[x] COMPLETE` — Verified (11/11 tasks verified via `gwts_phase06_tests` + `phase01_02`–`phase05` regression suites & `compile_applet`) -> Ready for Phase 07.
+- [ ] All Tasks `06.01`–`06.12` implemented, tested, and ticked `[x]`.
+- [ ] Pure C++20 engine and renderer verified; Firebase Auth and Firestore cloud save integrated; ETS2/Zuuks/Wanda UI/UX overhaul complete; Pan-European world with spline roads, guardrails, and railways active; zero-float tire grounding verified.
+- [ ] **Phase 06 Complete Status:** `[ ] IN PROGRESS` -> Move to Phase 07 ONLY when `12/12` tasks pass.
 
 ---
 
@@ -1500,7 +1518,7 @@
 - [ ] **Task 10.11 — Geospatial Privacy, Battery Mode & Offline Simulator Guarantee**
   - **Objective:** Ensure GPS, AR camera, and Multiplayer are strictly opt-in, privacy-safe, and never prevent full offline 20×20 km single-player trucking.
   - **UE5.8 Reference:** Modular Subsystem Feature Gating.
-  - **Module Targets:** `gwts/privacy/PermissionsAndPrivacyHost.kt` (Android Photo Picker / GPS / Camera consent bridge), `app/src/main/cpp/gwts_privacy_state.hpp`.
+  - **Module Targets:** `app/src/main/cpp/gwts_privacy_state.hpp`, `app/src/main/cpp/gwts_privacy_state.cpp` (strictly C++20 state & HUD consent toggles routed through thin Android permission ActivityResult launcher in `MainActivity.kt`).
   - **Data & Math:** Explicit consent sheet explaining why Location/Camera are used; automatic sensor tear-down when returning from Geo/AR back to Offline Euro Sim; exact GPS coordinates quantized/omitted from public multiplayer broadcasts by default.
   - **Runtime Invariant:** Denying Location & Camera permissions still runs 100% of the 20×20 km European transit career seamlessly offline.
   - **Performance Budget:** Zero background battery drain when app is minimized (`onPause` unregisters GPS & CameraX immediately).

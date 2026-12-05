@@ -6,39 +6,99 @@ namespace gwts {
 
 void VehicleSuspensionSystem::configureSemiTruck4x2(double massKg) {
     specs.clear();
-    const double loadPerWheel = (massKg * 9.81) / 4.0;
-    const double kSpring = (loadPerWheel / 0.14);
-    const double dBump = 2.0 * std::sqrt(kSpring * (massKg * 0.25)) * 0.42;
+    // 6-wheel tandem European tractor (halfY = 1.45, r = 0.54, rest = 0.30, eqComp = 0.14 => localY = -0.75)
+    const double loadPerWheel = (massKg * 9.81) / 6.0;
+    const double kSpring = loadPerWheel / 0.14;
+    const double dBump = 2.0 * std::sqrt(kSpring * (massKg / 6.0)) * 0.45;
     const double dReb = dBump * 1.45;
-    // Unified +X forward, +Y up, +Z right (matches playerRigMesh_, RigidBody, Powertrain, Aerodynamics)
-    specs.push_back({ 2.85, -0.71, -1.12, 0.54, 0.32, 0.34, kSpring, dBump, dReb, 24000.0, true,  false, false, 0, TireCompound::HEAVY_COMMERCIAL});
-    specs.push_back({ 2.85, -0.71,  1.12, 0.54, 0.32, 0.34, kSpring, dBump, dReb, 24000.0, true,  false, false, 0, TireCompound::HEAVY_COMMERCIAL});
-    // Rear driven & handbrake axle
-    specs.push_back({-2.45, -0.71, -1.12, 0.54, 0.46, 0.34, kSpring * 1.15, dBump, dReb, 28000.0, false, true,  true,  1, TireCompound::HEAVY_COMMERCIAL});
-    specs.push_back({-2.45, -0.71,  1.12, 0.54, 0.46, 0.34, kSpring * 1.15, dBump, dReb, 28000.0, false, true,  true,  1, TireCompound::HEAVY_COMMERCIAL});
+    specs.push_back({ 3.15, -0.75, -1.18, 0.54, 0.34, 0.30, kSpring, dBump, dReb, 26000.0, true,  false, false, 0, TireCompound::HEAVY_COMMERCIAL});
+    specs.push_back({ 3.15, -0.75,  1.18, 0.54, 0.34, 0.30, kSpring, dBump, dReb, 26000.0, true,  false, false, 0, TireCompound::HEAVY_COMMERCIAL});
+    specs.push_back({-1.75, -0.75, -1.18, 0.54, 0.42, 0.30, kSpring, dBump, dReb, 28000.0, false, true,  true,  1, TireCompound::HEAVY_COMMERCIAL});
+    specs.push_back({-1.75, -0.75,  1.18, 0.54, 0.42, 0.30, kSpring, dBump, dReb, 28000.0, false, true,  true,  1, TireCompound::HEAVY_COMMERCIAL});
+    specs.push_back({-3.35, -0.75, -1.18, 0.54, 0.42, 0.30, kSpring, dBump, dReb, 28000.0, false, true,  true,  2, TireCompound::HEAVY_COMMERCIAL});
+    specs.push_back({-3.35, -0.75,  1.18, 0.54, 0.42, 0.30, kSpring, dBump, dReb, 28000.0, false, true,  true,  2, TireCompound::HEAVY_COMMERCIAL});
+    states.assign(specs.size(), WheelState{});
+}
+
+void VehicleSuspensionSystem::configureDeliveryVan(double massKg) {
+    specs.clear();
+    // halfY = 1.05, r = 0.38, rest = 0.24, eqComp = 0.11 => localY = -0.54
+    const double loadPerWheel = (massKg * 9.81) / 4.0;
+    const double kSpring = loadPerWheel / 0.11;
+    const double dBump = 2.0 * std::sqrt(kSpring * (massKg * 0.25)) * 0.46;
+    const double dReb = dBump * 1.38;
+    specs.push_back({ 1.82, -0.54, -0.90, 0.38, 0.25, 0.24, kSpring, dBump, dReb, 15000.0, true,  false, false, 0, TireCompound::ALL_TERRAIN});
+    specs.push_back({ 1.82, -0.54,  0.90, 0.38, 0.25, 0.24, kSpring, dBump, dReb, 15000.0, true,  false, false, 0, TireCompound::ALL_TERRAIN});
+    specs.push_back({-1.82, -0.54, -0.90, 0.38, 0.26, 0.24, kSpring, dBump, dReb, 16000.0, false, true,  true,  1, TireCompound::ALL_TERRAIN});
+    specs.push_back({-1.82, -0.54,  0.90, 0.38, 0.26, 0.24, kSpring, dBump, dReb, 16000.0, false, true,  true,  1, TireCompound::ALL_TERRAIN});
+    states.assign(specs.size(), WheelState{});
+}
+
+void VehicleSuspensionSystem::configureMinivan(double massKg) {
+    specs.clear();
+    // halfY = 0.92, r = 0.34, rest = 0.22, eqComp = 0.10 => localY = -0.46
+    const double loadPerWheel = (massKg * 9.81) / 4.0;
+    const double kSpring = loadPerWheel / 0.10;
+    const double dBump = 2.0 * std::sqrt(kSpring * (massKg * 0.25)) * 0.46;
+    const double dReb = dBump * 1.35;
+    specs.push_back({ 1.50, -0.46, -0.84, 0.34, 0.23, 0.22, kSpring, dBump, dReb, 13000.0, true,  true, false, 0, TireCompound::PASSENGER});
+    specs.push_back({ 1.50, -0.46,  0.84, 0.34, 0.23, 0.22, kSpring, dBump, dReb, 13000.0, true,  true, false, 0, TireCompound::PASSENGER});
+    specs.push_back({-1.50, -0.46, -0.84, 0.34, 0.23, 0.22, kSpring, dBump, dReb, 13000.0, false, true, true,  1, TireCompound::PASSENGER});
+    specs.push_back({-1.50, -0.46,  0.84, 0.34, 0.23, 0.22, kSpring, dBump, dReb, 13000.0, false, true, true,  1, TireCompound::PASSENGER});
     states.assign(specs.size(), WheelState{});
 }
 
 void VehicleSuspensionSystem::configureSedan4x4(double massKg) {
     specs.clear();
+    // halfY = 0.72, r = 0.33, rest = 0.22, eqComp = 0.10 => localY = -0.27
     const double loadPerWheel = (massKg * 9.81) / 4.0;
-    const double kSpring = (loadPerWheel / 0.11);
-    const double dBump = 2.0 * std::sqrt(kSpring * (massKg * 0.25)) * 0.45;
+    const double kSpring = loadPerWheel / 0.10;
+    const double dBump = 2.0 * std::sqrt(kSpring * (massKg * 0.25)) * 0.48;
     const double dReb = dBump * 1.35;
-    specs.push_back({ 1.42, -0.38, -0.86, 0.34, 0.23, 0.24, kSpring, dBump, dReb, 12000.0, true,  true, false, 0, TireCompound::PASSENGER});
-    specs.push_back({ 1.42, -0.38,  0.86, 0.34, 0.23, 0.24, kSpring, dBump, dReb, 12000.0, true,  true, false, 0, TireCompound::PASSENGER});
-    specs.push_back({-1.38, -0.38, -0.86, 0.34, 0.23, 0.24, kSpring, dBump, dReb, 12000.0, false, true, true,  1, TireCompound::PASSENGER});
-    specs.push_back({-1.38, -0.38,  0.86, 0.34, 0.23, 0.24, kSpring, dBump, dReb, 12000.0, false, true, true,  1, TireCompound::PASSENGER});
+    specs.push_back({ 1.48, -0.27, -0.82, 0.33, 0.23, 0.22, kSpring, dBump, dReb, 12000.0, true,  true, false, 0, TireCompound::PASSENGER});
+    specs.push_back({ 1.48, -0.27,  0.82, 0.33, 0.23, 0.22, kSpring, dBump, dReb, 12000.0, true,  true, false, 0, TireCompound::PASSENGER});
+    specs.push_back({-1.48, -0.27, -0.82, 0.33, 0.23, 0.22, kSpring, dBump, dReb, 12000.0, false, true, true,  1, TireCompound::PASSENGER});
+    specs.push_back({-1.48, -0.27,  0.82, 0.33, 0.23, 0.22, kSpring, dBump, dReb, 12000.0, false, true, true,  1, TireCompound::PASSENGER});
+    states.assign(specs.size(), WheelState{});
+}
+
+void VehicleSuspensionSystem::configureCityBus(double massKg) {
+    specs.clear();
+    // halfY = 1.55, r = 0.48, rest = 0.26, eqComp = 0.12 => localY = -0.93
+    const double loadPerWheel = (massKg * 9.81) / 6.0;
+    const double kSpring = loadPerWheel / 0.12;
+    const double dBump = 2.0 * std::sqrt(kSpring * (massKg / 6.0)) * 0.46;
+    const double dReb = dBump * 1.42;
+    specs.push_back({ 3.95, -0.93, -1.08, 0.48, 0.32, 0.26, kSpring, dBump, dReb, 24000.0, true,  false, false, 0, TireCompound::HEAVY_COMMERCIAL});
+    specs.push_back({ 3.95, -0.93,  1.08, 0.48, 0.32, 0.26, kSpring, dBump, dReb, 24000.0, true,  false, false, 0, TireCompound::HEAVY_COMMERCIAL});
+    specs.push_back({-2.10, -0.93, -1.08, 0.48, 0.34, 0.26, kSpring, dBump, dReb, 26000.0, false, true,  true,  1, TireCompound::HEAVY_COMMERCIAL});
+    specs.push_back({-2.10, -0.93,  1.08, 0.48, 0.34, 0.26, kSpring, dBump, dReb, 26000.0, false, true,  true,  1, TireCompound::HEAVY_COMMERCIAL});
+    specs.push_back({-3.55, -0.93, -1.08, 0.48, 0.34, 0.26, kSpring, dBump, dReb, 26000.0, false, true,  true,  2, TireCompound::HEAVY_COMMERCIAL});
+    specs.push_back({-3.55, -0.93,  1.08, 0.48, 0.34, 0.26, kSpring, dBump, dReb, 26000.0, false, true,  true,  2, TireCompound::HEAVY_COMMERCIAL});
     states.assign(specs.size(), WheelState{});
 }
 
 void VehicleSuspensionSystem::configureMotorcycle(double massKg) {
     specs.clear();
+    // halfY = 0.65, r = 0.31, rest = 0.18, eqComp = 0.08 => localY = -0.24
     const double loadPerWheel = (massKg * 9.81) / 2.0;
-    const double kSpring = (loadPerWheel / 0.09);
+    const double kSpring = loadPerWheel / 0.08;
     const double dBump = 2.0 * std::sqrt(kSpring * (massKg * 0.5)) * 0.50;
-    specs.push_back({ 0.78, -0.25, 0.0, 0.31, 0.13, 0.18, kSpring, dBump, dBump * 1.4, 0.0, true,  false, false, 0, TireCompound::MOTORCYCLE});
-    specs.push_back({-0.74, -0.25, 0.0, 0.31, 0.18, 0.18, kSpring, dBump, dBump * 1.4, 0.0, false, true,  true,  1, TireCompound::MOTORCYCLE});
+    specs.push_back({ 0.78, -0.24, 0.0, 0.31, 0.15, 0.18, kSpring, dBump, dBump * 1.4, 0.0, true,  false, false, 0, TireCompound::MOTORCYCLE});
+    specs.push_back({-0.76, -0.24, 0.0, 0.31, 0.18, 0.18, kSpring, dBump, dBump * 1.4, 0.0, false, true,  true,  1, TireCompound::MOTORCYCLE});
+    states.assign(specs.size(), WheelState{});
+}
+
+void VehicleSuspensionSystem::configureAirplane(double massKg) {
+    specs.clear();
+    // halfY = 1.35, r = 0.34, rest = 0.24, eqComp = 0.10 => localY = -0.87
+    const double loadPerWheel = (massKg * 9.81) / 3.0;
+    const double kSpring = loadPerWheel / 0.10;
+    const double dBump = 2.0 * std::sqrt(kSpring * (massKg / 3.0)) * 0.52;
+    const double dReb = dBump * 1.4;
+    specs.push_back({ 8.45, -0.87,  0.00, 0.34, 0.26, 0.24, kSpring, dBump, dReb, 0.0,     true,  false, false, 0, TireCompound::AERO_GEAR});
+    specs.push_back({-0.55, -0.87, -1.90, 0.34, 0.30, 0.24, kSpring, dBump, dReb, 20000.0, false, false, true,  1, TireCompound::AERO_GEAR});
+    specs.push_back({-0.55, -0.87,  1.90, 0.34, 0.30, 0.24, kSpring, dBump, dReb, 20000.0, false, false, true,  1, TireCompound::AERO_GEAR});
     states.assign(specs.size(), WheelState{});
 }
 

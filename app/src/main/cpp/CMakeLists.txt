@@ -63,6 +63,8 @@ add_library(
     gwts_class_train.cpp
     gwts_class_ship.cpp
     gwts_class_plane.cpp
+    gwts_career.cpp
+    gwts_renderer.cpp
 )
 
 target_compile_options(

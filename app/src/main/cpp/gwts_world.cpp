@@ -675,31 +675,100 @@ bool TunnelAndBridgeManager::buildStructuralMeshes(double cellOriginX, double ce
             const double wx0 = b.startX + dx * s, wz0 = b.startZ + dz * s;
             const double wx1 = wx0 + dx, wz1 = wz0 + dz;
             if (!isSegmentOwnedByCell(wx0, wz0, wx1, wz1, cellOriginX, cellOriginZ, cellSizeM)) continue;
-            const double x0 = wx0 - cellOriginX, y0 = b.startY + dy * s, z0 = wz0 - cellOriginZ;
-            const double x1 = wx1 - cellOriginX, y1 = b.startY + dy * (s + 1), z1 = wz1 - cellOriginZ;
-            const double rx = b.rightX * b.halfWidthM, rz = b.rightZ * b.halfWidthM;
+            const float x0 = static_cast<float>(wx0 - cellOriginX), y0 = static_cast<float>(b.startY + dy * s), z0 = static_cast<float>(wz0 - cellOriginZ);
+            const float x1 = static_cast<float>(wx1 - cellOriginX), y1 = static_cast<float>(b.startY + dy * (s + 1)), z1 = static_cast<float>(wz1 - cellOriginZ);
+            const float rx = static_cast<float>(b.rightX), rz = static_cast<float>(b.rightZ);
+            const float hw = static_cast<float>(b.halfWidthM);
+            const float bw = hw * 0.72f;
+            const float soffY0 = y0 - 1.35f, soffY1 = y1 - 1.35f;
+
+            // Concrete box-girder underside soffit (RoadNetwork renders the top deck so zero Z-fighting)
             appendQuadFixedNormal(
                 verts, inds,
-                static_cast<float>(x0 - rx), static_cast<float>(y0), static_cast<float>(z0 - rz),
-                static_cast<float>(x0 + rx), static_cast<float>(y0), static_cast<float>(z0 + rz),
-                static_cast<float>(x1 + rx), static_cast<float>(y1), static_cast<float>(z1 + rz),
-                static_cast<float>(x1 - rx), static_cast<float>(y1), static_cast<float>(z1 - rz),
-                0.0f, 1.0f, 0.0f, 0.26f, 0.27f, 0.29f
+                x0 + rx * bw, soffY0, z0 + rz * bw,
+                x0 - rx * bw, soffY0, z0 - rz * bw,
+                x1 - rx * bw, soffY1, z1 - rz * bw,
+                x1 + rx * bw, soffY1, z1 + rz * bw,
+                0.0f, -1.0f, 0.0f, 0.44f, 0.44f, 0.43f
             );
-            // Parapet jersey barriers on both sides of bridge deck
+            // Sloped concrete box-girder haunch webs (+right and -right)
+            appendQuadComputedNormal(
+                verts, inds,
+                x0 + rx * bw, soffY0, z0 + rz * bw,
+                x1 + rx * bw, soffY1, z1 + rz * bw,
+                x1 + rx * hw, y1 - 0.02f, z1 + rz * hw,
+                x0 + rx * hw, y0 - 0.02f, z0 + rz * hw,
+                0.50f, 0.50f, 0.49f
+            );
+            appendQuadComputedNormal(
+                verts, inds,
+                x0 - rx * hw, y0 - 0.02f, z0 - rz * hw,
+                x1 - rx * hw, y1 - 0.02f, z1 - rz * hw,
+                x1 - rx * bw, soffY1, z1 - rz * bw,
+                x0 - rx * bw, soffY0, z0 - rz * bw,
+                0.50f, 0.50f, 0.49f
+            );
+
+            // Solid double-sided 3D concrete Jersey parapets + galvanized top steel handrail
             for (int side = -1; side <= 1; side += 2) {
-                const float sx0 = static_cast<float>(x0 + rx * side);
-                const float sz0 = static_cast<float>(z0 + rz * side);
-                const float sx1 = static_cast<float>(x1 + rx * side);
-                const float sz1 = static_cast<float>(z1 + rz * side);
+                const float fSide = static_cast<float>(side);
+                const float pLatA = fSide * (hw - 0.36f), pLatB = fSide * (hw + 0.04f);
+                const float pL = std::min(pLatA, pLatB), pH = std::max(pLatA, pLatB);
+                // Top concrete coping
+                appendQuadFixedNormal(
+                    verts, inds,
+                    x0 + rx * pL, y0 + 1.02f, z0 + rz * pL,
+                    x0 + rx * pH, y0 + 1.02f, z0 + rz * pH,
+                    x1 + rx * pH, y1 + 1.02f, z1 + rz * pH,
+                    x1 + rx * pL, y1 + 1.02f, z1 + rz * pL,
+                    0.0f, 1.0f, 0.0f, 0.68f, 0.69f, 0.70f
+                );
+                // +right wall
                 appendQuadComputedNormal(
                     verts, inds,
-                    sx0, static_cast<float>(y0), sz0,
-                    sx0, static_cast<float>(y0 + 1.05), sz0,
-                    sx1, static_cast<float>(y1 + 1.05), sz1,
-                    sx1, static_cast<float>(y1), sz1,
-                    0.62f, 0.63f, 0.65f
+                    x0 + rx * pH, y0 - 0.02f, z0 + rz * pH,
+                    x1 + rx * pH, y1 - 0.02f, z1 + rz * pH,
+                    x1 + rx * pH, y1 + 1.02f, z1 + rz * pH,
+                    x0 + rx * pH, y0 + 1.02f, z0 + rz * pH,
+                    0.60f, 0.61f, 0.63f
                 );
+                // -right wall
+                appendQuadComputedNormal(
+                    verts, inds,
+                    x1 + rx * pL, y1 - 0.02f, z1 + rz * pL,
+                    x0 + rx * pL, y0 - 0.02f, z0 + rz * pL,
+                    x0 + rx * pL, y0 + 1.02f, z0 + rz * pL,
+                    x1 + rx * pL, y1 + 1.02f, z1 + rz * pL,
+                    0.60f, 0.61f, 0.63f
+                );
+                // Galvanized steel safety handrail above parapet
+                const float rMid = 0.5f * (pL + pH);
+                const float rL = rMid - 0.08f, rH = rMid + 0.08f;
+                appendQuadFixedNormal(
+                    verts, inds,
+                    x0 + rx * rL, y0 + 1.24f, z0 + rz * rL,
+                    x0 + rx * rH, y0 + 1.24f, z0 + rz * rH,
+                    x1 + rx * rH, y1 + 1.24f, z1 + rz * rH,
+                    x1 + rx * rL, y1 + 1.24f, z1 + rz * rL,
+                    0.0f, 1.0f, 0.0f, 0.74f, 0.77f, 0.80f
+                );
+                appendQuadComputedNormal(
+                    verts, inds,
+                    x0 + rx * rH, y0 + 1.12f, z0 + rz * rH,
+                    x1 + rx * rH, y1 + 1.12f, z1 + rz * rH,
+                    x1 + rx * rH, y1 + 1.24f, z1 + rz * rH,
+                    x0 + rx * rH, y0 + 1.24f, z0 + rz * rH,
+                    0.70f, 0.73f, 0.76f
+                );
+                appendQuadComputedNormal(
+                    verts, inds,
+                    x1 + rx * rL, y1 + 1.12f, z1 + rz * rL,
+                    x0 + rx * rL, y0 + 1.12f, z0 + rz * rL,
+                    x0 + rx * rL, y0 + 1.24f, z0 + rz * rL,
+                    x1 + rx * rL, y1 + 1.24f, z1 + rz * rL,
+                    0.70f, 0.73f, 0.76f
+                );
+                appendBoxColumn(verts, inds, x0 + rx * rMid, y0 + 1.0f, z0 + rz * rMid, 0.10f, 0.24f, 0.10f, 0.66f, 0.68f, 0.72f);
             }
         }
         b.computePierPositions(piers);
@@ -921,6 +990,11 @@ void RoadNetwork::build(const ContinentalTerrainWorld& world) {
     hubNodes["Farmland"] = {-2600.0, 2900.0};
     hubNodes["AlpineGateway"] = {4000.0, 3000.0};
     hubNodes["AlpineHighPass"] = {6200.0, 6200.0};
+    hubNodes["StrasbourgGorge"] = {3920.0, 3920.0};
+    hubNodes["ZurichPiedmont"] = {14200.0, 12800.0};
+    hubNodes["LillePlains"] = {-5200.0, -14200.0};
+    hubNodes["BrusselsRuhr"] = {11500.0, -12500.0};
+    hubNodes["MilanSouth"] = {17500.0, 22500.0};
 
     auto sampleGroundY = [&](double px, double pz) -> double {
         const double raw = world.sampleBasePlusHydrology(px, pz);
@@ -977,18 +1051,25 @@ void RoadNetwork::build(const ContinentalTerrainWorld& world) {
     }, world, true, 70.0, true, 420.0, 22.0);
     addExplicitElevRoute("E50_AlpineTunnel", RoadTier::MOTORWAY, {{4600.0,420.0,6200.0},{5800.0,468.0,6200.0}}, false, true, 22.0);
     addSplineRoute("E50_EastPass", RoadTier::ALPINE_PASS, {
-        {5800.0,6200.0},{6150.0,6220.0},{6700.0,6400.0},{7700.0,7200.0},{8400.0,8200.0}
-    }, world, true, 468.0, false, 0.0, 22.0);
+        {5800.0,6200.0},{6150.0,6220.0},{6700.0,6400.0},{7700.0,7200.0},{8800.0,8400.0},
+        {11200.0,10400.0},{14200.0,12800.0}
+    }, world, true, 468.0, false, 0.0, 26.0);
 
     addSplineRoute("M1_North", RoadTier::MOTORWAY, {
-        {0.0,-8200.0},{0.0,-4500.0},{0.0,-1350.0},{0.0,-420.0},{0.0,0.0},{0.0,420.0},{0.0,1350.0},{0.0,1980.0}
-    }, world, false, 0.0, true, 48.0, 22.0);
+        {0.0,-24000.0},{0.0,-16000.0},{0.0,-8200.0},{0.0,-4500.0},{0.0,-1350.0},{0.0,-420.0},{0.0,0.0},{0.0,420.0},{0.0,1350.0},{0.0,1980.0}
+    }, world, false, 0.0, true, 48.0, 26.0);
     addExplicitElevRoute("M1_RiverViaduct", RoadTier::MOTORWAY, {{0.0,48.0,1980.0},{0.0,48.0,2260.0}}, true, false, 20.0);
-    addSplineRoute("M1_South", RoadTier::MOTORWAY, {{0.0,2260.0},{0.0,4500.0},{0.0,8200.0}}, world, true, 48.0, false, 0.0, 22.0);
+    addSplineRoute("M1_South", RoadTier::MOTORWAY, {
+        {0.0,2260.0},{0.0,4500.0},{0.0,8200.0},{0.0,15500.0},{4800.0,21200.0},{12000.0,23400.0},{17500.0,22500.0}
+    }, world, true, 48.0, false, 0.0, 28.0);
 
-    addSplineRoute("Coastal_South", RoadTier::ARTERIAL, {{-5960.0,-7200.0},{-5960.0,-3800.0},{-5960.0,-100.0},{-5960.0,1380.0}}, world, false, 0.0, true, 26.0, 22.0);
+    addSplineRoute("Coastal_South", RoadTier::ARTERIAL, {
+        {-5960.0,-22000.0},{-5960.0,-14000.0},{-5960.0,-7200.0},{-5960.0,-3800.0},{-5960.0,-100.0},{-5960.0,1380.0}
+    }, world, false, 0.0, true, 26.0, 26.0);
     addExplicitElevRoute("Coastal_CausewayBridge", RoadTier::ARTERIAL, {{-5960.0,26.0,1380.0},{-5960.0,26.0,1620.0}}, true, false, 20.0);
-    addSplineRoute("Coastal_North", RoadTier::ARTERIAL, {{-5960.0,1620.0},{-5960.0,4600.0},{-5960.0,7800.0}}, world, true, 26.0, false, 0.0, 22.0);
+    addSplineRoute("Coastal_North", RoadTier::ARTERIAL, {
+        {-5960.0,1620.0},{-5960.0,4600.0},{-5960.0,7800.0},{-5960.0,14800.0},{-5960.0,22000.0}
+    }, world, true, 26.0, false, 0.0, 26.0);
 
     addSplineRoute("Continental_Orbital_South", RoadTier::MOTORWAY, {
         {-5600.0,1360.0},{-5600.0,-2200.0},{-4200.0,-5200.0},{-1800.0,-6600.0},
@@ -1108,6 +1189,14 @@ void RoadNetwork::build(const ContinentalTerrainWorld& world) {
     registerHubJunction("Farmland_M1_Rbt",         0.0,  3600.0, sampleSpineY(0.0, 3600.0), 24.0, RoadTier::ARTERIAL, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
     registerHubJunction("Farmland_Village_Junc", -2600.0, 2900.0, sampleGroundY(-2600.0, 2900.0), 16.0, RoadTier::ARTERIAL, RoadJunctionKind::FOUR_WAY, false, false, {0.0, kPi * 0.5, kPi, kPi * 1.5});
     registerHubJunction("Orbital_EastBridge_Junc", 2350.0, 3020.0, 112.0, 20.0, RoadTier::MOTORWAY, RoadJunctionKind::T_JUNCTION, false, false, {0.0, kPi * 0.5, kPi});
+    registerHubJunction("M1_Lille_Fork",             0.0, -4500.0, sampleSpineY(0.0, -4500.0), 22.0, RoadTier::MOTORWAY, RoadJunctionKind::T_JUNCTION, false, false, {0.0, kPi * 0.5, kPi * 1.5});
+    registerHubJunction("Orbital_Ruhr_Fork",      5600.0, -1800.0, sampleSpineY(5600.0, -1800.0), 22.0, RoadTier::MOTORWAY, RoadJunctionKind::T_JUNCTION, false, false, {0.0, kPi * 0.5, kPi * 1.5});
+    registerHubJunction("Alpine_Gateway_Junc",    4000.0,  3000.0, sampleSpineY(4000.0, 3000.0), 20.0, RoadTier::ARTERIAL, RoadJunctionKind::FOUR_WAY, false, false, {0.0, kPi * 0.5, kPi, kPi * 1.5});
+    registerHubJunction("Strasbourg_Gorge_Junc",  3920.0,  3920.0, sampleGroundY(3920.0, 3920.0), 18.0, RoadTier::ALPINE_PASS, RoadJunctionKind::T_JUNCTION, false, false, {0.0, kPi * 0.5, kPi * 1.5});
+    registerHubJunction("Lille_Plains_Rbt",      -5200.0,-14200.0, sampleGroundY(-5200.0,-14200.0), 24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
+    registerHubJunction("Brussels_Ruhr_Rbt",     11500.0,-12500.0, sampleGroundY(11500.0,-12500.0), 24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
+    registerHubJunction("Zurich_Piedmont_Rbt",   14200.0, 12800.0, sampleSpineY(14200.0, 12800.0), 24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
+    registerHubJunction("Milan_South_Rbt",       17500.0, 22500.0, sampleSpineY(17500.0, 22500.0), 24.0, RoadTier::MOTORWAY, RoadJunctionKind::ROUNDABOUT, false, true, {0.0, kPi * 0.5, kPi, kPi * 1.5});
 
     // 3. Emit Metro Street Grid Block-by-Block (solver trims cleanly to junction buffers!)
     auto emitStreetLink = [&](const std::string& rname, RoadTier tier,
@@ -1155,10 +1244,21 @@ void RoadNetwork::build(const ContinentalTerrainWorld& world) {
     addSplineRoute("Interchange_NE", RoadTier::ARTERIAL, {{0.0, -210.0}, { 250.0, -165.0}, { 440.0, -75.0}, { 530.0, 0.0}}, world, true, yM1North, true, yE50East, 20.0);
     addSplineRoute("Interchange_SE", RoadTier::ARTERIAL, {{0.0,  210.0}, { 250.0,  165.0}, { 440.0,  75.0}, { 530.0, 0.0}}, world, true, yM1South, true, yE50East, 20.0);
 
-    // 5. Regional Hub Connectors, Farmland Arterials, Rural Dirt Lanes & Alpine Switchbacks
+    // 5. Regional Hub Connectors, Continental Motorways, Farmland Arterials, Rural Dirt Lanes & Alpine Switchbacks
     addSplineRoute("Airport_Connector", RoadTier::ARTERIAL, {{-2400.0,-3000.0},{-2400.0,-3300.0}}, world, true, sampleSpineY(-2400.0,-3000.0), true, HubAirport::kElevationY, 22.0);
     addSplineRoute("South_Foothill_Link", RoadTier::ARTERIAL, {{1200.0,1200.0},{2600.0,2000.0},{4000.0,3000.0}}, world, true, sampleSpineY(1200.0,1200.0), false, 0.0, 28.0);
+    addSplineRoute("Strasbourg_Gorge_Spur", RoadTier::ALPINE_PASS, {{4000.0,3000.0},{3940.0,3480.0},{3920.0,3920.0}}, world, true, sampleSpineY(4000.0,3000.0), false, 0.0, 22.0);
     addSplineRoute("North_Farmland_Loop", RoadTier::ARTERIAL, {{-5600.0,3200.0},{-2600.0,2900.0},{0.0,3600.0},{1600.0,3700.0},{2350.0,3020.0}}, world, false, 0.0, true, 112.0, 28.0);
+
+    addSplineRoute("M1_Lille_North", RoadTier::MOTORWAY, {
+        {0.0,-4500.0},{-2100.0,-8900.0},{-5200.0,-14200.0},{-5200.0,-22500.0}
+    }, world, true, sampleSpineY(0.0,-4500.0), false, 0.0, 30.0);
+    addSplineRoute("M2_Ruhr_NE", RoadTier::MOTORWAY, {
+        {5600.0,-1800.0},{7900.0,-6400.0},{11500.0,-12500.0},{18500.0,-21000.0}
+    }, world, true, sampleSpineY(5600.0,-1800.0), false, 0.0, 30.0);
+    addSplineRoute("E50_Milan_Corridor", RoadTier::MOTORWAY, {
+        {14200.0,12800.0},{15800.0,17400.0},{17500.0,22500.0},{21000.0,27500.0}
+    }, world, true, sampleSpineY(14200.0,12800.0), false, 0.0, 30.0);
 
     const std::vector<std::vector<std::pair<double, double>>> dirtLanes = {
         {{-4800.0,-2200.0},{-3200.0,-2000.0},{-1800.0,-2200.0}},
@@ -1765,10 +1865,45 @@ bool RoadNetwork::buildCellRoadMesh(double cellOriginX, double cellOriginZ, doub
                             const float wL = std::min(curbOut, walkOut), wR = std::max(curbOut, walkOut);
                             appendQuadComputedNormal(verts, inds, lx0 + rx * wL, ly0 + 0.155f, lz0 + rz * wL, lx0 + rx * wR, ly0 + 0.155f, lz0 + rz * wR, lx1 + rx * wR, ly1 + 0.155f, lz1 + rz * wR, lx1 + rx * wL, ly1 + 0.155f, lz1 + rz * wL, 0.54f, 0.52f, 0.49f);
                         }
-                    } else if (s.tier == RoadTier::MOTORWAY || s.tier == RoadTier::ALPINE_PASS) {
+                    } else if (!s.isBridge && !s.isTunnel && (s.tier == RoadTier::MOTORWAY || s.tier == RoadTier::ALPINE_PASS)) {
+                        // Continuous 3D galvanized steel W-beam guardrail + vertical I-posts every ~6m
                         for (int side = -1; side <= 1; side += 2) {
-                            const float gOff = side * (hw + spec.shoulderM - 0.35f);
-                            appendQuadComputedNormal(verts, inds, lx0 + rx * (gOff - 0.12f), bank0Y(gOff, 0.68f), lz0 + rz * (gOff - 0.12f), lx0 + rx * (gOff + 0.12f), bank0Y(gOff, 0.68f), lz0 + rz * (gOff + 0.12f), lx1 + rx * (gOff + 0.12f), bank1Y(gOff, 0.68f), lz1 + rz * (gOff + 0.12f), lx1 + rx * (gOff - 0.12f), bank1Y(gOff, 0.68f), lz1 + rz * (gOff - 0.12f), 0.70f, 0.72f, 0.75f);
+                            const float gOff = static_cast<float>(side) * (hw + spec.shoulderM - 0.30f);
+                            const float gL = gOff - 0.07f, gH = gOff + 0.07f;
+                            // Top cap (+Y)
+                            appendQuadComputedNormal(
+                                verts, inds,
+                                lx0 + rx * gL, bank0Y(gOff, 0.78f), lz0 + rz * gL,
+                                lx0 + rx * gH, bank0Y(gOff, 0.78f), lz0 + rz * gH,
+                                lx1 + rx * gH, bank1Y(gOff, 0.78f), lz1 + rz * gH,
+                                lx1 + rx * gL, bank1Y(gOff, 0.78f), lz1 + rz * gL,
+                                0.76f, 0.78f, 0.81f
+                            );
+                            // +right beam face
+                            appendQuadComputedNormal(
+                                verts, inds,
+                                lx0 + rx * gH, bank0Y(gOff, 0.50f), lz0 + rz * gH,
+                                lx1 + rx * gH, bank1Y(gOff, 0.50f), lz1 + rz * gH,
+                                lx1 + rx * gH, bank1Y(gOff, 0.78f), lz1 + rz * gH,
+                                lx0 + rx * gH, bank0Y(gOff, 0.78f), lz0 + rz * gH,
+                                0.68f, 0.70f, 0.74f
+                            );
+                            // -right beam face
+                            appendQuadComputedNormal(
+                                verts, inds,
+                                lx1 + rx * gL, bank1Y(gOff, 0.50f), lz1 + rz * gL,
+                                lx0 + rx * gL, bank0Y(gOff, 0.50f), lz0 + rz * gL,
+                                lx0 + rx * gL, bank0Y(gOff, 0.78f), lz0 + rz * gL,
+                                lx1 + rx * gL, bank1Y(gOff, 0.78f), lz1 + rz * gL,
+                                0.68f, 0.70f, 0.74f
+                            );
+                            for (float pd = 1.5f; pd < segLen - 0.5f; pd += 6.0f) {
+                                const float frac = pd / std::max(1.0f, segLen);
+                                const float px = lx0 + dx * pd + rx * gOff;
+                                const float pz = lz0 + dz * pd + rz * gOff;
+                                const float py = bank0Y(gOff, -0.05f) * (1.0f - frac) + bank1Y(gOff, -0.05f) * frac;
+                                appendBoxColumn(verts, inds, px, py, pz, 0.12f, 0.80f, 0.12f, 0.52f, 0.55f, 0.58f);
+                            }
                         }
                     }
                 }
@@ -1796,8 +1931,8 @@ void RailNetwork::build(const ContinentalTerrainWorld& world) {
     const std::vector<std::pair<double, double>> waypoints = {
         {-5900.0, 350.0}, {-4800.0, -600.0}, {-3600.0, -2600.0}, {-2100.0, -2900.0},
         {-800.0, -1200.0}, {250.0, -250.0}, {250.0, 1980.0}, {250.0, 2380.0},
-        {1200.0, 3100.0}, {1800.0, 4200.0}, {600.0, 5600.0}, {-600.0, 7000.0},
-        {-2900.0, 6600.0}, {-4900.0, 4900.0}, {-5650.0, 2400.0}
+        {1200.0, 3100.0}, {1800.0, 4200.0}, {2200.0, 7600.0}, {13800.0, 12400.0},
+        {11200.0, -12100.0}, {-4800.0, -13800.0}, {-5650.0, 2400.0}
     };
     std::vector<std::array<double, 3>> sampled;
     const size_t rn = waypoints.size();
@@ -1925,12 +2060,15 @@ bool RailNetwork::buildCellRailMesh(double cellOriginX, double cellOriginZ, doub
                 if (!isSegmentOwnedByCell(s.x0, s.z0, s.x1, s.z1, cellOriginX, cellOriginZ, cellSizeM)) continue;
                 const float lx0 = static_cast<float>(s.x0 - cellOriginX), ly0 = static_cast<float>(s.y0 + kBallastHeightM), lz0 = static_cast<float>(s.z0 - cellOriginZ);
                 const float lx1 = static_cast<float>(s.x1 - cellOriginX), ly1 = static_cast<float>(s.y1 + kBallastHeightM), lz1 = static_cast<float>(s.z1 - cellOriginZ);
+                const float dx = static_cast<float>(s.dirX), dz = static_cast<float>(s.dirZ);
                 const float rx = static_cast<float>(s.rightX), rz = static_cast<float>(s.rightZ);
+                const float segLen = static_cast<float>(s.lengthM);
                 const float bw = 1.95f, bhw = static_cast<float>(kBallastHalfWidthM);
 
-                appendQuadFixedNormal(verts, inds, lx0 - rx * bw, ly0, lz0 - rz * bw, lx0 + rx * bw, ly0, lz0 + rz * bw, lx1 + rx * bw, ly1, lz1 + rz * bw, lx1 - rx * bw, ly1, lz1 - rz * bw, 0,1,0, 0.38f,0.36f,0.34f);
-                appendQuadComputedNormal(verts, inds, lx0 - rx * bhw, static_cast<float>(s.y0) - 0.35f, lz0 - rz * bhw, lx0 - rx * bw, ly0, lz0 - rz * bw, lx1 - rx * bw, ly1, lz1 - rz * bw, lx1 - rx * bhw, static_cast<float>(s.y1) - 0.35f, lz1 - rz * bhw, 0.32f,0.30f,0.28f);
-                appendQuadComputedNormal(verts, inds, lx0 + rx * bw, ly0, lz0 + rz * bw, lx0 + rx * bhw, static_cast<float>(s.y0) - 0.35f, lz0 + rz * bhw, lx1 + rx * bhw, static_cast<float>(s.y1) - 0.35f, lz1 + rz * bhw, lx1 + rx * bw, ly1, lz1 + rz * bw, 0.32f,0.30f,0.28f);
+                // Crushed-stone ballast crown + sloped embankment shoulders
+                appendQuadFixedNormal(verts, inds, lx0 - rx * bw, ly0, lz0 - rz * bw, lx0 + rx * bw, ly0, lz0 + rz * bw, lx1 + rx * bw, ly1, lz1 + rz * bw, lx1 - rx * bw, ly1, lz1 - rz * bw, 0,1,0, 0.36f,0.34f,0.32f);
+                appendQuadComputedNormal(verts, inds, lx0 - rx * bhw, static_cast<float>(s.y0) - 0.35f, lz0 - rz * bhw, lx0 - rx * bw, ly0, lz0 - rz * bw, lx1 - rx * bw, ly1, lz1 - rz * bw, lx1 - rx * bhw, static_cast<float>(s.y1) - 0.35f, lz1 - rz * bhw, 0.30f,0.28f,0.26f);
+                appendQuadComputedNormal(verts, inds, lx0 + rx * bw, ly0, lz0 + rz * bw, lx0 + rx * bhw, static_cast<float>(s.y0) - 0.35f, lz0 + rz * bhw, lx1 + rx * bhw, static_cast<float>(s.y1) - 0.35f, lz1 + rz * bhw, lx1 + rx * bw, ly1, lz1 + rz * bw, 0.30f,0.28f,0.26f);
 
                 if (s.isBridge) {
                     const float groundY = static_cast<float>(world.sampleTerrainHeight(s.x0, s.z0));
@@ -1938,11 +2076,57 @@ bool RailNetwork::buildCellRailMesh(double cellOriginX, double cellOriginZ, doub
                     appendBoxColumn(verts, inds, lx0, pierBot, lz0, hwP * 2.0f, static_cast<float>(s.y0) - pierBot, hwP * 2.0f, 0.48f,0.47f,0.45f);
                 }
 
-                const float ry0 = ly0 + static_cast<float>(kRailCrownOffsetM), ry1 = ly1 + static_cast<float>(kRailCrownOffsetM), railW = 0.08f;
+                // Spaced 3D concrete/timber sleepers sitting atop the ballast bed (0.13m tall)
+                const float sleeperH = 0.13f, sleeperHW = 1.28f, sleeperHL = 0.13f;
+                for (float d = 1.1f; d < segLen - 0.25f; d += 2.4f) {
+                    const float frac = d / std::max(1.0f, segLen);
+                    const float sx = lx0 + dx * d;
+                    const float sz = lz0 + dz * d;
+                    const float sy0 = ly0 * (1.0f - frac) + ly1 * frac;
+                    const float sy1 = sy0 + sleeperH;
+                    auto sp = [&](float aS, float rS, float y) -> std::array<float, 3> {
+                        return {sx + dx * (aS * sleeperHL) + rx * (rS * sleeperHW), y, sz + dz * (aS * sleeperHL) + rz * (rS * sleeperHW)};
+                    };
+                    const auto f0 = sp( 1,-1,sy0), f1 = sp( 1, 1,sy0), f2 = sp( 1, 1,sy1), f3 = sp( 1,-1,sy1);
+                    const auto b0 = sp(-1, 1,sy0), b1 = sp(-1,-1,sy0), b2 = sp(-1,-1,sy1), b3 = sp(-1, 1,sy1);
+                    appendQuadFixedNormal(verts, inds, f3[0],f3[1],f3[2], f2[0],f2[1],f2[2], b3[0],b3[1],b3[2], b2[0],b2[1],b2[2], 0,1,0, 0.44f,0.41f,0.37f);
+                    appendQuadFixedNormal(verts, inds, f0[0],f0[1],f0[2], f1[0],f1[1],f1[2], f2[0],f2[1],f2[2], f3[0],f3[1],f3[2],  dx,0, dz, 0.38f,0.35f,0.31f);
+                    appendQuadFixedNormal(verts, inds, b0[0],b0[1],b0[2], b1[0],b1[1],b1[2], b2[0],b2[1],b2[2], b3[0],b3[1],b3[2], -dx,0,-dz, 0.38f,0.35f,0.31f);
+                    appendQuadFixedNormal(verts, inds, f1[0],f1[1],f1[2], b0[0],b0[1],b0[2], b3[0],b3[1],b3[2], f2[0],f2[1],f2[2],  rx,0, rz, 0.35f,0.33f,0.30f);
+                    appendQuadFixedNormal(verts, inds, b1[0],b1[1],b1[2], f0[0],f0[1],f0[2], f3[0],f3[1],f3[2], b2[0],b2[1],b2[2], -rx,0,-rz, 0.35f,0.33f,0.30f);
+                }
+
+                // Extruded 3D steel I-rails (sleepers at +0.13m up to rail crown +0.28m)
+                const float rBase0 = ly0 + 0.13f, rBase1 = ly1 + 0.13f;
+                const float ry0 = ly0 + static_cast<float>(kRailCrownOffsetM), ry1 = ly1 + static_cast<float>(kRailCrownOffsetM);
+                const float railW = 0.065f;
                 for (int side = -1; side <= 1; side += 2) {
                     const float off = side * halfGauge;
-                    appendQuadFixedNormal(verts, inds, lx0 + rx * (off - railW), ry0, lz0 + rz * (off - railW), lx0 + rx * (off + railW), ry0, lz0 + rz * (off + railW), lx1 + rx * (off + railW), ry1, lz1 + rz * (off + railW), lx1 + rx * (off - railW), ry1, lz1 + rz * (off - railW), 0,1,0, 0.74f,0.76f,0.80f);
+                    const float rL = off - railW, rH = off + railW;
+                    appendQuadFixedNormal(verts, inds, lx0 + rx * rL, ry0, lz0 + rz * rL, lx0 + rx * rH, ry0, lz0 + rz * rH, lx1 + rx * rH, ry1, lz1 + rz * rH, lx1 + rx * rL, ry1, lz1 + rz * rL, 0,1,0, 0.78f,0.80f,0.84f);
+                    appendQuadComputedNormal(verts, inds, lx0 + rx * rH, rBase0, lz0 + rz * rH, lx1 + rx * rH, rBase1, lz1 + rz * rH, lx1 + rx * rH, ry1, lz1 + rz * rH, lx0 + rx * rH, ry0, lz0 + rz * rH, 0.54f,0.52f,0.50f);
+                    appendQuadComputedNormal(verts, inds, lx1 + rx * rL, rBase1, lz1 + rz * rL, lx0 + rx * rL, rBase0, lz0 + rz * rL, lx0 + rx * rL, ry0, lz0 + rz * rL, lx1 + rx * rL, ry1, lz1 + rz * rL, 0.54f,0.52f,0.50f);
                 }
+
+                // 25 kV Catenary masts & cantilever arms + continuous overhead contact wire
+                if (segId % 2 == 0) {
+                    const float mx = lx0 + rx * 2.45f, mz = lz0 + rz * 2.45f;
+                    appendBoxColumn(verts, inds, mx, ly0 - 0.25f, mz, 0.26f, 6.45f, 0.26f, 0.58f, 0.62f, 0.66f);
+                    const float armY = ly0 + 5.65f;
+                    appendQuadFixedNormal(verts, inds,
+                                          lx0 - rx * 0.20f, armY, lz0 - rz * 0.20f,
+                                          lx0 + rx * 2.45f, armY, lz0 + rz * 2.45f,
+                                          lx0 + rx * 2.45f + dx * 0.16f, armY + 0.12f, lz0 + rz * 2.45f + dz * 0.16f,
+                                          lx0 - rx * 0.20f + dx * 0.16f, armY + 0.12f, lz0 - rz * 0.20f + dz * 0.16f,
+                                          0,1,0, 0.62f,0.66f,0.70f);
+                }
+                const float wireY0 = ly0 + 5.45f, wireY1 = ly1 + 5.45f;
+                appendQuadFixedNormal(verts, inds,
+                                      lx0 - rx * 0.035f, wireY0, lz0 - rz * 0.035f,
+                                      lx0 + rx * 0.035f, wireY0, lz0 + rz * 0.035f,
+                                      lx1 + rx * 0.035f, wireY1, lz1 + rz * 0.035f,
+                                      lx1 - rx * 0.035f, wireY1, lz1 - rz * 0.035f,
+                                      0,1,0, 0.72f,0.68f,0.54f);
             }
         }
     }
@@ -2246,7 +2430,11 @@ double ContinentalTerrainWorld::sampleBaseRelief(double x, double z) const {
 
         const double alpineMaskX = WorldNoise::smoothstep(2200.0, 4800.0, x);
         const double alpineMaskZ = WorldNoise::smoothstep(2600.0, 5400.0, z);
-        const double alpineRegion = std::max(alpineMaskX * 0.65, alpineMaskX * alpineMaskZ);
+        double alpineRegion = std::max(alpineMaskX * 0.65, alpineMaskX * alpineMaskZ);
+        // Zurich Piedmont glacial valley & Milan Po Valley depression in outer SE Europe
+        const double poValleyFade = WorldNoise::smoothstep(14500.0, 21500.0, z);
+        const double zurichBasin = std::exp(-((x - 14200.0) * (x - 14200.0) + (z - 12800.0) * (z - 12800.0)) / (2600.0 * 2600.0));
+        alpineRegion *= (1.0 - 0.78 * poValleyFade) * (1.0 - 0.65 * zurichBasin);
         if (alpineRegion > 0.001) {
             const double ridged = WorldNoise::ridgedFbm(x * 0.00055 + 3.1, z * 0.00055 + 7.9, 5);
             const double cliffNoise = WorldNoise::ridgedFbm(x * 0.0019, z * 0.0019, 3) * 180.0;
@@ -2256,6 +2444,8 @@ double ContinentalTerrainWorld::sampleBaseRelief(double x, double z) const {
         h += peakGauss(x, z, 6800.0, 7800.0, 1450.0, 2800.0 - std::max(h, 500.0));
         h += peakGauss(x, z, 8400.0, 5400.0, 1300.0, 2720.0 - std::max(h, 500.0));
         h += peakGauss(x, z, 5400.0, 8800.0, 1200.0, 2660.0 - std::max(h, 500.0));
+        h += peakGauss(x, z, 19500.0, 8800.0, 1800.0, 2680.0 - std::max(h, 500.0));
+        h += peakGauss(x, z, 23500.0, 14200.0, 1750.0, 2600.0 - std::max(h, 500.0));
 
         const double dMont = dist2D(x, z, 6800.0, 7800.0);
         if (dMont < 1600.0) {
@@ -2499,24 +2689,24 @@ void ContinentalTerrainWorld::buildQuantizedTerrainCellMesh(double cellOriginX, 
 }
 
 void ContinentalTerrainWorld::buildFarContinentalTerrainMesh(RichMeshData& outMesh) const {
-    const double stepM = 400.0;
-    const int cols = 50;
+    const double stepM = 800.0;
+    const int cols = 80;
     const int stride = cols + 1;
     const int vCount = stride * stride;
     std::vector<double> rawHeights(vCount);
     for (int iz = 0; iz <= cols; ++iz) {
-        const double wz = -10000.0 + iz * stepM;
+        const double wz = -32000.0 + iz * stepM;
         for (int ix = 0; ix <= cols; ++ix) {
-            const double wx = -10000.0 + ix * stepM;
+            const double wx = -32000.0 + ix * stepM;
             rawHeights[iz * stride + ix] = sampleTerrainHeight(wx, wz);
         }
     }
     std::vector<float> verts(vCount * 10);
     const float twoStep = static_cast<float>(2.0 * stepM);
     for (int iz = 0; iz <= cols; ++iz) {
-        const double wz = -10000.0 + iz * stepM;
+        const double wz = -32000.0 + iz * stepM;
         for (int ix = 0; ix <= cols; ++ix) {
-            const double wx = -10000.0 + ix * stepM;
+            const double wx = -32000.0 + ix * stepM;
             const int idx = iz * stride + ix;
             const double h = rawHeights[idx];
             const double hL = rawHeights[iz * stride + std::max(0, ix - 1)];
