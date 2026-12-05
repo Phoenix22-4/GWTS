@@ -413,6 +413,7 @@ private:
     };
     std::array<NativeGpuMesh, 4> propMeshes_{};
     NativeGpuMesh playerRigMesh_;
+    NativeGpuMesh driverRigMesh_;
     NativeGpuMesh wheelMesh_;
     NativeGpuMesh bayMarkerMesh_;
     NativeGpuMesh showroomHouseMesh_;
@@ -471,6 +472,13 @@ private:
     int64_t prevPaceEndNs_ = 0;
     bool headlightsOn_ = true;
     bool highBeamOn_ = false;
+    int32_t drivingCamView_ = 0; // 0=C1 CHASE, 1=C2 FAR, 2=C3 CABIN, 3=C4 BUMPER, 4=C5 HOOD, 5=C6 QUARTER
+    int32_t onFootCamView_ = 0;  // 0=P1 3RD, 1=P2 1ST, 2=P3 WIDE
+    bool engineIgnitionOn_ = true;
+    bool engineStarterCranking_ = false;
+    float engineCrankTimer_ = 0.0f;
+    TransmissionMode preferredTransMode_ = TransmissionMode::REAL_AUTO;
+    std::vector<int32_t> gpsSegScratch_;
 
     GLint locPostSceneTex_ = -1;
     GLint locSkyRight_ = -1, locSkyUp_ = -1, locSkyFwd_ = -1;
@@ -571,6 +579,9 @@ private:
     void handleTouchUp(int32_t pointerId, float x, float y);
     bool handleSettingsPanelTouch(float x, float y);
     void renderSettingsModalOverlay();
+    void renderCockpitCabinOverlay();
+    void renderHudSpeedTachCluster();
+    void renderHudGpsMiniMap();
     void renderNativeSlateHud();
     void enqueueCareerAction(const std::string& action);
     void enqueueCareerSave();

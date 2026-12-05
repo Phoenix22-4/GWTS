@@ -118,10 +118,12 @@ struct CareerHudRects {
     HudRect jobCardBtn[5];
     HudRect jobCloseBtn;
 
-    // 7. Blinkers / Lights / Horn quick Zuuks-Wanda strip
+    // 7. Blinkers / Ignition / Wiper / Lights / Horn quick Zuuks-Wanda cockpit strip
     HudRect blinkerLeftBtn;
     HudRect hazardBtn;
     HudRect blinkerRightBtn;
+    HudRect engineStartBtn;
+    HudRect wiperQuickBtn;
     HudRect lightsQuickBtn;
     HudRect hornBtn;
 };
@@ -201,13 +203,15 @@ public:
     std::string toSaveJson(double wx, double wy, double wz, double yawDeg,
                            int32_t activeCls, int32_t steerMode,
                            bool pedalSwap, bool invertY, double steerSens,
-                           int32_t fpsMode, int32_t camPass, int32_t weatherPreset) const;
+                           int32_t fpsMode, int32_t camPass, int32_t weatherPreset,
+                           int32_t transMode = 0) const;
 
     bool applySaveJson(const std::string& json,
                        double& outWx, double& outWy, double& outWz, double& outYawDeg,
                        int32_t& outActiveCls, int32_t& outSteerMode,
                        bool& outPedalSwap, bool& outInvertY, double& outSteerSens,
-                       int32_t& outFpsMode, int32_t& outCamPass, int32_t& outWeatherPreset);
+                       int32_t& outFpsMode, int32_t& outCamPass, int32_t& outWeatherPreset,
+                       int32_t* outTransMode = nullptr);
 
     void updateProximityAndDeliveries(double playerX, double playerZ, double speedMps, double dtSec);
     void generateOffers();
@@ -220,7 +224,9 @@ public:
     void renderCareerOverlay(NativeSlateBatcher& batcher, const SlateHudLayout& base,
                              const CareerHudRects& rects, double simTimeSec,
                              double playerX, double playerZ, float playerYawRad,
-                             FleetVehicleClass activeClass, bool headlightsOn, bool highBeamOn) const;
+                             FleetVehicleClass activeClass, bool headlightsOn, bool highBeamOn,
+                             bool engineIgnitionOn = true, bool engineCranking = false,
+                             int32_t wiperModeInt = 0) const;
 
 private:
     std::vector<ShowroomVehicleItem> catalog_;

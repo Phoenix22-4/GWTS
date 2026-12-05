@@ -63,6 +63,14 @@ public:
     static PowertrainProfile getProfile(PowertrainClass klass);
     static double sampleEngineTorqueNm(const PowertrainProfile& prof, double rpm, double turboBoost01);
 
+    // Transmission rules:
+    //  - Truck/Lorry & Bus: REAL_AUTO, SEQUENTIAL, MANUAL_12_SPLITTER
+    //  - Car, Van/Minivan, Moto: all 4 modes including SIMPLE_AUTO
+    static bool isTransmissionAllowed(PowertrainClass klass, TransmissionMode mode);
+    static TransmissionMode sanitizeModeForClass(PowertrainClass klass, TransmissionMode mode);
+    static TransmissionMode cycleModeForClass(PowertrainClass klass, TransmissionMode current);
+    static const char* modeShortLabel(TransmissionMode mode);
+
     // Requests P/R/N/D switch enforcing |speedMps| < 1.2 m/s interlock for D <-> R transitions.
     static bool requestSelector(PowertrainState& state, GearSelector target, double vehicleSpeedMps);
     static void shiftUp(PowertrainState& state, const PowertrainProfile& prof);

@@ -341,6 +341,7 @@ public:
     void build(const ContinentalTerrainWorld& world);
     bool sampleRoadAt(double x, double z, RoadSample& out, bool surfaceRoadsOnly = false) const;
     bool findNearestRoadInfo(double x, double z, RoadContextInfo& out, double maxRadiusM = 65.0) const;
+    void querySegmentsInRadius(double x, double z, double radiusM, std::vector<int32_t>& outIndices) const;
     bool sampleJunctionAt(double x, double z, double& outY, double& outRadius) const;
     const RoadJunction* findNearestJunction(double x, double z, double maxDistM = 25.0) const;
     double applyRoadbedCarving(double x, double z, double terrainY, RoadSample& scratch) const;

@@ -72,6 +72,37 @@ double PowertrainSystem::sampleEngineTorqueNm(const PowertrainProfile& prof, dou
     return prof.peakTorqueNm * normCurve * boostMul;
 }
 
+bool PowertrainSystem::isTransmissionAllowed(PowertrainClass klass, TransmissionMode mode) {
+    if (klass == PowertrainClass::SCANIA_V8_730HP || klass == PowertrainClass::BUS_360HP) {
+        return mode != TransmissionMode::SIMPLE_AUTO;
+    }
+    return true;
+}
+
+TransmissionMode PowertrainSystem::sanitizeModeForClass(PowertrainClass klass, TransmissionMode mode) {
+    if (isTransmissionAllowed(klass, mode)) return mode;
+    return TransmissionMode::REAL_AUTO;
+}
+
+TransmissionMode PowertrainSystem::cycleModeForClass(PowertrainClass klass, TransmissionMode current) {
+    int idx = static_cast<int>(sanitizeModeForClass(klass, current));
+    for (int step = 1; step <= 4; ++step) {
+        const TransmissionMode cand = static_cast<TransmissionMode>((idx + step) % 4);
+        if (isTransmissionAllowed(klass, cand)) return cand;
+    }
+    return TransmissionMode::REAL_AUTO;
+}
+
+const char* PowertrainSystem::modeShortLabel(TransmissionMode mode) {
+    switch (mode) {
+        case TransmissionMode::REAL_AUTO:          return "R-AUTO";
+        case TransmissionMode::SIMPLE_AUTO:        return "AUTO";
+        case TransmissionMode::SEQUENTIAL:         return "SEQ";
+        case TransmissionMode::MANUAL_12_SPLITTER: return "MANUAL";
+    }
+    return "R-AUTO";
+}
+
 bool PowertrainSystem::requestSelector(PowertrainState& state, GearSelector target, double vehicleSpeedMps) {
     state.reverseInterlockBlocked = false;
     if ((state.selector == GearSelector::DRIVE && target == GearSelector::REVERSE) ||
@@ -105,6 +136,7 @@ void PowertrainSystem::update(const PowertrainProfile& prof,
                               double avgDrivenWheelOmega,
                               double vehicleSpeedMps,
                               double dtSec) {
+    state.mode = sanitizeModeForClass(prof.klass, state.mode);
     const double thr = std::clamp(throttle01, 0.0, 1.0);
     state.shiftCooldownSec = std::max(0.0, state.shiftCooldownSec - dtSec);
 
@@ -129,30 +161,63 @@ void PowertrainSystem::update(const PowertrainProfile& prof,
 
     // Wheel-coupled engine RPM & smooth clutch launch blend
     const double wheelSideRpm = std::abs(avgDrivenWheelOmega * totalRatio) * (60.0 / 6.283185307179586);
-    const double launchBlend = std::clamp(std::abs(vehicleSpeedMps) / 4.0, 0.18, 1.0);
-    state.clutchEngagement = (thr > 0.02 || std::abs(vehicleSpeedMps) > 2.5) ? launchBlend : 0.35;
+    const double launchBlend = std::clamp(std::abs(vehicleSpeedMps) / 4.0, 0.20, 1.0);
+    if (state.mode == TransmissionMode::MANUAL_12_SPLITTER && thr < 0.04 && wheelSideRpm < prof.idleRpm * 0.72) {
+        // Auto-clutch slip near idle so manual gearbox stays in user-selected gear without stalling
+        state.clutchEngagement = 0.12;
+    } else {
+        state.clutchEngagement = (thr > 0.02 || std::abs(vehicleSpeedMps) > 2.5) ? launchBlend : 0.35;
+    }
 
-    const double targetRpm = std::max(prof.idleRpm + thr * 380.0, wheelSideRpm);
-    state.engineRpm += (std::clamp(targetRpm, prof.idleRpm, prof.redlineRpm) - state.engineRpm) * std::min(1.0, dtSec * 8.0);
+    const double targetRpm = std::max(prof.idleRpm + thr * 420.0, wheelSideRpm);
+    state.engineRpm += (std::clamp(targetRpm, prof.idleRpm, prof.redlineRpm) - state.engineRpm) * std::min(1.0, dtSec * 8.5);
 
-    // Automatic shifting when in REAL_AUTO or SIMPLE_AUTO
-    if ((state.mode == TransmissionMode::REAL_AUTO || state.mode == TransmissionMode::SIMPLE_AUTO) &&
-        state.selector == GearSelector::DRIVE && state.shiftCooldownSec <= 0.0) {
-        if (state.engineRpm > prof.upshiftRpm && state.currentGear < prof.forwardGearCount) {
-            state.currentGear++;
-            state.shiftCooldownSec = 0.42;
-        } else if (state.engineRpm < prof.downshiftRpm && state.currentGear > 1 && thr > 0.25) {
-            state.currentGear--;
-            state.shiftCooldownSec = 0.38;
-        } else if (wheelSideRpm < prof.idleRpm * 0.95 && state.currentGear > 1 && thr < 0.1) {
-            state.currentGear--;
-            state.shiftCooldownSec = 0.30;
+    if (state.selector == GearSelector::DRIVE && state.shiftCooldownSec <= 0.0) {
+        if (state.mode == TransmissionMode::REAL_AUTO) {
+            // Load-aware real automatic truck/bus/car transmission (supports 12-speed skip-shifting under light load)
+            const double dynUpshift = prof.upshiftRpm * (0.86 + 0.16 * thr);
+            const double dynDownshift = prof.downshiftRpm * (0.94 + 0.14 * thr);
+            if (state.engineRpm > dynUpshift && state.currentGear < prof.forwardGearCount) {
+                const int32_t step = (prof.forwardGearCount >= 10 && thr < 0.46 && state.currentGear <= prof.forwardGearCount - 3) ? 2 : 1;
+                state.currentGear = std::min(prof.forwardGearCount, state.currentGear + step);
+                state.shiftCooldownSec = 0.44;
+            } else if (state.engineRpm < dynDownshift && state.currentGear > 1 && thr > 0.25) {
+                state.currentGear--;
+                state.shiftCooldownSec = 0.38;
+            } else if (wheelSideRpm < prof.idleRpm * 0.95 && state.currentGear > 1 && thr < 0.10) {
+                state.currentGear--;
+                state.shiftCooldownSec = 0.30;
+            }
+        } else if (state.mode == TransmissionMode::SIMPLE_AUTO) {
+            if (state.engineRpm > prof.upshiftRpm && state.currentGear < prof.forwardGearCount) {
+                state.currentGear++;
+                state.shiftCooldownSec = 0.35;
+            } else if (state.engineRpm < prof.downshiftRpm && state.currentGear > 1 && thr > 0.22) {
+                state.currentGear--;
+                state.shiftCooldownSec = 0.32;
+            } else if (wheelSideRpm < prof.idleRpm * 0.95 && state.currentGear > 1 && thr < 0.10) {
+                state.currentGear--;
+                state.shiftCooldownSec = 0.28;
+            }
+        } else if (state.mode == TransmissionMode::SEQUENTIAL) {
+            // Sequential: never auto-upshifts; only protects from low-speed coasting stall
+            if (wheelSideRpm < prof.idleRpm * 0.78 && state.currentGear > 1 && thr < 0.12) {
+                state.currentGear--;
+                state.shiftCooldownSec = 0.35;
+            }
         }
+        // MANUAL_12_SPLITTER: strictly manual +/- via driver input
     }
 
     const double engTq = sampleEngineTorqueNm(prof, state.engineRpm, state.turboBoostBar / 1.8);
+    // Realistic automatic idle-creep when off-throttle below ~2 m/s (disabled in Manual/Sequential)
+    double effThr = thr;
+    if ((state.mode == TransmissionMode::REAL_AUTO || state.mode == TransmissionMode::SIMPLE_AUTO) &&
+        effThr < 0.01 && std::abs(vehicleSpeedMps) < 2.2) {
+        effThr = 0.10;
+    }
     // Apply driveline mechanical efficiency (88%)
-    state.wheelDriveTorqueNm = engTq * thr * totalRatio * state.clutchEngagement * 0.88;
+    state.wheelDriveTorqueNm = engTq * effThr * totalRatio * state.clutchEngagement * 0.88;
     // Closed-throttle engine compression braking torque
     state.engineBrakeTorqueNm = (thr < 0.03)
         ? prof.peakTorqueNm * prof.engineBrakeFactor * std::abs(totalRatio) * ((state.engineRpm - prof.idleRpm) / std::max(1.0, prof.redlineRpm - prof.idleRpm))

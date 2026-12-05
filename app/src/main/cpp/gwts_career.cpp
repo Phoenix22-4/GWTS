@@ -305,8 +305,9 @@ void GwtsCareerSystem::resetProgress() {
 std::string GwtsCareerSystem::toSaveJson(double wx, double wy, double wz, double yawDeg,
                                          int32_t activeCls, int32_t steerMode,
                                          bool pedalSwap, bool invertY, double steerSens,
-                                         int32_t fpsMode, int32_t camPass, int32_t weatherPreset) const {
-    char buf[1600];
+                                         int32_t fpsMode, int32_t camPass, int32_t weatherPreset,
+                                         int32_t transMode) const {
+    char buf[1664];
     const auto& city = currentCity();
     std::snprintf(buf, sizeof(buf),
         "{\"companyFounded\":%s,"
@@ -333,7 +334,8 @@ std::string GwtsCareerSystem::toSaveJson(double wx, double wy, double wz, double
         "\"steeringSensitivity\":%.3f,"
         "\"targetFpsMode\":%d,"
         "\"cameraPassMode\":%d,"
-        "\"weatherPreset\":%d}",
+        "\"weatherPreset\":%d,"
+        "\"transMode\":%d}",
         companyFounded ? "true" : "false",
         jsonEscape(driverName).c_str(),
         driverAge,
@@ -355,7 +357,8 @@ std::string GwtsCareerSystem::toSaveJson(double wx, double wy, double wz, double
         steerSens,
         fpsMode,
         camPass,
-        weatherPreset
+        weatherPreset,
+        transMode
     );
     return std::string(buf);
 }
@@ -364,7 +367,8 @@ bool GwtsCareerSystem::applySaveJson(const std::string& json,
                                      double& outWx, double& outWy, double& outWz, double& outYawDeg,
                                      int32_t& outActiveCls, int32_t& outSteerMode,
                                      bool& outPedalSwap, bool& outInvertY, double& outSteerSens,
-                                     int32_t& outFpsMode, int32_t& outCamPass, int32_t& outWeatherPreset) {
+                                     int32_t& outFpsMode, int32_t& outCamPass, int32_t& outWeatherPreset,
+                                     int32_t* outTransMode) {
     if (json.empty()) return false;
     bool founded = false;
     std::string strVal;
@@ -405,6 +409,9 @@ bool GwtsCareerSystem::applySaveJson(const std::string& json,
     if (extractJsonNumber(json, "targetFpsMode", numVal)) outFpsMode = std::clamp(static_cast<int32_t>(std::llround(numVal)), 0, 2);
     if (extractJsonNumber(json, "cameraPassMode", numVal)) outCamPass = std::clamp(static_cast<int32_t>(std::llround(numVal)), 0, 2);
     if (extractJsonNumber(json, "weatherPreset", numVal)) outWeatherPreset = std::clamp(static_cast<int32_t>(std::llround(numVal)), 0, 5);
+    if (outTransMode && extractJsonNumber(json, "transMode", numVal)) {
+        *outTransMode = std::clamp(static_cast<int32_t>(std::llround(numVal)), 0, 3);
+    }
 
     hasSavedCareer = true;
     return true;
@@ -725,15 +732,20 @@ CareerHudRects GwtsCareerSystem::computeLayout(const SlateHudLayout& base) {
         dp(108.0f), base.fleetSwitchBtn.h
     };
 
-    const float cBtnW = dp(38.0f), cBtnH = dp(32.0f), cGap = dp(5.0f);
-    const float totalStripW = cBtnW * 5.0f + cGap * 4.0f;
-    const float stripX = mL + (usableW - totalStripW) * 0.5f;
-    const float stripY = mB - cBtnH - dp(8.0f);
+    const float cGap = dp(2.5f);
+    const float maxStripSpan = std::max(dp(180.0f), base.gaugeClusterRect.w);
+    const float cBtnW = std::clamp((maxStripSpan - cGap * 6.0f) / 7.0f, dp(22.0f), dp(36.0f));
+    const float cBtnH = dp(30.0f);
+    const float totalStripW = cBtnW * 7.0f + cGap * 6.0f;
+    const float stripX = base.gaugeClusterRect.cx() - totalStripW * 0.5f;
+    const float stripY = base.gaugeClusterRect.y + base.gaugeClusterRect.h + dp(4.0f);
     r.blinkerLeftBtn  = {stripX + (cBtnW + cGap) * 0.0f, stripY, cBtnW, cBtnH};
     r.hazardBtn       = {stripX + (cBtnW + cGap) * 1.0f, stripY, cBtnW, cBtnH};
     r.blinkerRightBtn = {stripX + (cBtnW + cGap) * 2.0f, stripY, cBtnW, cBtnH};
-    r.lightsQuickBtn  = {stripX + (cBtnW + cGap) * 3.0f, stripY, cBtnW, cBtnH};
-    r.hornBtn         = {stripX + (cBtnW + cGap) * 4.0f, stripY, cBtnW, cBtnH};
+    r.engineStartBtn  = {stripX + (cBtnW + cGap) * 3.0f, stripY, cBtnW, cBtnH};
+    r.wiperQuickBtn   = {stripX + (cBtnW + cGap) * 4.0f, stripY, cBtnW, cBtnH};
+    r.lightsQuickBtn  = {stripX + (cBtnW + cGap) * 5.0f, stripY, cBtnW, cBtnH};
+    r.hornBtn         = {stripX + (cBtnW + cGap) * 6.0f, stripY, cBtnW, cBtnH};
 
     const float jbW = std::min(dp(500.0f), usableW - dp(24.0f));
     const float jbH = std::min(dp(300.0f), usableH - dp(24.0f));
@@ -757,7 +769,9 @@ CareerHudRects GwtsCareerSystem::computeLayout(const SlateHudLayout& base) {
 void GwtsCareerSystem::renderCareerOverlay(NativeSlateBatcher& batcher, const SlateHudLayout& base,
                                            const CareerHudRects& rects, double simTimeSec,
                                            double playerX, double playerZ, float playerYawRad,
-                                           FleetVehicleClass activeClass, bool headlightsOn, bool highBeamOn) const {
+                                           FleetVehicleClass activeClass, bool headlightsOn, bool highBeamOn,
+                                           bool engineIgnitionOn, bool engineCranking,
+                                           int32_t wiperModeInt) const {
     const float s = base.scale;
     auto dp = [s](float v) { return v * s; };
     const float titleH = dp(16.5f);
@@ -1097,6 +1111,32 @@ void GwtsCareerSystem::renderCareerOverlay(NativeSlateBatcher& batcher, const Sl
         const HudRect& cv = rects.europeMapCanvas;
         drawEuropeBackdrop(batcher, cv, s);
 
+        // Active GPS route guidance line from player live coordinate to target city / Freight Job destination
+        {
+            const float pxNorm = std::clamp(0.55f + static_cast<float>(playerX / 48000.0), 0.06f, 0.94f);
+            const float pzNorm = std::clamp(0.46f + static_cast<float>(playerZ / 52000.0), 0.10f, 0.90f);
+            const float startX = cv.x + cv.w * pxNorm;
+            const float startY = cv.y + cv.h * pzNorm;
+
+            const auto& citiesAll = europeCities();
+            const double navTargetX = hasActiveJob
+                ? activeJob.destX
+                : citiesAll[std::clamp(selectedMapCityIndex, 0, kEuropeCityCount - 1)].worldX;
+            const double navTargetZ = hasActiveJob
+                ? activeJob.destZ
+                : citiesAll[std::clamp(selectedMapCityIndex, 0, kEuropeCityCount - 1)].worldZ;
+            const float dstNormX = std::clamp(0.55f + static_cast<float>(navTargetX / 48000.0), 0.06f, 0.94f);
+            const float dstNormY = std::clamp(0.46f + static_cast<float>(navTargetZ / 52000.0), 0.10f, 0.90f);
+            const float endX = cv.x + cv.w * dstNormX;
+            const float endY = cv.y + cv.h * dstNormY;
+
+            const float midX = (startX + endX) * 0.5f + (endY - startY) * 0.08f;
+            const float midY = (startY + endY) * 0.5f - (endX - startX) * 0.08f;
+            batcher.addLine(startX, startY, midX, midY, dp(3.0f), 0.16f, 0.94f, 0.96f, 0.92f);
+            batcher.addLine(midX, midY, endX, endY, dp(3.0f), 0.16f, 0.94f, 0.96f, 0.92f);
+            batcher.addCircle(endX, endY, dp(9.0f), 0.16f, 0.96f, 0.62f, 0.92f, dp(6.0f));
+        }
+
         static constexpr float kMapLabelDx[kEuropeCityCount] = {
             0.0f, 0.0f, 0.0f, -18.0f, -14.0f, 0.0f, 14.0f, 12.0f, 0.0f, 0.0f, -6.0f
         };
@@ -1208,16 +1248,36 @@ void GwtsCareerSystem::renderCareerOverlay(NativeSlateBatcher& batcher, const Sl
         batcher.addText(rects.blinkerLeftBtn.x, rects.blinkerLeftBtn.y + dp(9.0f), smallH, "<", 0.98f, 0.98f, 1.0f, 1.0f, true, rects.blinkerLeftBtn.w);
 
         batcher.addEtsCard(rects.hazardBtn.x, rects.hazardBtn.y, rects.hazardBtn.w, rects.hazardBtn.h, dp(7.0f), hazardOn && blinkPhase, 0.96f, 0.24f, 0.20f);
-        batcher.addText(rects.hazardBtn.x, rects.hazardBtn.y + dp(9.0f), microH, "HAZ", 0.98f, 0.92f, 0.92f, 1.0f, true, rects.hazardBtn.w);
+        batcher.addText(rects.hazardBtn.x, rects.hazardBtn.y + dp(9.0f), microH * 0.85f, "HAZ", 0.98f, 0.92f, 0.92f, 1.0f, true, rects.hazardBtn.w);
 
         batcher.addEtsCard(rects.blinkerRightBtn.x, rects.blinkerRightBtn.y, rects.blinkerRightBtn.w, rects.blinkerRightBtn.h, dp(7.0f), rLit, 0.98f, 0.68f, 0.12f);
         batcher.addText(rects.blinkerRightBtn.x, rects.blinkerRightBtn.y + dp(9.0f), smallH, ">", 0.98f, 0.98f, 1.0f, 1.0f, true, rects.blinkerRightBtn.w);
 
+        // Ignition / Engine Start Switch (ENG)
+        {
+            const float er = engineCranking ? 0.98f : (engineIgnitionOn ? 0.22f : 0.78f);
+            const float eg = engineCranking ? 0.72f : (engineIgnitionOn ? 0.88f : 0.24f);
+            const float eb = engineCranking ? 0.16f : (engineIgnitionOn ? 0.46f : 0.22f);
+            batcher.addEtsCard(rects.engineStartBtn.x, rects.engineStartBtn.y, rects.engineStartBtn.w, rects.engineStartBtn.h,
+                               dp(7.0f), engineIgnitionOn || engineCranking, er, eg, eb);
+            const char* engTxt = engineCranking ? "CRK" : (engineIgnitionOn ? "ENG" : "OFF");
+            batcher.addText(rects.engineStartBtn.x, rects.engineStartBtn.y + dp(9.0f), microH * 0.85f, engTxt, 0.98f, 0.99f, 1.0f, 1.0f, true, rects.engineStartBtn.w);
+        }
+
+        // Windshield Wiper Quick Switch (WIP)
+        {
+            static const char* kWipTxt[4] = {"WIP", "INT", "W1", "W2"};
+            const int wm = std::clamp(wiperModeInt, 0, 3);
+            batcher.addEtsCard(rects.wiperQuickBtn.x, rects.wiperQuickBtn.y, rects.wiperQuickBtn.w, rects.wiperQuickBtn.h,
+                               dp(7.0f), wm > 0, 0.24f, 0.76f, 0.96f);
+            batcher.addText(rects.wiperQuickBtn.x, rects.wiperQuickBtn.y + dp(9.0f), microH * 0.85f, kWipTxt[wm], 0.98f, 0.98f, 1.0f, 1.0f, true, rects.wiperQuickBtn.w);
+        }
+
         batcher.addEtsCard(rects.lightsQuickBtn.x, rects.lightsQuickBtn.y, rects.lightsQuickBtn.w, rects.lightsQuickBtn.h, dp(7.0f), headlightsOn, highBeamOn ? 0.28f : 0.92f, highBeamOn ? 0.64f : 0.84f, highBeamOn ? 1.0f : 0.24f);
-        batcher.addText(rects.lightsQuickBtn.x, rects.lightsQuickBtn.y + dp(9.0f), microH, highBeamOn ? "HI" : (headlightsOn ? "LO" : "OFF"), 0.98f, 0.98f, 1.0f, 1.0f, true, rects.lightsQuickBtn.w);
+        batcher.addText(rects.lightsQuickBtn.x, rects.lightsQuickBtn.y + dp(9.0f), microH * 0.85f, highBeamOn ? "HI" : (headlightsOn ? "LO" : "LT"), 0.98f, 0.98f, 1.0f, 1.0f, true, rects.lightsQuickBtn.w);
 
         batcher.addEtsCard(rects.hornBtn.x, rects.hornBtn.y, rects.hornBtn.w, rects.hornBtn.h, dp(7.0f), hornHeld, 0.24f, 0.72f, 0.98f);
-        batcher.addText(rects.hornBtn.x, rects.hornBtn.y + dp(9.0f), microH, "HRN", 0.98f, 0.98f, 1.0f, 1.0f, true, rects.hornBtn.w);
+        batcher.addText(rects.hornBtn.x, rects.hornBtn.y + dp(9.0f), microH * 0.85f, "HRN", 0.98f, 0.98f, 1.0f, 1.0f, true, rects.hornBtn.w);
     }
 
     if (screenMode == CareerScreenMode::PICKUP_JOB_BOARD) {

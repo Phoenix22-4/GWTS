@@ -250,6 +250,65 @@ SlateHudLayout SlateHudLayout::compute(float viewportW, float viewportH, float d
     const float towH = dp(48.0f);
     l.towRecoveryBtn = {mL + (usableW - towW) * 0.5f, l.compassTape.y + l.compassTape.h + dp(14.0f), towW, towH};
 
+    // GPS Mini-Map Navigation Widget (top-right below action bar / beside fleet row, above aux deck)
+    {
+        const float gpsTop = wideTopBar ? (btnRowY + btnH + dp(6.0f)) : (btnRowY + btnH + dp(4.0f));
+        const float gpsW = wideTopBar ? dp(164.0f) : std::min(dp(148.0f), std::max(dp(116.0f), mR - (l.doorToggleBtn.x + l.doorToggleBtn.w + dp(8.0f))));
+        const float maxHBelow = std::max(dp(50.0f), l.parkingBrakeBtn.y - dp(8.0f) - gpsTop);
+        const float gpsH = wideTopBar ? std::min(dp(88.0f), maxHBelow) : std::min(dp(54.0f), maxHBelow);
+        l.gpsMiniMapRect = {mR - gpsW, gpsTop, gpsW, gpsH};
+    }
+
+    // Center Clear Span between Steering & Pedals/Aux for Speedometer+Tachometer Cluster & Transmission Controls
+    {
+        const float steerMaxRight = std::max(l.stickRestX + l.stickOuterRadius,
+                                             std::max(l.steerRightBtn.x + l.steerRightBtn.w,
+                                                      l.tiltCalibBtn.x + l.tiltCalibBtn.w));
+        const float steerMinLeft  = std::min(l.stickRestX - l.stickOuterRadius,
+                                             std::min(l.steerLeftBtn.x, l.tiltCalibBtn.x));
+        const float leftZoneEnd   = !pedalSwapLeftRight ? steerMaxRight : (l.zoomBtn.x + l.zoomBtn.w);
+        const float rightZoneStart = !pedalSwapLeftRight ? std::min(l.zoomBtn.x, l.gearBtn.x) : steerMinLeft;
+        const float centerMinX    = leftZoneEnd + dp(5.0f);
+        const float centerMaxX    = rightZoneStart - dp(5.0f);
+        const float centerAvailW  = centerMaxX - centerMinX;
+
+        if (centerAvailW >= dp(172.0f)) {
+            const float centerMidX = (centerMinX + centerMaxX) * 0.5f;
+            const float gW = std::min(dp(256.0f), centerAvailW);
+            const float gH = (centerAvailW >= dp(220.0f)) ? dp(80.0f) : dp(72.0f);
+            // Cockpit 7-switch strip sits directly below at [mB - dp(32) .. mB - dp(2)]
+            l.gaugeClusterRect = {centerMidX - gW * 0.5f, mB - dp(36.0f) - gH, gW, gH};
+
+            const float tGap = dp(4.0f);
+            const float tModeW = (centerAvailW >= dp(200.0f)) ? dp(70.0f) : dp(62.0f);
+            const float tGearW = (centerAvailW >= dp(200.0f)) ? dp(52.0f) : dp(46.0f);
+            const float tTotalW = tModeW + tGearW * 2.0f + tGap * 2.0f;
+            const float tStartX = centerMidX - tTotalW * 0.5f;
+            const float tRowH = dp(38.0f);
+            const float tRowY = l.gaugeClusterRect.y - dp(4.0f) - tRowH;
+            l.transModeBtn = {tStartX, tRowY, tModeW, tRowH};
+            l.gearDownBtn  = {tStartX + tModeW + tGap, tRowY, tGearW, tRowH};
+            l.gearUpBtn    = {l.gearDownBtn.x + tGearW + tGap, tRowY, tGearW, tRowH};
+        } else {
+            // Portrait / ultra-narrow fallback: stack cleanly above aux deck across full usable width
+            const float gW = std::min(dp(252.0f), usableW - dp(16.0f));
+            const float gH = dp(80.0f);
+            const float stripTopY = mB - dp(192.0f);
+            l.gaugeClusterRect = {mL + (usableW - gW) * 0.5f, stripTopY - dp(4.0f) - gH, gW, gH};
+
+            const float tGap = dp(6.0f);
+            const float tModeW = dp(76.0f);
+            const float tGearW = dp(56.0f);
+            const float tTotalW = tModeW + tGearW * 2.0f + tGap * 2.0f;
+            const float tStartX = mL + (usableW - tTotalW) * 0.5f;
+            const float tRowH = dp(44.0f);
+            const float tRowY = l.gaugeClusterRect.y - dp(6.0f) - tRowH;
+            l.transModeBtn = {tStartX, tRowY, tModeW, tRowH};
+            l.gearDownBtn  = {tStartX + tModeW + tGap, tRowY, tGearW, tRowH};
+            l.gearUpBtn    = {l.gearDownBtn.x + tGearW + tGap, tRowY, tGearW, tRowH};
+        }
+    }
+
     // Profiler card below top-left fleet row
     const float profTop = fleetRowY + dp(54.0f);
     const float profW = std::min(dp(308.0f), usableW);

@@ -1665,6 +1665,26 @@ bool RoadNetwork::findNearestRoadInfo(double x, double z, RoadContextInfo& out, 
     return true;
 }
 
+void RoadNetwork::querySegmentsInRadius(double x, double z, double radiusM, std::vector<int32_t>& outIndices) const {
+    outIndices.clear();
+    if (segments.empty() || buckets_.empty()) return;
+    const double r = std::max(10.0, radiusM);
+    const int minCx = std::clamp(static_cast<int>(((x - r) - kGridMin) / kBucketCellM), 0, kGridCells - 1);
+    const int maxCx = std::clamp(static_cast<int>(((x + r) - kGridMin) / kBucketCellM), 0, kGridCells - 1);
+    const int minCz = std::clamp(static_cast<int>(((z - r) - kGridMin) / kBucketCellM), 0, kGridCells - 1);
+    const int maxCz = std::clamp(static_cast<int>(((z + r) - kGridMin) / kBucketCellM), 0, kGridCells - 1);
+    for (int cz = minCz; cz <= maxCz; ++cz) {
+        for (int cx = minCx; cx <= maxCx; ++cx) {
+            const auto& ids = buckets_[cz * kGridCells + cx];
+            outIndices.insert(outIndices.end(), ids.begin(), ids.end());
+        }
+    }
+    if (outIndices.size() > 1) {
+        std::sort(outIndices.begin(), outIndices.end());
+        outIndices.erase(std::unique(outIndices.begin(), outIndices.end()), outIndices.end());
+    }
+}
+
 double RoadNetwork::applyRoadbedCarving(double x, double z, double terrainY, RoadSample& scratch) const {
     if (!sampleRoadAt(x, z, scratch, true)) return terrainY;
     if (!scratch.inCarveZone) return terrainY;

@@ -118,11 +118,16 @@ struct SlateHudLayout {
     HudRect accelPedalBtn;
     HudRect brakePedalBtn;
     HudRect gearBtn;
+    HudRect transModeBtn;
+    HudRect gearUpBtn;
+    HudRect gearDownBtn;
     HudRect parkingBrakeBtn;
     HudRect retarderBtn;
     HudRect auxContextBtn1;
     HudRect zoomBtn;
     HudRect towRecoveryBtn;
+    HudRect gaugeClusterRect;
+    HudRect gpsMiniMapRect;
 
     static SlateHudLayout compute(float viewportW, float viewportH, float density,
                                   float insetL, float insetT, float insetR, float insetB,

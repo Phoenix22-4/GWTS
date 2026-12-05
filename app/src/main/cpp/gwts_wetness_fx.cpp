@@ -69,16 +69,31 @@ void WetnessAndWiperSystem::update(double dtSec, float rainIntensity, float wetn
     puddleStrength_ = std::clamp(wetness, 0.0f, 1.0f);
     ripplePhase_ = static_cast<float>(std::fmod(ripplePhase_ + dtSec * (0.4 + rainIntensity * 1.4), 100.0));
 
-    if (wiperMode_ == WiperMode::OFF || (rainIntensity < 0.02f && wiperMode_ == WiperMode::INTERMITTENT)) {
-        wiperAngleRad_ = 0.08f;
+    if (wiperMode_ == WiperMode::OFF) {
+        wiperAngleRad_ += (0.08f - wiperAngleRad_) * std::min(1.0f, static_cast<float>(dtSec) * 6.0f);
         wiperClearBand_ = std::max(0.0f, wiperClearBand_ - static_cast<float>(dtSec) * 0.5f);
         return;
     }
 
-    const double speedHz = (wiperMode_ == WiperMode::FAST) ? 1.35 : 0.45;
+    if (wiperMode_ == WiperMode::INTERMITTENT) {
+        // Periodic sweep every 2.8s (active sweep during first 38% of cycle, rests smoothly between sweeps)
+        wiperClock_ += std::max(0.0, dtSec) * (1.0 / 2.8);
+        const double frac = std::fmod(wiperClock_, 1.0);
+        if (frac < 0.38) {
+            const float sweep = static_cast<float>(0.5 - 0.5 * std::cos((frac / 0.38) * 2.0 * kPi));
+            wiperAngleRad_ = 0.08f + sweep * 1.55f;
+            wiperClearBand_ = 1.0f;
+        } else {
+            wiperAngleRad_ = 0.08f;
+            wiperClearBand_ = std::max(0.0f, wiperClearBand_ - static_cast<float>(dtSec) * 0.35f);
+        }
+        return;
+    }
+
+    const double speedHz = (wiperMode_ == WiperMode::FAST) ? 1.35 : 0.65;
     wiperClock_ += std::max(0.0, dtSec) * speedHz;
     const double frac = std::fmod(wiperClock_, 1.0);
-    // Smooth 0.08 .. 1.65 rad sweep
+    // Smooth 0.08 .. 1.63 rad sweep
     const float sweep = static_cast<float>(0.5 - 0.5 * std::cos(frac * 2.0 * kPi));
     wiperAngleRad_ = 0.08f + sweep * 1.55f;
     wiperClearBand_ = 1.0f;

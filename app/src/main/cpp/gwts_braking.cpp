@@ -63,14 +63,11 @@ double BrakingSystem::computeWheelOpposingTorqueNm(BrakeSystemState& state,
         ? wState.wheelOmegaRadS
         : (vehicleSpeedMps / std::max(0.2, spec.radiusM));
 
-    if (std::abs(effectiveOmega) <= 0.005) {
-        // Static hold magnitude applied strictly up to zero-velocity rest
-        state.appliedBrakeForceTotalN += torqueCapNm / std::max(0.2, spec.radiusM);
-        return -std::clamp(effectiveOmega * 2000.0, -torqueCapNm, torqueCapNm);
-    }
-
-    // Torque strictly opposes effectiveOmega direction
-    const double signedOppTorque = (effectiveOmega > 0.0) ? -torqueCapNm : torqueCapNm;
+    // Smooth proportional damping band near 0 rad/s eliminates frame-to-frame sign chatter
+    // while strictly opposing rotation down to zero velocity rest.
+    constexpr double kSmoothBandRadS = 0.85;
+    const double dirFactor = std::clamp(-effectiveOmega / kSmoothBandRadS, -1.0, 1.0);
+    const double signedOppTorque = torqueCapNm * dirFactor;
     state.appliedBrakeForceTotalN += torqueCapNm / std::max(0.2, spec.radiusM);
     return signedOppTorque;
 }

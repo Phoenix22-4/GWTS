@@ -14,6 +14,8 @@
 #include "gwts_world.hpp"
 #include "gwts_suspension.hpp"
 #include "gwts_buoyancy.hpp"
+#include "gwts_powertrain.hpp"
+#include "gwts_wetness_fx.hpp"
 
 #include <cassert>
 #include <cmath>
@@ -530,11 +532,12 @@ void testInputMapperAndSlateHudLayout() {
     for (int i = 0; i < 30; ++i) out = mapper.update(raw, 1.0 / 60.0);
     assert(out.steerNormalized > 0.4);
 
-    // 3. SlateHudLayout minimum 48dp / 56dp sizing + zero overlapping rects on 2400x1080 & 1280x720 across modes & swap
+    // 3. SlateHudLayout minimum sizing + zero overlapping rects on 2400x1080, 1280x720 & portrait 1080x2400 across modes & swap
     struct ResolutionSpec { float w, h, density; };
-    const ResolutionSpec resolutions[2] = {
+    const ResolutionSpec resolutions[3] = {
         {2400.0f, 1080.0f, 2.75f},
-        {1280.0f,  720.0f, 2.00f}
+        {1280.0f,  720.0f, 2.00f},
+        {1080.0f, 2400.0f, 2.75f}
     };
     const SteeringInputMode steerModes[3] = {
         SteeringInputMode::TILT,
@@ -547,8 +550,8 @@ void testInputMapperAndSlateHudLayout() {
             for (int swapInt = 0; swapInt < 2; ++swapInt) {
                 const bool swap = (swapInt == 1);
                 const SlateHudLayout l = SlateHudLayout::compute(res.w, res.h, res.density, 40.0f, 16.0f, 20.0f, 16.0f, sm, swap);
+                const CareerHudRects cr = GwtsCareerSystem::computeLayout(l);
 
-                const float min48 = 46.0f * l.scale; // allow ~46dp top icon width at 48dp height
                 const float min56 = 56.0f * l.scale;
                 assert(l.accelPedalBtn.w >= min56 && l.accelPedalBtn.h >= min56);
                 assert(l.brakePedalBtn.w >= min56 && l.brakePedalBtn.h >= min56);
@@ -556,7 +559,10 @@ void testInputMapperAndSlateHudLayout() {
                 assert(l.fleetSwitchBtn.h >= 48.0f * l.scale - 0.1f);
                 assert(l.enterExitBtn.h >= 48.0f * l.scale - 0.1f);
                 assert(l.doorToggleBtn.h >= 48.0f * l.scale - 0.1f);
-                (void)min48;
+                assert(l.gaugeClusterRect.w >= 140.0f * l.scale && l.gaugeClusterRect.h >= 60.0f * l.scale);
+                assert(l.gpsMiniMapRect.w >= 100.0f * l.scale && l.gpsMiniMapRect.h >= 48.0f * l.scale);
+                assert(l.transModeBtn.w >= 48.0f * l.scale && l.gearDownBtn.w >= 40.0f * l.scale && l.gearUpBtn.w >= 40.0f * l.scale);
+                assert(cr.engineStartBtn.w >= 20.0f * l.scale && cr.wiperQuickBtn.w >= 20.0f * l.scale);
 
                 // Swap checks: by default accel/brake are on right half; swapped moves them to left half
                 if (!swap) {
@@ -567,11 +573,15 @@ void testInputMapperAndSlateHudLayout() {
                     assert(l.brakePedalBtn.cx() < res.w * 0.5f);
                 }
 
-                // Collect all visible non-modal gameplay HUD buttons and verify zero pairwise overlaps
+                // Collect all visible non-modal gameplay HUD buttons/widgets and verify zero pairwise overlaps
                 std::vector<HudRect> activeRects = {
                     l.topLeftBadge, l.compassTape,
                     l.pauseBtn, l.fpsBtn, l.camBtn, l.settingsBtn, l.envBtn, l.statsBtn, l.mapBtn,
-                    l.fleetSwitchBtn, l.enterExitBtn, l.doorToggleBtn,
+                    l.fleetSwitchBtn, l.enterExitBtn, l.doorToggleBtn, cr.showroomQuickBtn,
+                    l.gpsMiniMapRect,
+                    l.transModeBtn, l.gearDownBtn, l.gearUpBtn, l.gaugeClusterRect,
+                    cr.blinkerLeftBtn, cr.hazardBtn, cr.blinkerRightBtn,
+                    cr.engineStartBtn, cr.wiperQuickBtn, cr.lightsQuickBtn, cr.hornBtn,
                     l.accelPedalBtn, l.brakePedalBtn, l.gearBtn,
                     l.parkingBrakeBtn, l.retarderBtn, l.auxContextBtn1, l.zoomBtn
                 };
@@ -631,7 +641,6 @@ void testInputMapperAndSlateHudLayout() {
                 }
 
                 // Career HUD Home Hub, 29-key QWERTY, showroomQuickBtn non-overlap & Europe Map rects
-                const CareerHudRects cr = GwtsCareerSystem::computeLayout(l);
                 assert(cr.homeHubGoogleBtn.w > 40.0f && cr.homeHubGoogleBtn.h >= 24.0f);
                 assert(cr.homeHubDriveBtn.w > 40.0f && cr.homeHubDriveBtn.h >= 30.0f);
                 assert(!cr.homeHubGoogleBtn.overlaps(cr.homeHubDriveBtn, 1.0f));
@@ -702,16 +711,17 @@ void testCareerShowroomCloudSaveAndTabbedSettings() {
         5600.25, 42.50, -1800.75, 135.5,
         static_cast<int32_t>(FleetVehicleClass::SEMI_TRUCK),
         static_cast<int32_t>(SteeringInputMode::TILT),
-        true, true, 1.35, 2, 1, 3
+        true, true, 1.35, 2, 1, 3,
+        static_cast<int32_t>(TransmissionMode::MANUAL_12_SPLITTER)
     );
 
     GwtsCareerSystem restored;
     double wx = 0.0, wy = 0.0, wz = 0.0, yawDeg = 0.0, steerSens = 1.0;
-    int32_t activeCls = -1, steerMode = 0, fpsMode = 0, camPass = 0, weatherPreset = 0;
+    int32_t activeCls = -1, steerMode = 0, fpsMode = 0, camPass = 0, weatherPreset = 0, transModeOut = 0;
     bool pedalSwap = false, invertY = false;
     assert(restored.applySaveJson(savedJson, wx, wy, wz, yawDeg,
                                   activeCls, steerMode, pedalSwap, invertY, steerSens,
-                                  fpsMode, camPass, weatherPreset));
+                                  fpsMode, camPass, weatherPreset, &transModeOut));
 
     assert(restored.companyFounded);
     assert(restored.driverName == "MARCUS VANE");
@@ -734,6 +744,7 @@ void testCareerShowroomCloudSaveAndTabbedSettings() {
     assert(pedalSwap && invertY);
     assert(std::abs(steerSens - 1.35) < 0.01);
     assert(fpsMode == 2 && camPass == 1 && weatherPreset == 3);
+    assert(transModeOut == static_cast<int32_t>(TransmissionMode::MANUAL_12_SPLITTER));
 
     // 3. Facility-tagged job offers generate dynamically for current starting city
     restored.startingCityIndex = 2; // LONDON DOCKS
@@ -811,6 +822,82 @@ void testEuropeanHubSpawnsAndSlopeGrounding() {
     assert(groundedCount >= 4);
 }
 
+// Phase 07/HUD+Controls: Class-gated Transmissions, Dry/Wet Wiper Sweep, and GPS Road Spatial Query
+void testTransmissionsWipersAndGpsQuery() {
+    // 1. Truck & Bus exclude SIMPLE_AUTO; Car, Van & Moto allow all 4 modes
+    assert(!PowertrainSystem::isTransmissionAllowed(PowertrainClass::SCANIA_V8_730HP, TransmissionMode::SIMPLE_AUTO));
+    assert(!PowertrainSystem::isTransmissionAllowed(PowertrainClass::BUS_360HP, TransmissionMode::SIMPLE_AUTO));
+    assert(PowertrainSystem::sanitizeModeForClass(PowertrainClass::SCANIA_V8_730HP, TransmissionMode::SIMPLE_AUTO) == TransmissionMode::REAL_AUTO);
+    assert(PowertrainSystem::sanitizeModeForClass(PowertrainClass::BUS_360HP, TransmissionMode::SIMPLE_AUTO) == TransmissionMode::REAL_AUTO);
+
+    TransmissionMode m = TransmissionMode::REAL_AUTO;
+    m = PowertrainSystem::cycleModeForClass(PowertrainClass::SCANIA_V8_730HP, m);
+    assert(m == TransmissionMode::SEQUENTIAL);
+    m = PowertrainSystem::cycleModeForClass(PowertrainClass::SCANIA_V8_730HP, m);
+    assert(m == TransmissionMode::MANUAL_12_SPLITTER);
+    m = PowertrainSystem::cycleModeForClass(PowertrainClass::SCANIA_V8_730HP, m);
+    assert(m == TransmissionMode::REAL_AUTO);
+
+    for (PowertrainClass pc : {PowertrainClass::SEDAN_TURBO_260HP, PowertrainClass::VAN_DIESEL_150HP, PowertrainClass::MOTO_140HP}) {
+        assert(PowertrainSystem::isTransmissionAllowed(pc, TransmissionMode::SIMPLE_AUTO));
+        assert(PowertrainSystem::cycleModeForClass(pc, TransmissionMode::REAL_AUTO) == TransmissionMode::SIMPLE_AUTO);
+        assert(PowertrainSystem::cycleModeForClass(pc, TransmissionMode::SIMPLE_AUTO) == TransmissionMode::SEQUENTIAL);
+    }
+
+    // 2. MANUAL_12_SPLITTER holds gear under throttle/high RPM without auto-upshift; REAL_AUTO upshifts
+    const PowertrainProfile truckProf = PowertrainSystem::getProfile(PowertrainClass::SCANIA_V8_730HP);
+    PowertrainState manualSt{};
+    manualSt.mode = TransmissionMode::MANUAL_12_SPLITTER;
+    manualSt.selector = GearSelector::DRIVE;
+    manualSt.currentGear = 2;
+    manualSt.engineRpm = 2050.0;
+    for (int i = 0; i < 60; ++i) {
+        PowertrainSystem::update(truckProf, manualSt, 1.0, 26.0, 14.0, 1.0 / 60.0);
+    }
+    assert(manualSt.currentGear == 2);
+    PowertrainSystem::shiftUp(manualSt, truckProf);
+    assert(manualSt.currentGear == 3);
+    PowertrainSystem::shiftDown(manualSt, truckProf);
+    assert(manualSt.currentGear == 2);
+
+    PowertrainState autoSt{};
+    autoSt.mode = TransmissionMode::REAL_AUTO;
+    autoSt.selector = GearSelector::DRIVE;
+    autoSt.currentGear = 2;
+    autoSt.engineRpm = 2050.0;
+    for (int i = 0; i < 60; ++i) {
+        PowertrainSystem::update(truckProf, autoSt, 0.9, 26.0, 14.0, 1.0 / 60.0);
+    }
+    assert(autoSt.currentGear > 2);
+
+    // 3. Dry & wet wiper sweep across OFF -> INTERMITTENT -> SLOW -> FAST
+    WetnessAndWiperSystem wipers;
+    wipers.setWiperMode(WiperMode::SLOW);
+    float minAng = 10.0f, maxAng = -10.0f;
+    for (int i = 0; i < 120; ++i) {
+        wipers.update(1.0 / 60.0, 0.0f, 0.0f); // dry windshield
+        minAng = std::min(minAng, wipers.wiperAngleRad());
+        maxAng = std::max(maxAng, wipers.wiperAngleRad());
+    }
+    assert(minAng < 0.20f && maxAng > 1.45f);
+
+    wipers.setWiperMode(WiperMode::FAST);
+    for (int i = 0; i < 45; ++i) wipers.update(1.0 / 60.0, 0.8f, 0.9f);
+    assert(wipers.wiperAngleRad() >= 0.08f && wipers.wiperAngleRad() <= 1.64f);
+
+    wipers.setWiperMode(WiperMode::OFF);
+    for (int i = 0; i < 120; ++i) wipers.update(1.0 / 60.0, 0.0f, 0.0f);
+    assert(std::abs(wipers.wiperAngleRad() - 0.08f) < 0.02f);
+
+    // 4. Road & Rail network spatial query around Metro HQ
+    ContinentalTerrainWorld world;
+    world.buildNetworks();
+    std::vector<int32_t> nearby;
+    world.roadNetwork.querySegmentsInRadius(GwtsCareerSystem::kHqSpawnX, GwtsCareerSystem::kHqSpawnZ, 480.0, nearby);
+    assert(!nearby.empty());
+    assert(!world.railNetwork.segments.empty());
+}
+
 } // namespace
 
 int main() {
@@ -852,6 +939,9 @@ int main() {
 
     testEuropeanHubSpawnsAndSlopeGrounding();
     std::printf("[PASS] Task 06.06/06.07: 11 dry/paved European city hubs & exact sloped-ramp wheel grounding\n");
+
+    testTransmissionsWipersAndGpsQuery();
+    std::printf("[PASS] Transmissions by vehicle class, dry/wet wipers & GPS road spatial query\n");
 
     std::printf("ALL PHASE 06 MULTI-MODAL FLEET & INPUT TESTS PASSED!\n");
     return 0;

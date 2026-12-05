@@ -8,7 +8,8 @@ namespace gwts {
 enum class WiperMode : int32_t {
     OFF = 0,
     INTERMITTENT = 1,
-    FAST = 2
+    SLOW = 2,
+    FAST = 3
 };
 
 class WetnessAndWiperSystem {
@@ -37,9 +38,9 @@ public:
 
 private:
     GLuint rippleTexId_ = 0;
-    WiperMode wiperMode_ = WiperMode::INTERMITTENT;
+    WiperMode wiperMode_ = WiperMode::OFF;
     double wiperClock_ = 0.0;
-    float wiperAngleRad_ = 0.0f;
+    float wiperAngleRad_ = 0.08f;
     float wiperClearBand_ = 0.0f;
     float puddleStrength_ = 0.0f;
     float ripplePhase_ = 0.0f;
