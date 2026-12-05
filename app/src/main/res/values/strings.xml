@@ -1,5 +1,7 @@
 <resources>
     <string name="app_name">GWTS</string>
+    <string name="app_full_title">Grand World Transit Simulator</string>
+    <string name="app_tagline">Continuous Pan-European Career • Road • Rail • Sea • Air</string>
     <string name="hud_fast_travel">Fast Travel</string>
     <string name="hud_game_settings">Display &amp; Performance</string>
     <string name="hud_profiler_toggle">Engine Telemetry</string>
@@ -12,4 +14,23 @@
     <string name="hud_teleport_viaduct">Viaduct &amp; Rail</string>
     <string name="hud_teleport_seaport">Seaport &amp; Abyss</string>
     <string name="hud_teleport_airport">Airport</string>
+
+    <string name="action_drive">DRIVE</string>
+    <string name="action_sign_in_google">Continue with Google</string>
+    <string name="action_continue_guest">Continue as Guest (Link Later)</string>
+    <string name="action_link_google">Link Google Account</string>
+    <string name="action_create_company">Launch Career &amp; Save to Cloud</string>
+    <string name="action_create_guest_company">Start Career as Guest</string>
+    <string name="action_sign_out">Sign Out</string>
+    <string name="action_end_guest">Exit Guest Session</string>
+    <string name="action_return_hub">Save &amp; Return to Hub</string>
+    <string name="tab_overview">Career Hub</string>
+    <string name="tab_world_map">Europe Map</string>
+    <string name="tab_freight">Freight Market</string>
+    <string name="tab_fleet">Fleet Garage</string>
+    <string name="tab_settings">Controls</string>
+    <string name="dashboard_title">VEHICLE TELEMETRY</string>
+    <string name="dashboard_speed_unit">km/h</string>
+    <string name="dashboard_rpm_label">RPM</string>
+    <string name="dashboard_fuel_label">FUEL</string>
 </resources>

@@ -222,8 +222,8 @@ void testFoliageAndWindSway(const ContinentalTerrainWorld& world) {
     RichMeshData fMesh;
     bool builtAny = false;
     bool foundWindWeight = false;
-    for (int cx = 20; cx <= 28 && !foundWindWeight; ++cx) {
-        const double ox = -10000.0 + cx * 500.0;
+    for (int cx = 40; cx <= 48 && !foundWindWeight; ++cx) {
+        const double ox = -20000.0 + cx * 500.0;
         if (foliage.buildCellFoliageMesh(ox, 500.0, 500.0, 0.0f, 0.0f, 1.0f, 0.0f, fMesh)) {
             builtAny = true;
             for (int v = 0; v < fMesh.vertexCount; ++v) {

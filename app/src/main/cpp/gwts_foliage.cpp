@@ -227,6 +227,65 @@ void FoliageSystem::populateWorldFoliage(const ContinentalTerrainWorld& world) {
             }
         }
     }
+
+    // 3. Outer Pan-European Forests, Boreal Taiga, British Woodlands, Mediterranean Olive/Oak & Anatolian Hills
+    for (double z = -19000.0; z <= 19000.0; z += 420.0) {
+        for (double x = -19000.0; x <= 19000.0; x += 420.0) {
+            if (x >= -5650.0 && x <= 7850.0 && z >= -7850.0 && z <= 7850.0) continue;
+
+            const double jx = x + std::sin(x * 0.019 + z * 0.023) * 140.0;
+            const double jz = z + std::cos(z * 0.017 - x * 0.029) * 140.0;
+            if (!world.isClearForPropPlacement(jx, jz, 3.5, 3.5)) continue;
+
+            GroundHit gh;
+            if (!world.sampleGroundSurface(jx, jz, ContinentalTerrainWorld::kNoRefY, GroundLayerMask::ALL_WITH_WATER, gh)) {
+                continue;
+            }
+            if (gh.waterDepthM > 0.01f || gh.onBridge || gh.inTunnel || gh.onRunwayOrQuay) continue;
+            if (gh.hitY < 2.8 || gh.hitY > 2150.0 || gh.normalY < 0.62f) continue;
+
+            const double elev = gh.hitY;
+            const float seed = std::abs(std::sin(static_cast<float>(jx * 0.013f + jz * 0.027f)));
+            const float seed2 = std::abs(std::cos(static_cast<float>(jx * 0.021f - jz * 0.011f)));
+
+            FoliageInstance inst{};
+            inst.posX = static_cast<float>(jx);
+            inst.posY = static_cast<float>(elev - 0.12);
+            inst.posZ = static_cast<float>(jz);
+            inst.rotationRad = seed * 6.283185f;
+
+            if (elev > 1300.0 || jz < -12500.0) {
+                inst.species = (elev > 1300.0) ? FoliageSpecies::SNOW_PINE : FoliageSpecies::ALPINE_PINE;
+                inst.scale = 0.90f + seed * 0.45f;
+                inst.trunkRadius = 0.45f * inst.scale;
+                inst.trunkHeight = 4.4f * inst.scale;
+                inst.crownRadius = 3.5f * inst.scale;
+                inst.crownHeight = 15.5f * inst.scale;
+                inst.foliageColor[0] = 0.15f; inst.foliageColor[1] = 0.30f; inst.foliageColor[2] = 0.17f;
+                inst.snowDustAmount = (elev > 1300.0) ? 0.55f : 0.12f;
+                inst.windFlexibility = 0.75f;
+            } else if (seed2 > 0.50f) {
+                inst.species = FoliageSpecies::EUROPEAN_OAK;
+                inst.scale = 0.95f + seed * 0.35f;
+                inst.trunkRadius = 0.58f * inst.scale;
+                inst.trunkHeight = 5.0f * inst.scale;
+                inst.crownRadius = 6.0f * inst.scale;
+                inst.crownHeight = 12.0f * inst.scale;
+                inst.foliageColor[0] = 0.22f; inst.foliageColor[1] = 0.41f; inst.foliageColor[2] = 0.15f;
+                inst.windFlexibility = 0.85f;
+            } else {
+                inst.species = FoliageSpecies::SILVER_BIRCH;
+                inst.scale = 1.0f + seed * 0.30f;
+                inst.trunkRadius = 0.36f * inst.scale;
+                inst.trunkHeight = 6.2f * inst.scale;
+                inst.crownRadius = 4.2f * inst.scale;
+                inst.crownHeight = 13.5f * inst.scale;
+                inst.foliageColor[0] = 0.33f; inst.foliageColor[1] = 0.52f; inst.foliageColor[2] = 0.20f;
+                inst.windFlexibility = 1.15f;
+            }
+            instances.push_back(inst);
+        }
+    }
 }
 
 void FoliageSystem::evaluateWindDisplacement(float worldX, float worldY, float worldZ, float baseY,

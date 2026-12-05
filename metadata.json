@@ -1,6 +1,6 @@
 {
   "name": "GWTS",
-  "description": "Grand World Transit Simulator — 20x20 km Open-World Transit Engine",
+  "description": "Grand World Transit Simulator — Open-World Pan-European Career Transit Simulator",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

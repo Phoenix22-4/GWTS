@@ -110,8 +110,9 @@ void testDemTunnelsRoadsAndBridges() {
     assert(std::abs(world.sampleTerrainHeight(-6050.0, 0.0) - HubSeaport::kQuayY) < 0.001);
     assert(world.sampleTerrainHeight(-6600.0, -50.0) <= -14.0);
 
-    // Verify Hydrology strictly descending water nodes and riverbed < waterY
+    // Verify Hydrology strictly descending water nodes within each connected basin and riverbed < waterY
     for (size_t i = 0; i + 1 < world.hydrology.nodes.size(); ++i) {
+        if (world.hydrology.nodes[i + 1].disconnectFromPrev) continue;
         assert(world.hydrology.nodes[i].waterY >= world.hydrology.nodes[i + 1].waterY);
     }
 
@@ -165,13 +166,13 @@ void testDemTunnelsRoadsAndBridges() {
     const bool hasB = world.roadNetwork.buildCellRoadMesh(0.0, 0.0, 500.0, cellRoadB);
     assert(hasA && hasB && (cellRoadA.indexCount / 3) > 0 && (cellRoadB.indexCount / 3) > 0);
 
-    // Also count total road & rail triangles across all 40x40 cells to verify global network coverage
+    // Also count total road & rail triangles across all 80x80 Pan-European cells (-20km..+20km) to verify global network coverage
     int roadTriTotal = 0;
     int railTriTotal = 0;
-    for (int cz = 0; cz < 40; ++cz) {
-        for (int cx = 0; cx < 40; ++cx) {
-            const double ox = -10000.0 + cx * 500.0;
-            const double oz = -10000.0 + cz * 500.0;
+    for (int cz = 0; cz < 80; ++cz) {
+        for (int cx = 0; cx < 80; ++cx) {
+            const double ox = -20000.0 + cx * 500.0;
+            const double oz = -20000.0 + cz * 500.0;
             RichMeshData cm, rm;
             if (world.roadNetwork.buildCellRoadMesh(ox, oz, 500.0, cm)) {
                 roadTriTotal += (cm.indexCount / 3);
@@ -267,7 +268,7 @@ void testSlateHudLayouts() {
                                                          SteeringInputMode::BUTTONS, false);
         const float minTouchPx = 47.5f * l.scale;
         const HudRect* btns[] = {
-            &l.pauseBtn, &l.fpsBtn, &l.camBtn, &l.settingsBtn, &l.envBtn, &l.statsBtn, &l.mapBtn,
+            &l.pauseBtn, &l.fpsBtn, &l.camBtn, &l.settingsBtn, &l.envBtn, &l.statsBtn, &l.mapBtn, &l.hubExitBtn,
             &l.steerLeftBtn, &l.steerRightBtn, &l.accelPedalBtn, &l.brakePedalBtn, &l.gearBtn, &l.zoomBtn
         };
         for (const HudRect* b : btns) {
@@ -285,6 +286,7 @@ void testSlateHudLayouts() {
         assert(!rectsOverlap(l.settingsBtn, l.envBtn));
         assert(!rectsOverlap(l.envBtn, l.statsBtn));
         assert(!rectsOverlap(l.statsBtn, l.mapBtn));
+        assert(!rectsOverlap(l.mapBtn, l.hubExitBtn));
 
         // Bottom button & pedal non-overlap + clearance
         assert(!rectsOverlap(l.steerLeftBtn, l.steerRightBtn));

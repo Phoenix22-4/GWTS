@@ -64,6 +64,7 @@ struct SlateHudLayout {
     HudRect envBtn;
     HudRect statsBtn;
     HudRect mapBtn;
+    HudRect hubExitBtn;
 
     // Top-Left Fleet / Climb-In / Door strip (positioned cleanly beside Career Home button)
     HudRect fleetSwitchBtn;

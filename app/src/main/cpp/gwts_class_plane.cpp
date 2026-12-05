@@ -74,9 +74,9 @@ void RegionalPlaneController::stepAirplane(RigidBody& acBody,
     acBody.angVel.y += (invI[3] * acBody.torqueAccum.x + invI[4] * acBody.torqueAccum.y + invI[5] * acBody.torqueAccum.z) * dt;
     acBody.angVel.z += (invI[6] * acBody.torqueAccum.x + invI[7] * acBody.torqueAccum.y + invI[8] * acBody.torqueAccum.z) * dt;
 
-    acBody.pos.x = std::clamp(acBody.pos.x + acBody.vel.x * dt, -9900.0, 9900.0);
+    acBody.pos.x = std::clamp(acBody.pos.x + acBody.vel.x * dt, -19850.0, 19850.0);
     acBody.pos.y += acBody.vel.y * dt;
-    acBody.pos.z = std::clamp(acBody.pos.z + acBody.vel.z * dt, -9900.0, 9900.0);
+    acBody.pos.z = std::clamp(acBody.pos.z + acBody.vel.z * dt, -19850.0, 19850.0);
 
     const double wx = acBody.angVel.x, wy = acBody.angVel.y, wz = acBody.angVel.z;
     const Quatd q = acBody.orientation;
