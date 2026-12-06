@@ -530,7 +530,24 @@ void GwtsNativeEngine::buildPropUnitMeshes() {
         db.addBox(-0.10f, 1.50f, -0.11f,  0.11f, 1.70f,  0.11f, 0.88f, 0.70f, 0.56f);
         db.addBox(-0.11f, 1.67f, -0.115f, 0.12f, 1.78f,  0.115f, 0.14f, 0.44f, 0.82f);
         db.addBox( 0.11f, 1.67f, -0.10f,  0.21f, 1.70f,  0.10f, 0.12f, 0.36f, 0.70f);
-        driverRigMesh_.uploadRichMesh(db.data);
+        playerSkinRig_.initArchetype(0, true);
+        for (int ci = 0; ci < 4; ++ci) {
+            crowdSkinRigs_[ci].initArchetype(ci, ci == 0);
+        }
+        playerSkinRig_.evaluateBonePalette(CharacterAnimState::IDLE, 0.0f, 0.0f, nullptr);
+        RichMeshData skData;
+        playerSkinRig_.buildSkinnedRichMesh(false, false, skData);
+        driverRigMesh_.uploadRichMesh(skData);
+
+        CharacterSkinRig lod1Rig;
+        lod1Rig.initArchetype(1, false);
+        lod1Rig.evaluateBonePalette(CharacterAnimState::WALK, 0.25f, 1.6f, nullptr);
+        RichMeshData lod1Data;
+        lod1Rig.buildSkinnedRichMesh(false, false, lod1Data);
+        pedLod1Mesh_.uploadRichMesh(lod1Data);
+
+        const RichMeshData aiDriverBust = GwtsAiDriverVisuals::buildSeatedDriverBustMesh(0, false);
+        aiDriverMesh_.uploadRichMesh(aiDriverBust);
     }
 
     rebuildPlayerVehicleMesh(activeVehicleClass_);
@@ -717,6 +734,9 @@ void GwtsNativeEngine::onSurfaceCreated(const std::string& gpuRendererName, int6
     for (auto& m : propMeshes_) m.release();
     playerRigMesh_.release();
     driverRigMesh_.release();
+    pedLod1Mesh_.release();
+    aiDriverMesh_.release();
+    fuelHoseMesh_.release();
     wheelMesh_.release();
     bayMarkerMesh_.release();
     showroomHouseMesh_.release();
@@ -735,6 +755,7 @@ void GwtsNativeEngine::onSurfaceCreated(const std::string& gpuRendererName, int6
     waterfallFx_.release();
     shaderCache_.release();
     slateBatcher_.release();
+    audioEngine_.init();
 
     locPostSceneTex_ = -1;
     locSkyRight_ = locSkyUp_ = locSkyFwd_ = -1;
@@ -1422,9 +1443,16 @@ void GwtsNativeEngine::renderNearPass(int64_t frameStamp, float offX, float offY
             outStats[0]++;
             outStats[1] += playerRigMesh_.triangleCount;
         }
-        // Draw articulated driver character when walking on-foot (P1 3RD / P3 WIDE) or climbing in/out
-        if (inWorldScreen && (entryExit_.isOnFoot() || entryExit_.isBusy()) &&
-            onFootCamView_ != 1 && driverRigMesh_.indexCount > 0) {
+        // Draw articulated 22-bone skinned driver character when walking on-foot (all 3 views incl. 1st-person body/legs) or climbing in/out
+        if (inWorldScreen && (entryExit_.isOnFoot() || entryExit_.isBusy()) && driverRigMesh_.indexCount > 0) {
+            const CharacterAnimState animSt = !entryExit_.isOnFoot() ? CharacterAnimState::SEATED_DRIVE :
+                (playerMover_.state.horizSpeedMps > 4.2f ? CharacterAnimState::SPRINT :
+                 (playerMover_.state.horizSpeedMps > 0.25f ? CharacterAnimState::WALK : CharacterAnimState::IDLE));
+            playerSkinRig_.evaluateBonePalette(animSt, playerMover_.state.gaitPhase01, playerMover_.state.horizSpeedMps, &playerPoseOverride_);
+            RichMeshData skinnedFrame;
+            const bool hideHead = entryExit_.isOnFoot() && (onFootCamView_ == 1);
+            playerSkinRig_.buildSkinnedRichMesh(hideHead, false, skinnedFrame);
+            driverRigMesh_.uploadRichMesh(skinnedFrame);
             buildWorldYawPitchModelMatrix(targetX_, targetY_, targetZ_, playerYawRad_, 0.0, offX, offY, offZ, modelM);
             glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
             driverRigMesh_.drawSingle();
@@ -1457,6 +1485,60 @@ void GwtsNativeEngine::renderNearPass(int64_t frameStamp, float offX, float offY
                 mesh.drawSingle();
                 outStats[0]++;
                 outStats[1] += mesh.triangleCount;
+            }
+        }
+
+        // Phase 07 Tasks 07.07 & 07.08: Draw Living Pedestrians (LOD0 <=28m, LOD1 28-150m)
+        if (inWorldScreen && pedCrowdInitialized_ && pedLod1Mesh_.indexCount > 0) {
+            for (int32_t pi : pedMass_.lod0Indices) {
+                if (pi < 0 || pi >= pedMass_.activeCount) continue;
+                const double fallPitch = (pedMass_.state[pi] == PedestrianAiState::RAGDOLL_STRUCK) ? 1.48 : 0.0;
+                buildWorldYawPitchModelMatrix(pedMass_.posX[pi], pedMass_.posY[pi], pedMass_.posZ[pi],
+                                              static_cast<double>(pedMass_.yawRad[pi]), fallPitch,
+                                              offX, offY, offZ, modelM);
+                glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                pedLod1Mesh_.drawSingle();
+                outStats[0]++;
+                outStats[1] += pedLod1Mesh_.triangleCount;
+            }
+            for (int32_t pi : pedMass_.lod1Indices) {
+                if (pi < 0 || pi >= pedMass_.activeCount) continue;
+                buildWorldYawPitchModelMatrix(pedMass_.posX[pi], pedMass_.posY[pi], pedMass_.posZ[pi],
+                                              static_cast<double>(pedMass_.yawRad[pi]), 0.0,
+                                              offX, offY, offZ, modelM);
+                glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                pedLod1Mesh_.drawSingle();
+                outStats[0]++;
+                outStats[1] += pedLod1Mesh_.triangleCount;
+            }
+        }
+
+        // Phase 07 Task 07.09: Draw Seated AI Drivers inside passing traffic & train locomotive (< 65m)
+        if (inWorldScreen && aiDriverMesh_.indexCount > 0 && !visibleAiDrivers_.empty()) {
+            for (const auto& drv : visibleAiDrivers_) {
+                GwtsAiDriverVisuals::buildInstanceModelMatrix(drv, offX, offY, offZ, modelM);
+                glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                aiDriverMesh_.drawSingle();
+                outStats[0]++;
+                outStats[1] += aiDriverMesh_.triangleCount;
+            }
+        }
+
+        // Phase 07 Task 07.06: Draw Bezier Fuel Dispenser Hose Ribbon when grabbing / pumping
+        if (inWorldScreen && walkaround_.fuel.stage != FuelHoseStage::IDLE) {
+            RichMeshData hoseMesh;
+            if (walkaround_.buildFuelHoseRichMesh(offX, offY, offZ, hoseMesh)) {
+                fuelHoseMesh_.uploadRichMesh(hoseMesh);
+                const float ident[16] = {
+                    1.0f, 0.0f, 0.0f, 0.0f,
+                    0.0f, 1.0f, 0.0f, 0.0f,
+                    0.0f, 0.0f, 1.0f, 0.0f,
+                    0.0f, 0.0f, 0.0f, 1.0f
+                };
+                glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, ident);
+                fuelHoseMesh_.drawSingle();
+                outStats[0]++;
+                outStats[1] += fuelHoseMesh_.triangleCount;
             }
         }
 
@@ -1970,6 +2052,10 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
             ambientTrain_.throttleNotch = 5;
             ambientTrainInitialized_ = true;
         }
+        if (!pedCrowdInitialized_) {
+            pedMass_.initCityCrowds(world_, &urbanBuilder_, GwtsPedestrianMassSystem::kMaxPedestrians);
+            pedCrowdInitialized_ = true;
+        }
         worldPostInitApplied_ = true;
     }
 
@@ -2308,6 +2394,111 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
             if (needInteractives) dynamicPropsRefreshTimer_ = 0.0f;
             lastSkidCount_ = decalSystem_.activeSkidCount();
         }
+
+        // Phase 07 Crowd Density Scheduler, Living Pedestrian AI & AI Driver Visuals
+        if (career_.screenMode == CareerScreenMode::IN_WORLD) {
+            const bool busBoardable = (activeVehicleClass_ == FleetVehicleClass::CITY_BUS) &&
+                                      doorAnimator_.isDoorOpen("door_front", 0.2);
+            crowdSnapshot_ = crowdScheduler_.evaluate(
+                worldClock_.timeOfDayHours(),
+                weatherEngine_.state().rainIntensity,
+                weatherEngine_.state().snowIntensity,
+                busBoardable,
+                fxDt);
+            if (pedCrowdInitialized_) {
+                const PedestrianStrikeEvent strike = pedMass_.step(
+                    fxDt, camX, camZ,
+                    playerBody_.pos.x, playerBody_.pos.z,
+                    entryExit_.isOnFoot() ? 0.0 : speedMps_,
+                    playerBody_.halfExtents.z, playerBody_.halfExtents.x,
+                    world_, &streetFurniture_, &urbanBuilder_,
+                    crowdSnapshot_.densityMultiplier,
+                    crowdSnapshot_.walkSpeedMultiplier,
+                    crowdSnapshot_.openUmbrellas);
+                if (strike.triggered) {
+                    career_.balanceEur = std::max<int64_t>(0, career_.balanceEur - strike.legalFineEur);
+                }
+            }
+
+            std::vector<AiVehicleDriverInput> aiInputs;
+            if (ambientTrainInitialized_ && !ambientTrain_.cars.empty()) {
+                AiVehicleDriverInput td{};
+                td.vehicleId = 9001;
+                td.vehicleClass = FleetVehicleClass::RAIL_TRAIN;
+                td.worldX = ambientTrain_.cars[0].centerX;
+                td.worldY = ambientTrain_.cars[0].centerY;
+                td.worldZ = ambientTrain_.cars[0].centerZ;
+                td.yawRad = ambientTrain_.cars[0].yawRad;
+                td.speedMps = static_cast<float>(ambientTrain_.speedMps);
+                td.isParkedEmpty = false;
+                td.isTrainEngine = true;
+                td.variantId = 1;
+                aiInputs.push_back(td);
+            }
+            GwtsAiDriverVisuals::evaluateVisibleDrivers(camX, camY, camZ, aiInputs, visibleAiDrivers_);
+
+            if (!entryExit_.isOnFoot()) {
+                const float steerDeg = static_cast<float>(mappedInput_.steerNormalized * 450.0);
+                handIk_.evaluateDriverHands(
+                    activeVehicleClass_, steerDeg, playerPowertrain_.currentGear,
+                    static_cast<float>(activeVehicleClass_ == FleetVehicleClass::MOTORCYCLE ? motoCtrl_.motoState.leanAngleRad : 0.0),
+                    orbitDistM_, fxDt, playerPoseOverride_);
+                GwtsFootIK::solveCockpitPedals(
+                    static_cast<float>(mappedInput_.throttle01),
+                    static_cast<float>(mappedInput_.brake01),
+                    0.0f, playerPoseOverride_);
+                currentInteractTarget_ = InteractionRayResult{};
+            } else {
+                const double rayOx = (onFootCamView_ == 1) ? camX : targetX_;
+                const double rayOy = (onFootCamView_ == 1) ? camY : (targetY_ + 1.62);
+                const double rayOz = (onFootCamView_ == 1) ? camZ : targetZ_;
+                interactionRay_.collectWorldCandidates(
+                    playerBody_, activeVehicleClass_, interactiveProps_, urbanBuilder_, interactCandidates_);
+                currentInteractTarget_ = interactionRay_.trace(
+                    rayOx, rayOy, rayOz, lookX, lookY, lookZ, interactCandidates_, &urbanBuilder_);
+            }
+        }
+    }
+
+    // Pure C++ OpenSL ES Audio Synthesis State Update
+    {
+        const Vec3d fwdW = playerBody_.orientation.rotate({1.0, 0.0, 0.0});
+        const float uphillLoad = static_cast<float>(std::clamp(
+            std::max(0.0, fwdW.y) * 4.5 + (mappedInput_.throttle01 * 0.45), 0.0, 1.0));
+        AudioTelemetryState aud{};
+        aud.vehicleClass = activeVehicleClass_;
+        aud.groundSurface = groundHit_.surfaceType;
+        aud.inWorldActive = (career_.screenMode == CareerScreenMode::IN_WORLD) && !engineLoop_.isPaused;
+        aud.onFoot = entryExit_.isOnFoot();
+        aud.engineRunning = engineIgnitionOn_ && !engineStarterCranking_ && !playerHydro_.engineHydroLocked;
+        aud.engineCranking = engineStarterCranking_;
+        aud.hornHeld = career_.hornHeld;
+        aud.brakeHeld = mappedInput_.brake01 > 0.08;
+        aud.retarderActive = (playerBrakes_.retarderStage > 0) && (speedMps_ > 4.0);
+        aud.jakeBrakeActive = (activeVehicleClass_ == FleetVehicleClass::SEMI_TRUCK) &&
+                              (playerBrakes_.retarderStage > 0 || playerPowertrain_.engineBrakeTorqueNm < -100.0) &&
+                              (mappedInput_.throttle01 < 0.05) && (speedMps_ > 8.0);
+        aud.lowAirWarning = (playerBrakes_.airPressureBar < 5.5f) &&
+                            (activeVehicleClass_ == FleetVehicleClass::SEMI_TRUCK ||
+                             activeVehicleClass_ == FleetVehicleClass::CITY_BUS);
+        aud.wipersMoving = wetnessFx_.wiperMode() != WiperMode::OFF;
+        aud.submerged = (groundHit_.waterDepthM > 1.2f) || playerHydro_.needsTowRecovery;
+        aud.engineRpm = static_cast<float>(playerPowertrain_.engineRpm);
+        aud.idleRpm = static_cast<float>(playerPowertrainProf_.idleRpm);
+        aud.redlineRpm = static_cast<float>(playerPowertrainProf_.redlineRpm);
+        aud.throttle01 = static_cast<float>(mappedInput_.throttle01);
+        aud.turboBoost01 = static_cast<float>(std::clamp(playerPowertrain_.turboBoostBar / 2.2, 0.0, 1.0));
+        aud.speedMps = static_cast<float>(speedMps_);
+        aud.uphillLoad01 = uphillLoad;
+        aud.rainIntensity = weatherEngine_.state().rainIntensity;
+        aud.windSpeedMps = simWindSpeed_;
+        audioEngine_.updateState(aud);
+
+        if (aud.inWorldActive && !aud.onFoot && playerPowertrain_.currentGear != prevAudioGear_) {
+            audioEngine_.triggerGearShiftClunk(0.75f);
+            prevAudioGear_ = playerPowertrain_.currentGear;
+        }
+        prevAudioOnFoot_ = aud.onFoot;
     }
 
     const HeightFogProfile fogProf = HeightFogSolver::profileForWeather(weatherPreset_, ephem.sunElevDeg, ephem.sunColor);
@@ -2966,6 +3157,7 @@ void GwtsNativeEngine::handleTouchDown(int32_t pointerId, float x, float y) {
                     } else {
                         engineStarterCranking_ = true;
                         engineCrankTimer_ = 0.65f;
+                        audioEngine_.triggerStarterCatch();
                         if (activeVehicleClass_ == FleetVehicleClass::SEMI_TRUCK) {
                             truckCtrl_.ignitionStage = TruckIgnitionStage::CRANKING;
                             truckCtrl_.starterSwitchHeld = true;
@@ -3108,6 +3300,7 @@ void GwtsNativeEngine::handleTouchDown(int32_t pointerId, float x, float y) {
         return;
     }
     if (hudLayout_.doorToggleBtn.contains(x, y)) {
+        audioEngine_.triggerDoorLatch(!doorAnimator_.isDoorOpen("door_fl", 0.2));
         switch (activeVehicleClass_) {
             case FleetVehicleClass::DELIVERY_VAN:
             case FleetVehicleClass::MINIVAN:
@@ -3206,7 +3399,89 @@ void GwtsNativeEngine::handleTouchDown(int32_t pointerId, float x, float y) {
         return;
     }
 
-    // 4. Driving Pedals (Accelerator, Brake/Reverse), Gear D/N/R & Aux Controls
+    // 3c. Dismiss Walkaround Inspection Clipboard when open
+    if (entryExit_.isOnFoot() && walkaround_.inspection.open) {
+        const float cw = hudLayout_.scale * 240.0f;
+        const float ch = hudLayout_.scale * 138.0f;
+        const float cx = (hudLayout_.vpW - cw) * 0.5f;
+        const float cy = (hudLayout_.vpH - ch) * 0.44f;
+        if (x >= cx && x <= cx + cw && y >= cy && y <= cy + ch) {
+            walkaround_.inspection.open = false;
+            return;
+        }
+    }
+
+    // 4. On-Foot Sprint / Interact Controls vs Seated Driving Pedals
+    if (entryExit_.isOnFoot()) {
+        if (hudLayout_.sprintBtn.contains(x, y)) {
+            sprintToggled_ = !sprintToggled_;
+            return;
+        }
+        if (hudLayout_.interactBtn.contains(x, y)) {
+            interactBtnHeld_ = true;
+            interactBtnPtrId_ = pointerId;
+            if (walkaround_.fuel.stage == FuelHoseStage::BREAKAWAY_FINE) {
+                walkaround_.replaceNozzleOnPump();
+                return;
+            }
+            if (currentInteractTarget_.hasTarget) {
+                switch (currentInteractTarget_.kind) {
+                    case InteractableTargetKind::CAB_DOOR:
+                        if (walkaround_.fuel.stage == FuelHoseStage::HOLDING_NOZZLE) {
+                            walkaround_.plugNozzleIntoTank(playerBody_.pos.x, playerBody_.pos.y + 0.85, playerBody_.pos.z);
+                        } else if (currentInteractTarget_.actionVariant == 0) {
+                            audioEngine_.triggerDoorLatch(!doorAnimator_.isDoorOpen("door_fl", 0.2));
+                            doorAnimator_.toggleDoor("door_fl");
+                            interactionRay_.cycleActionVariant();
+                        } else if (currentInteractTarget_.actionVariant == 1) {
+                            entryExit_.beginClimbIn(activeVehicleClass_, playerBody_, doorAnimator_, targetX_, targetY_, targetZ_);
+                            if (activeVehicleClass_ == FleetVehicleClass::MOTORCYCLE) {
+                                motoCtrl_.setMounted(true);
+                            }
+                        } else {
+                            walkaround_.inspectTire(playerDamage_.tiresHealth, playerDamage_.engineHealth, playerBrakes_.airPressureBar);
+                            interactionRay_.cycleActionVariant();
+                        }
+                        break;
+                    case InteractableTargetKind::FUEL_NOZZLE:
+                        if (walkaround_.fuel.stage == FuelHoseStage::IDLE) {
+                            walkaround_.grabFuelNozzle(currentInteractTarget_.hitX, currentInteractTarget_.hitY - 1.1,
+                                                       currentInteractTarget_.hitZ, static_cast<float>(playerFuelLevel01_), 800.0f);
+                        } else if (walkaround_.fuel.stage == FuelHoseStage::HOLDING_NOZZLE) {
+                            if (std::hypot(playerBody_.pos.x - walkaround_.fuel.dispenserX,
+                                           playerBody_.pos.z - walkaround_.fuel.dispenserZ) <= GwtsWalkaroundSystem::kMaxHoseReachM) {
+                                walkaround_.plugNozzleIntoTank(playerBody_.pos.x, playerBody_.pos.y + 0.85, playerBody_.pos.z);
+                            } else {
+                                walkaround_.replaceNozzleOnPump();
+                            }
+                        }
+                        break;
+                    case InteractableTargetKind::TIRE_INSPECT:
+                    case InteractableTargetKind::TRAILER_HITCH:
+                        walkaround_.inspectTire(playerDamage_.tiresHealth, playerDamage_.engineHealth, playerBrakes_.airPressureBar);
+                        break;
+                    case InteractableTargetKind::CARGO_PALLET:
+                        walkaround_.interactPallet();
+                        break;
+                    case InteractableTargetKind::RAIL_SWITCH:
+                        if (worldPostInitApplied_) {
+                            trainCtrl_.toggleTurnoutSwitch(world_.railNetwork);
+                        }
+                        break;
+                    case InteractableTargetKind::DISPATCH_TERMINAL:
+                        europeMapReturnMode_ = CareerScreenMode::IN_WORLD;
+                        career_.screenMode = CareerScreenMode::PICKUP_JOB_BOARD;
+                        break;
+                    default:
+                        break;
+                }
+            } else if (walkaround_.fuel.stage == FuelHoseStage::HOLDING_NOZZLE &&
+                       std::hypot(playerBody_.pos.x - targetX_, playerBody_.pos.z - targetZ_) <= 3.8) {
+                walkaround_.plugNozzleIntoTank(playerBody_.pos.x, playerBody_.pos.y + 0.85, playerBody_.pos.z);
+            }
+            return;
+        }
+    }
     if (!entryExit_.isOnFoot()) {
         if (hudLayout_.accelPedalBtn.contains(x, y)) {
             accelPedalHeld_ = true;
@@ -3291,6 +3566,7 @@ void GwtsNativeEngine::handleTouchDown(int32_t pointerId, float x, float y) {
             return;
         }
         if (hudLayout_.parkingBrakeBtn.contains(x, y)) {
+            audioEngine_.triggerAirBrakeRelease(0.85f);
             if (activeVehicleClass_ == FleetVehicleClass::AIRPLANE) {
                 planeCtrl_.parkingBrake = !planeCtrl_.parkingBrake;
             } else if (activeVehicleClass_ == FleetVehicleClass::RAIL_TRAIN) {
@@ -3615,6 +3891,10 @@ void GwtsNativeEngine::handleTouchMove(int32_t pointerId, float x, float y) {
 
 void GwtsNativeEngine::handleTouchUp(int32_t pointerId, float /*x*/, float /*y*/) {
     career_.hornHeld = false;
+    if (interactBtnHeld_ && (pointerId == interactBtnPtrId_ || pointerId == -1)) {
+        interactBtnHeld_ = false;
+        interactBtnPtrId_ = -1;
+    }
     if (accelPedalHeld_ && (pointerId == accelPedalPtrId_ || pointerId == -1)) {
         accelPedalHeld_ = false;
         accelPedalPtrId_ = -1;
@@ -3981,7 +4261,7 @@ void GwtsNativeEngine::renderHudGpsMiniMap() {
         }
     }
 
-    // Active Navigation Destination & Glowing Cyan Route Vector
+    // Active Navigation Destination & A* Road-Following Polyline Route
     double destX = 0.0, destZ = 0.0;
     if (career_.hasActiveJob) {
         destX = career_.activeJob.destX;
@@ -3997,9 +4277,56 @@ void GwtsNativeEngine::renderHudGpsMiniMap() {
         destZ = cities[cIdx].worldZ;
     }
 
+    const bool useDirectCorridor =
+        (activeVehicleClass_ == FleetVehicleClass::FERRY_SHIP ||
+         activeVehicleClass_ == FleetVehicleClass::AIRPLANE ||
+         activeVehicleClass_ == FleetVehicleClass::RAIL_TRAIN);
+
+    if (!useDirectCorridor) {
+        const bool movedFar = std::hypot(targetX_ - cachedRouteStartX_, targetZ_ - cachedRouteStartZ_) > 30.0;
+        const bool destChanged = std::hypot(destX - cachedRouteDestX_, destZ - cachedRouteDestZ_) > 15.0;
+        if (!cachedRouteValid_ || movedFar || destChanged) {
+            cachedRoutePts_.clear();
+            cachedRouteDistM_ = 0.0;
+            cachedRouteValid_ = world_.roadNetwork.computeRoutePath(
+                targetX_, targetY_, targetZ_, destX, targetY_, destZ, cachedRoutePts_, cachedRouteDistM_);
+            cachedRouteStartX_ = targetX_;
+            cachedRouteStartZ_ = targetZ_;
+            cachedRouteDestX_ = destX;
+            cachedRouteDestZ_ = destZ;
+        }
+    } else {
+        cachedRouteValid_ = false;
+    }
+
+    double cueTargetX = destX, cueTargetZ = destZ;
+    if (cachedRouteValid_ && cachedRoutePts_.size() >= 2) {
+        float prevX = 0.0f, prevY = 0.0f;
+        projectPt(cachedRoutePts_[0][0], cachedRoutePts_[0][1], prevX, prevY);
+        for (size_t wi = 1; wi < cachedRoutePts_.size(); ++wi) {
+            float nx = 0.0f, ny = 0.0f;
+            projectPt(cachedRoutePts_[wi][0], cachedRoutePts_[wi][1], nx, ny);
+            drawClippedSeg(prevX, prevY, nx, ny, dp(2.5f), 0.24f, 0.92f, 1.00f, 0.95f);
+            prevX = nx;
+            prevY = ny;
+        }
+        // Choose lookahead turn cue waypoint 35..120m along route
+        for (size_t wi = 1; wi < cachedRoutePts_.size(); ++wi) {
+            const double d = std::hypot(cachedRoutePts_[wi][0] - targetX_, cachedRoutePts_[wi][1] - targetZ_);
+            if (d >= 35.0 || wi + 1 == cachedRoutePts_.size()) {
+                cueTargetX = cachedRoutePts_[wi][0];
+                cueTargetZ = cachedRoutePts_[wi][1];
+                break;
+            }
+        }
+    } else {
+        float dxPx = 0.0f, dyPx = 0.0f;
+        projectPt(destX, destZ, dxPx, dyPx);
+        drawClippedSeg(mcx, playerPy, dxPx, dyPx, dp(2.2f), 0.24f, 0.92f, 1.00f, 0.92f);
+    }
+
     float dxPx = 0.0f, dyPx = 0.0f;
     projectPt(destX, destZ, dxPx, dyPx);
-    drawClippedSeg(mcx, playerPy, dxPx, dyPx, dp(2.2f), 0.24f, 0.92f, 1.00f, 0.92f);
     if (dxPx >= mapX + dp(4.0f) && dxPx <= mapMaxX - dp(4.0f) &&
         dyPx >= mapY + dp(4.0f) && dyPx <= mapMaxY - dp(4.0f)) {
         slateBatcher_.addCircle(dxPx, dyPx, dp(4.2f), 0.26f, 0.94f, 0.56f, 1.0f, 0.0f);
@@ -4016,9 +4343,11 @@ void GwtsNativeEngine::renderHudGpsMiniMap() {
                          0.98f, 0.99f, 1.00f, 1.0f);
     slateBatcher_.addCircle(mcx, playerPy + dp(1.5f), dp(1.8f), 0.22f, 0.76f, 1.00f, 1.0f, 0.0f);
 
-    // Distance & Turn Cue Footer
-    const double distM = std::hypot(destX - targetX_, destZ - targetZ_);
-    const double targetYaw = std::atan2(-(destZ - targetZ_), destX - targetX_);
+    // Distance & Turn Cue Footer (using Road-Following Distance + Lookahead Turn Cue)
+    const double distM = (cachedRouteValid_ && cachedRouteDistM_ > 1.0)
+        ? cachedRouteDistM_
+        : std::hypot(destX - targetX_, destZ - targetZ_);
+    const double targetYaw = std::atan2(-(cueTargetZ - targetZ_), cueTargetX - targetX_);
     double relAng = std::fmod(targetYaw - playerYawRad_ + kPi, 2.0 * kPi);
     if (relAng < 0.0) relAng += 2.0 * kPi;
     relAng -= kPi;
@@ -4668,6 +4997,70 @@ void GwtsNativeEngine::renderNativeSlateHud() {
                 slateBatcher_.addText(rGu.x, rGu.y + (rGu.h - smallH) * 0.5f, smallH, "+", 0.96f, 0.98f, 1.00f, 1.0f, true, rGu.w);
             }
         }
+    } else {
+        // Phase 07 On-Foot Primary Thumb Controls (SPRINT, INTERACT, Contextual Ray Prompt, Fueling & Clipboard)
+        {
+            const HudRect& rSp = hudLayout_.sprintBtn;
+            drawBtnBase(rSp, sprintToggled_, 0.22f, 0.78f, 0.52f);
+            slateBatcher_.addText(rSp.x, rSp.y + (rSp.h - smallH) * 0.5f, smallH,
+                                  sprintToggled_ ? "RUN*" : "SPRINT", 0.96f, 0.99f, 1.0f, 1.0f, true, rSp.w);
+
+            const HudRect& rIn = hudLayout_.interactBtn;
+            const bool isPumping = (walkaround_.fuel.stage == FuelHoseStage::PLUGGED_IN ||
+                                    walkaround_.fuel.stage == FuelHoseStage::PUMPING);
+            const char* useLabel = isPumping ? "PUMP" :
+                                   (walkaround_.fuel.stage == FuelHoseStage::HOLDING_NOZZLE ? "PLUG" : "USE");
+            drawBtnBase(rIn, interactBtnHeld_ || currentInteractTarget_.hasTarget, 0.24f, 0.66f, 0.96f);
+            slateBatcher_.addText(rIn.x, rIn.y + (rIn.h - smallH) * 0.5f, smallH, useLabel, 0.96f, 0.99f, 1.0f, 1.0f, true, rIn.w);
+        }
+
+        if (currentInteractTarget_.hasTarget) {
+            const float pW = std::min(dp(236.0f), hudLayout_.vpW * 0.54f);
+            const float pH = dp(32.0f);
+            const float pX = (hudLayout_.vpW - pW) * 0.5f;
+            const float pY = hudLayout_.vpH - hudLayout_.safeBottom - dp(86.0f);
+            slateBatcher_.addEtsCard(pX, pY, pW, pH, dp(8.0f), true, 0.28f, 0.78f, 0.98f);
+            slateBatcher_.addText(pX, pY + (pH - smallH) * 0.5f, smallH,
+                                  currentInteractTarget_.activePrompt, 0.98f, 0.99f, 1.0f, 1.0f, true, pW);
+        }
+
+        if (walkaround_.fuel.stage != FuelHoseStage::IDLE) {
+            const float fW = std::min(dp(260.0f), hudLayout_.vpW * 0.60f);
+            const float fH = dp(30.0f);
+            const float fX = (hudLayout_.vpW - fW) * 0.5f;
+            const float fY = hudLayout_.compassTape.y + hudLayout_.compassTape.h + dp(8.0f);
+            const bool isFine = (walkaround_.fuel.stage == FuelHoseStage::BREAKAWAY_FINE);
+            slateBatcher_.addEtsCard(fX, fY, fW, fH, dp(8.0f), true,
+                                     isFine ? 0.94f : 0.22f, isFine ? 0.24f : 0.78f, isFine ? 0.18f : 0.46f);
+            if (isFine) {
+                std::snprintf(buf, sizeof(buf), "HOSE BREAKAWAY! -EUR %d FINE", walkaround_.fuel.breakawayFineEur);
+            } else {
+                std::snprintf(buf, sizeof(buf), "DIESEL +%.1fL | EUR %d | %.0f%%",
+                              walkaround_.fuel.sessionLitersAdded, walkaround_.fuel.sessionCostEur,
+                              playerFuelLevel01_ * 100.0);
+            }
+            slateBatcher_.addText(fX, fY + (fH - microH) * 0.5f, microH, buf, 0.98f, 0.99f, 1.0f, 1.0f, true, fW);
+        }
+
+        if (walkaround_.inspection.open) {
+            const float cw = dp(240.0f);
+            const float ch = dp(138.0f);
+            const float cx = (hudLayout_.vpW - cw) * 0.5f;
+            const float cy = (hudLayout_.vpH - ch) * 0.44f;
+            slateBatcher_.addEtsCard(cx, cy, cw, ch, dp(12.0f), true, 0.92f, 0.66f, 0.20f);
+            slateBatcher_.addText(cx + dp(12.0f), cy + dp(12.0f), smallH, "PRE-TRIP WALKAROUND REPORT", 0.98f, 0.84f, 0.36f, 1.0f);
+            std::snprintf(buf, sizeof(buf), "TIRE PRESS: %.1f BAR | TREAD: %.1f MM",
+                          walkaround_.inspection.tirePressureBar, walkaround_.inspection.treadDepthMm);
+            slateBatcher_.addText(cx + dp(12.0f), cy + dp(38.0f), microH, buf, 0.90f, 0.95f, 1.0f, 1.0f);
+            std::snprintf(buf, sizeof(buf), "AIR BRAKE SYS: %.1f BAR | %s",
+                          walkaround_.inspection.airSystemBar,
+                          walkaround_.inspection.engineFluidOk ? "FLUIDS OK" : "SERVICE REQ");
+            slateBatcher_.addText(cx + dp(12.0f), cy + dp(60.0f), microH, buf, 0.72f, 0.94f, 0.72f, 1.0f);
+            std::snprintf(buf, sizeof(buf), "POINTS CHECKED: %d | PALLETS: %d",
+                          walkaround_.inspection.inspectedPoints, walkaround_.cargo.loadedPalletsCount);
+            slateBatcher_.addText(cx + dp(12.0f), cy + dp(82.0f), microH, buf, 0.80f, 0.90f, 1.0f, 1.0f);
+            slateBatcher_.addText(cx, cy + ch - dp(22.0f), microH, "TAP CLIPBOARD TO CLOSE", 0.96f, 0.78f, 0.32f, 0.95f, true, cw);
+        }
     }
 
     // Live GPS Navigation Mini-Map (top-right below action bar)
@@ -4960,9 +5353,13 @@ void GwtsNativeEngine::renderSettingsModalOverlay() {
 
 void GwtsNativeEngine::onHostPause() {
     engineLoop_.pause();
+    audioEngine_.setPaused(true);
     refreshCareerJsonCache();
 }
-void GwtsNativeEngine::onHostResume() { engineLoop_.resume(nowNanos()); }
+void GwtsNativeEngine::onHostResume() {
+    engineLoop_.resume(nowNanos());
+    audioEngine_.setPaused(false);
+}
 
 bool GwtsNativeEngine::pushInput(int32_t type, double arg0, double arg1, double arg2, int32_t intArg) {
     return inputRing_.tryPush(type, arg0, arg1, arg2, intArg);
@@ -5256,35 +5653,99 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
         playerHasInteracted_ = true;
     }
 
-    // Handle Physical On-Foot Locomotion & Climb-In / Step-Out Sequences
+    // Handle Physical On-Foot Locomotion (Mover 2.0 + MovingPlatform + FootIK + Footsteps) & Climb-In / Step-Out Sequences
     if (entryExit_.isOnFoot() || entryExit_.isBusy()) {
         entryExit_.update(dtSec, playerBody_, doorAnimator_);
         doorAnimator_.update(0.0, dtSec);
 
         if (entryExit_.isOnFoot()) {
-            const double wMag = std::hypot(mappedInput_.walkForward, mappedInput_.walkStrafe);
-            if (wMag > 0.04) {
-                const double camFwdX = -std::cos(orbitYawRad_), camFwdZ = -std::sin(orbitYawRad_);
-                const double camRightX = std::sin(orbitYawRad_), camRightZ = -std::cos(orbitYawRad_);
-                const double stepDist = 4.8 * std::min(1.0, wMag) * dtSec;
-                const double candX = std::clamp(targetX_ + (camFwdX * mappedInput_.walkForward + camRightX * mappedInput_.walkStrafe) / wMag * stepDist, -31800.0, 31800.0);
-                const double candZ = std::clamp(targetZ_ + (camFwdZ * mappedInput_.walkForward + camRightZ * mappedInput_.walkStrafe) / wMag * stepDist, -31800.0, 31800.0);
-                GroundHit gh{};
-                world_.sampleGroundSurface(candX, candZ, targetY_ + 2.5, GroundLayerMask::ALL_WITH_WATER, gh);
-                if (gh.hit && gh.waterDepthM <= 1.0 && gh.surfaceType != SurfaceType::WATER) {
-                    double px = 0.0, pz = 0.0;
-                    if (!urbanBuilder_.checkBuildingCollision(candX, gh.hitY, candZ, 0.45, px, pz)) {
-                        targetX_ = candX;
-                        targetY_ = gh.hitY;
-                        targetZ_ = candZ;
-                        playerYawRad_ = std::atan2(-(candZ - entryExit_.characterWorldPos().z), candX - entryExit_.characterWorldPos().x);
-                    }
-                }
-                speedMps_ = 4.8 * std::min(1.0, wMag);
-            } else {
-                speedMps_ = 0.0;
+            if (!prevAudioOnFoot_ ||
+                std::hypot(playerMover_.state.posX - targetX_, playerMover_.state.posZ - targetZ_) > 3.5) {
+                playerMover_.resetAt(targetX_, targetY_, targetZ_, playerYawRad_);
+                movingPlatform_.reset();
+                footstepTracker_.reset();
             }
+
+            const double prevX = playerMover_.state.posX;
+            const double prevZ = playerMover_.state.posZ;
+            const double wMag = std::hypot(mappedInput_.walkForward, mappedInput_.walkStrafe);
+            const PlayerGaitMode gait = sprintToggled_
+                ? PlayerGaitMode::SPRINT
+                : (wMag > 0.72 ? PlayerGaitMode::JOG : PlayerGaitMode::WALK);
+
+            const MoverObstacleContext obstacles{&urbanBuilder_, &interactiveProps_, &playerBody_};
+            playerMover_.step(dtSec, mappedInput_.walkForward, mappedInput_.walkStrafe,
+                              orbitYawRad_, gait, false, world_, &obstacles);
+
+            std::vector<WalkablePlatform> platforms;
+            if (activeVehicleClass_ == FleetVehicleClass::FERRY_SHIP ||
+                activeVehicleClass_ == FleetVehicleClass::CITY_BUS) {
+                WalkablePlatform vp{};
+                vp.bodyId = 1;
+                vp.centerX = playerBody_.pos.x;
+                vp.centerY = playerBody_.pos.y - playerBody_.halfExtents.y;
+                vp.centerZ = playerBody_.pos.z;
+                const Vec3d fwdV = playerBody_.orientation.rotate({1.0, 0.0, 0.0});
+                vp.yawRad = std::atan2(-fwdV.z, fwdV.x);
+                vp.halfWidthX = static_cast<float>(playerBody_.halfExtents.z);
+                vp.halfLengthZ = static_cast<float>(playerBody_.halfExtents.x);
+                vp.deckTopOffsetY = (activeVehicleClass_ == FleetVehicleClass::FERRY_SHIP) ? 2.4f : 0.45f;
+                platforms.push_back(vp);
+            }
+            movingPlatform_.update(playerMover_.state.posX, playerMover_.state.posY, playerMover_.state.posZ,
+                                   playerMover_.state.facingYawRad, static_cast<float>(GwtsPlayerMover::kCapsuleRadiusM),
+                                   platforms);
+
+            std::vector<MovingVehicleBumper> bumpers;
+            if (ambientTrainInitialized_ && !ambientTrain_.cars.empty()) {
+                for (size_t ci = 0; ci < ambientTrain_.cars.size(); ++ci) {
+                    const auto& car = ambientTrain_.cars[ci];
+                    MovingVehicleBumper mb{};
+                    mb.vehicleId = 9000 + static_cast<int32_t>(ci);
+                    mb.centerX = car.centerX;
+                    mb.centerY = car.centerY + 1.6;
+                    mb.centerZ = car.centerZ;
+                    mb.yawRad = car.yawRad;
+                    mb.halfWidthX = 1.6f;
+                    mb.halfHeightY = 1.8f;
+                    mb.halfLengthZ = static_cast<float>(car.carLengthM * 0.5);
+                    mb.velX = std::cos(car.yawRad) * ambientTrain_.speedMps;
+                    mb.velZ = -std::sin(car.yawRad) * ambientTrain_.speedMps;
+                    bumpers.push_back(mb);
+                }
+            }
+            depentrateCharacterVsMovingVehicles(
+                prevX, prevZ,
+                playerMover_.state.posX, playerMover_.state.posY, playerMover_.state.posZ,
+                static_cast<float>(GwtsPlayerMover::kCapsuleRadiusM),
+                static_cast<float>(GwtsPlayerMover::kCapsuleHeightM), bumpers);
+
+            targetX_ = playerMover_.state.posX;
+            targetY_ = playerMover_.state.posY;
+            targetZ_ = playerMover_.state.posZ;
+            playerYawRad_ = playerMover_.state.facingYawRad;
+            speedMps_ = playerMover_.state.horizSpeedMps;
             entryExit_.resetOnFoot(targetX_, targetY_, targetZ_, playerYawRad_);
+
+            GwtsFootIK::solveStandingSlope(targetX_, targetY_, targetZ_, playerYawRad_,
+                                           orbitDistM_, world_, playerPoseOverride_);
+            handIk_.evaluateNozzleOrHandle(walkaround_.fuel.stage == FuelHoseStage::HOLDING_NOZZLE,
+                                           walkaround_.cargo.carryingPallet ? 0.65f : 0.0f,
+                                           playerPoseOverride_);
+
+            const FootstepEvent fs = footstepTracker_.update(
+                dtSec, playerMover_.state.grounded, playerMover_.state.slidingSlope,
+                playerMover_.state.horizSpeedMps, static_cast<float>(playerMover_.state.velY),
+                false, playerMover_.state.groundSurface, weatherEngine_.state().wetness);
+            if (fs.triggered) {
+                audioEngine_.triggerFootstep(fs.surface, fs.intensity01, fs.pitchJitter);
+            }
+
+            float fuelF = static_cast<float>(playerFuelLevel01_);
+            walkaround_.updateFueling(dtSec, interactBtnHeld_,
+                                      playerBody_.pos.x, playerBody_.pos.y - playerBody_.halfExtents.y, playerBody_.pos.z,
+                                      fuelF, career_.balanceEur);
+            playerFuelLevel01_ = fuelF;
         } else {
             const Vec3d cp = entryExit_.characterWorldPos();
             targetX_ = cp.x;
@@ -5472,7 +5933,7 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
         );
     }
 
-    const double steerRad = std::clamp(-steerCtrl * (0.52 / (1.0 + absSpeed * 0.035)), -0.52, 0.52);
+    const double steerRad = std::clamp(-steerCtrl * (0.56 / (1.0 + absSpeed * 0.022)), -0.56, 0.56);
 
     // 1. Multi-wheel sphere-cast suspension & zero-sink ground alignment
     playerSuspension_.update(playerBody_, world_, dtSec, weatherEngine_.state().blackIceMask, true);
@@ -5578,7 +6039,7 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
 
             const Vec3d tireWorldForce{
                 wFwd.x * reqLongForce + wRgt.x * tf.latForceN,
-                0.0,
+                wFwd.y * reqLongForce + wRgt.y * tf.latForceN,
                 wFwd.z * reqLongForce + wRgt.z * tf.latForceN
             };
             playerBody_.applyForceAtWorldPoint(tireWorldForce, {ws.worldHubX, ws.groundHitY + 0.15, ws.worldHubZ});
@@ -5613,8 +6074,8 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
         playerBody_.vel.y += (playerBody_.forceAccum.y * playerBody_.invMass - RigidBodyWorld::kGravityMps2) * dtSec;
         playerBody_.vel.z += (playerBody_.forceAccum.z * playerBody_.invMass) * dtSec;
 
-        playerBody_.vel.x *= std::max(0.0, 1.0 - dtSec * 0.045);
-        playerBody_.vel.z *= std::max(0.0, 1.0 - dtSec * 0.045);
+        playerBody_.vel.x *= std::max(0.0, 1.0 - dtSec * 0.012);
+        playerBody_.vel.z *= std::max(0.0, 1.0 - dtSec * 0.012);
 
         const double spdHoriz = std::hypot(playerBody_.vel.x, playerBody_.vel.z);
         if ((playerBrakes_.parkingBrake || brake01 > 0.08) && spdHoriz < 0.45 && throttle01 < 0.05) {
@@ -5650,7 +6111,7 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
             playerBody_.vel.x *= std::max(0.0, 1.0 - dtSec * 2.5);
             playerBody_.vel.z *= std::max(0.0, 1.0 - dtSec * 2.5);
         }
-        playerBody_.angVel.y = std::clamp(playerBody_.angVel.y * std::max(0.0, 1.0 - dtSec * 3.8), -1.85, 1.85);
+        playerBody_.angVel.y = std::clamp(playerBody_.angVel.y * std::max(0.0, 1.0 - dtSec * 0.90), -1.85, 1.85);
 
         playerBody_.pos.x = std::clamp(playerBody_.pos.x + playerBody_.vel.x * dtSec, -31800.0, 31800.0);
         playerBody_.pos.y += playerBody_.vel.y * dtSec;
@@ -5771,6 +6232,12 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
     const Vec3d finalFwd = playerBody_.orientation.rotate({1.0, 0.0, 0.0});
     playerYawRad_ = std::atan2(-finalFwd.z, finalFwd.x);
     speedMps_ = std::hypot(playerBody_.vel.x, playerBody_.vel.z);
+    if (walkaround_.fuel.stage == FuelHoseStage::PLUGGED_IN || walkaround_.fuel.stage == FuelHoseStage::PUMPING) {
+        float fuelF = static_cast<float>(playerFuelLevel01_);
+        walkaround_.updateFueling(dtSec, false, playerBody_.pos.x, playerBody_.pos.y - playerBody_.halfExtents.y, playerBody_.pos.z,
+                                  fuelF, career_.balanceEur);
+        playerFuelLevel01_ = fuelF;
+    }
     (void)primarySurf;
 }
 

@@ -113,7 +113,7 @@ RoadPolySegment makeSegment(int32_t id, const std::string& routeName, RoadTier t
 
 double computeJunctionTrimRadius(const RoadJunction& j) {
     if (j.kind == RoadJunctionKind::OFF_RAMP_DIVERGE || j.kind == RoadJunctionKind::ON_RAMP_MERGE) {
-        return std::max(14.0, j.radiusM * 0.78);
+        return 11.5;
     }
     if (j.isRoundabout) {
         return std::max(18.0, j.radiusM * 0.88);
@@ -369,9 +369,13 @@ void RoadIntersectionSolver::solve(std::vector<RoadPolySegment>& segments,
 
         bool foundJunc = false;
         for (auto& j : junctions) {
-            if ((j.x - gx) * (j.x - gx) + (j.z - gz) * (j.z - gz) < 28.0 * 28.0) {
-                j.kind = gore.isOffRampDiverge ? RoadJunctionKind::OFF_RAMP_DIVERGE : RoadJunctionKind::ON_RAMP_MERGE;
-                j.y = gy;
+            if ((j.x - gx) * (j.x - gx) + (j.z - gz) * (j.z - gz) < 28.0 * 28.0 &&
+                std::abs(j.y - gy) < kGradeSeparationMinM) {
+                if (j.kind == RoadJunctionKind::OFF_RAMP_DIVERGE ||
+                    j.kind == RoadJunctionKind::ON_RAMP_MERGE) {
+                    j.kind = gore.isOffRampDiverge ? RoadJunctionKind::OFF_RAMP_DIVERGE : RoadJunctionKind::ON_RAMP_MERGE;
+                    j.y = gy;
+                }
                 pushUniqueApproachAngle(j.approachAnglesRad, std::atan2(outDirZ, outDirX));
                 foundJunc = true;
                 break;

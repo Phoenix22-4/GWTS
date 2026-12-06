@@ -784,14 +784,14 @@ void testEuropeanHubSpawnsAndSlopeGrounding() {
     }
 
     // Verify tireBottomY kisses sloped asphalt road surface without floating or sinking on an inclined bridge ramp
-    // Metro West Viaduct approach ramp climbs smoothly along +X around (-1450, 200)
+    // E50_Metro_WestRamp climbs smoothly along +X around (-200, 0)
     GroundHit rampGh{};
-    world.sampleGroundSurface(-1450.0, 200.0, 250.0, GroundLayerMask::ALL_SOLID, rampGh);
+    world.sampleGroundSurface(-200.0, 0.0, 250.0, GroundLayerMask::ALL_SOLID, rampGh);
     assert(rampGh.hit);
 
     RigidBody truckBody;
     truckBody.configureBoxMass(18500.0, {4.4, 1.45, 1.25});
-    truckBody.pos = {-1450.0, rampGh.hitY + 1.45, 200.0};
+    truckBody.pos = {-200.0, rampGh.hitY + 1.45, 0.0};
     truckBody.orientation = Quatd::identity();
 
     VehicleSuspensionSystem susp;

@@ -104,10 +104,17 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             event.sensor.type == Sensor.TYPE_ROTATION_VECTOR
         ) {
             SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-            SensorManager.getOrientation(rotationMatrix, orientationAngles)
-            // In landscape orientation, pitch (index 1) reflects left/right steering wheel tilt
-            val rot = windowManager.defaultDisplay?.rotation ?: Surface.ROTATION_90
-            if (rot == Surface.ROTATION_270) orientationAngles[1].toDouble() else -orientationAngles[1].toDouble()
+            val rot = display?.rotation ?: Surface.ROTATION_90
+            // rotationMatrix[7] is world-Up dotted with portrait +Y axis (screen-left/right axis in landscape)
+            // asin(clamp(R[7])) stays smooth and free of Euler gimbal mixing at any phone holding tilt angle
+            val uy = kotlin.math.max(-1.0f, kotlin.math.min(1.0f, rotationMatrix[7]))
+            val ux = kotlin.math.max(-1.0f, kotlin.math.min(1.0f, rotationMatrix[6]))
+            when (rot) {
+                Surface.ROTATION_270 -> -kotlin.math.asin(uy.toDouble())
+                Surface.ROTATION_0   -> -kotlin.math.asin(ux.toDouble())
+                Surface.ROTATION_180 ->  kotlin.math.asin(ux.toDouble())
+                else                 ->  kotlin.math.asin(uy.toDouble())
+            }
         } else {
             val ax = event.values[0].toDouble()
             val ay = event.values[1].toDouble()

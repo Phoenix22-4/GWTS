@@ -961,7 +961,7 @@
 **Phase Goal:** Build a real-world articulated skeletal human character with grounded Mover 2.0 locomotion, foot IK, interactive dashboard/cargo controls on foot, and living city pedestrians who obey sidewalks, crosswalks, and weather.
 **Dependencies:** Phase 06 Complete `[x]`.
 
-- [ ] **Task 07.01 — Skinned Skeletal Human Rig & GPU Linear-Blend Skinning Shader**
+- [x] **Task 07.01 — Skinned Skeletal Human Rig & GPU Linear-Blend Skinning Shader**
   - **Objective:** Replace any rigid capsule/block person with a real-world anatomical human character (`22`-bone skeleton) and GPU skinning.
   - **UE5.8 Reference:** `USkeletalMeshComponent` + GPU Skin Cache.
   - **Module Targets:** `app/src/main/cpp/gwts_character_skin.hpp`, `app/src/main/cpp/gwts_character_skin.cpp`.
@@ -973,7 +973,7 @@
   - **Mobile Constraint:** Max `32` bones per character keeps vertex shader uniform footprint tiny for Mali-G57 MC2.
   - **Verification:** Bone-matrix sanity test verifies clean walk, sprint, climb, and steering animation poses with zero mesh tearing.
 
-- [ ] **Task 07.02 — Mover 2.0 Grounded Locomotion, Curb Stepping & Anti-Spin Camera**
+- [x] **Task 07.02 — Mover 2.0 Grounded Locomotion, Curb Stepping & Anti-Spin Camera**
   - **Objective:** Ensure on-foot movement feels responsive, grounded, and solid—never sliding like ice, never rotating nearby parked vehicles, and smoothly climbing curbs/stairs.
   - **UE5.8 Reference:** UE5.8 **Mover 2.0** (`UMoverComponent`) Grounded Movement Mode.
   - **Module Targets:** `app/src/main/cpp/gwts_player_mover.hpp`, `app/src/main/cpp/gwts_player_mover.cpp`.
@@ -985,7 +985,7 @@
   - **Mobile Constraint:** Dedicated left thumbstick movement pad + right-screen drag camera look + Jump/Vault/Sprint/Interact buttons.
   - **Verification:** Automated movement test walks 200 m away from parked truck while orbiting camera `360°`, asserting truck transform delta `== 0.0`.
 
-- [ ] **Task 07.03 — Two-Bone Foot IK & Slope Ground Placement**
+- [x] **Task 07.03 — Two-Bone Foot IK & Slope Ground Placement**
   - **Objective:** Plant character feet squarely on uneven hillsides, curbs, stairs, and vehicle running boards without hovering or ankle clipping.
   - **UE5.8 Reference:** Control Rig **Full-Body / Two-Bone Foot IK**.
   - **Module Targets:** `app/src/main/cpp/gwts_foot_ik.hpp`, `app/src/main/cpp/gwts_foot_ik.cpp`.
@@ -997,7 +997,7 @@
   - **Mobile Constraint:** Disabled automatically beyond `35 m` (`LOD1` pedestrians use direct pelvis height snap).
   - **Verification:** Slope-stand test on `0°`, `15°`, and stair meshes verifies `|soleY - groundY| <= 0.005 m`.
 
-- [ ] **Task 07.04 — Procedural Hand IK for Steering Wheel, Gearshift, Door Handles & Fuel Nozzle**
+- [x] **Task 07.04 — Procedural Hand IK for Steering Wheel, Gearshift, Door Handles & Fuel Nozzle**
   - **Objective:** Animate driver hands gripping the turning steering wheel, shifting gears, grabbing door handles, and holding fuel pump nozzles.
   - **UE5.8 Reference:** Control Rig Aim/Hand IK Constraints.
   - **Module Targets:** `app/src/main/cpp/gwts_hand_ik.hpp`, `app/src/main/cpp/gwts_hand_ik.cpp`.
@@ -1009,7 +1009,7 @@
   - **Mobile Constraint:** Runs solely for player + nearest 4 visible AI drivers inside `30 m`.
   - **Verification:** Cockpit camera inspection confirms synchronized hand-to-wheel rotation and gearshift reach animation.
 
-- [ ] **Task 07.05 — On-Foot World Interaction Raycaster & Radial Context Prompt**
+- [x] **Task 07.05 — On-Foot World Interaction Raycaster & Radial Context Prompt**
   - **Objective:** Allow players on foot to interact naturally with doors, trailers, fuel pumps, depot dispatchers, switches, and cargo crates.
   - **UE5.8 Reference:** Enhanced Interaction Trace + Focus Highlight.
   - **Module Targets:** `app/src/main/cpp/gwts_interaction_ray.hpp`, `app/src/main/cpp/gwts_interaction_ray.cpp`.
@@ -1021,7 +1021,7 @@
   - **Mobile Constraint:** Large thumb-friendly `[INTERACT]` action button appears cleanly on right HUD edge.
   - **Verification:** Walk-around interaction suite triggers every world prompt type cleanly without false triggers through solid walls.
 
-- [ ] **Task 07.06 — Physical Walk-Around Pre-Trip Inspection, Fueling & Cargo Handling**
+- [x] **Task 07.06 — Physical Walk-Around Pre-Trip Inspection, Fueling & Cargo Handling**
   - **Objective:** Bring real-world trucking immersion on foot: pump fuel manually, inspect engine/tires, couple trailer hoses, and load warehouse pallets.
   - **UE5.8 Reference:** Interactive Actor Components & Attachment Sockets.
   - **Module Targets:** `app/src/main/cpp/gwts_walkaround.hpp`, `app/src/main/cpp/gwts_walkaround.cpp`.
@@ -1033,7 +1033,7 @@
   - **Mobile Constraint:** Hose curve renders as 12-segment lightweight ribbon strip.
   - **Verification:** Complete fuel station stop (Park -> Exit -> Grab Nozzle -> Pump 120L -> Replace Nozzle -> Drive) passes cleanly.
 
-- [ ] **Task 07.07 — Mass-Driven Living Pedestrian AI (Sidewalks, Crosswalks & Schedules)**
+- [x] **Task 07.07 — Mass-Driven Living Pedestrian AI (Sidewalks, Crosswalks & Schedules)**
   - **Objective:** Populate city sidewalks, bus stops, train stations, and ferry terminals with hundreds of realistic walking people who behave like real life.
   - **UE5.8 Reference:** **Mass Framework** + **MetaHuman Crowd** mobile LOD pipeline.
   - **Module Targets:** `app/src/main/cpp/gwts_pedestrian_mass.hpp`, `app/src/main/cpp/gwts_pedestrian_mass.cpp`.
@@ -1045,7 +1045,7 @@
   - **Mobile Constraint:** Only closest `28` pedestrians run full 22-bone GPU skinning (`LOD0`); `28–150 m` use baked Vertex-Animation Texture (VAT) walk cycles (`1` draw call per archetype).
   - **Verification:** City intersection observation test confirms pedestrians wait on Red, cross cleanly on Green, and never walk inside buildings or car bodies.
 
-- [ ] **Task 07.08 — Pedestrian Time-of-Day Density, Weather Reactions & Ambient Life**
+- [x] **Task 07.08 — Pedestrian Time-of-Day Density, Weather Reactions & Ambient Life**
   - **Objective:** Make cities feel alive—busy morning commuters, afternoon shoppers, umbrellas in rain, and quiet late-night streets.
   - **UE5.8 Reference:** Mass Spawner Curves driven by `WorldClock` & `WeatherSystem`.
   - **Module Targets:** `app/src/main/cpp/gwts_crowd_scheduler.hpp`, `app/src/main/cpp/gwts_crowd_scheduler.cpp`.
@@ -1057,7 +1057,7 @@
   - **Mobile Constraint:** Caps night crowd early to prioritize night streetlight & headlight GPU budget.
   - **Verification:** 24-hour city plaza timelapse verifies smooth rush-hour peak, rain umbrella deployment, and quiet night transition.
 
-- [ ] **Task 07.09 — Visible Articulated AI Drivers Inside Passing Cars, Trucks & Buses**
+- [x] **Task 07.09 — Visible Articulated AI Drivers Inside Passing Cars, Trucks & Buses**
   - **Objective:** Ensure oncoming and overtaking vehicles are not empty ghost cars—drivers sit visibly behind steering wheels.
   - **UE5.8 Reference:** Lightweight Seated Character Socket Attachment.
   - **Module Targets:** `app/src/main/cpp/gwts_ai_driver_visuals.hpp`, `app/src/main/cpp/gwts_ai_driver_visuals.cpp`.
@@ -1069,7 +1069,7 @@
   - **Mobile Constraint:** Automatically culls interior drivers beyond `65 m` where tinted glass takes over.
   - **Verification:** Windshield camera inspection across passing AI traffic confirms seated drivers with zero roof/door clipping.
 
-- [ ] **Task 07.10 — Character Physics Collision vs Moving Vehicles & Platforms**
+- [x] **Task 07.10 — Character Physics Collision vs Moving Vehicles & Platforms**
   - **Objective:** Guarantee solid rigid interaction between walking humans and moving trucks, buses, trains, and ships—never clipping through hoods or falling off ferry decks.
   - **UE5.8 Reference:** Mover 2.0 Moving Base Tracking + Capsule Push-Out.
   - **Module Targets:** `app/src/main/cpp/gwts_moving_platform.hpp`, `app/src/main/cpp/gwts_moving_platform.cpp`.
@@ -1081,7 +1081,7 @@
   - **Mobile Constraint:** Uses continuous swept capsule check against fast vehicles.
   - **Verification:** Ferry deck walk + moving AI car bump tests confirm zero pass-through and stable deck footing while vessel turns.
 
-- [ ] **Task 07.11 — Grounded Character Audio Footsteps, Breathing & Cloth Foley**
+- [x] **Task 07.11 — Grounded Character Audio Footsteps, Breathing & Cloth Foley**
   - **Objective:** Sync crisp real-world footstep audio (asphalt, gravel, steel ferry deck, grass, puddle splash) to actual animation foot-plant frames.
   - **UE5.8 Reference:** AnimNotify Foot-Plant Events -> Spatial Audio.
   - **Module Targets:** `app/src/main/cpp/gwts_footsteps.hpp`, `app/src/main/cpp/gwts_footsteps.cpp`.
@@ -1094,9 +1094,9 @@
   - **Verification:** Walk/sprint surface transition test (Asphalt -> Grass -> Steel Ferry Deck) confirms exact cadence & surface sound match.
 
 **Phase 07 Exit Gate:**
-- [ ] All Tasks `07.01`–`07.11` implemented, tested, and ticked `[x]`.
-- [ ] Player walks smoothly with foot IK, never spins parked vehicles, interacts with fuel/cargo/doors on foot, and living crowds obey traffic signals at >= 60 FPS.
-- [ ] **Phase 07 Complete Status:** `[ ] NOT STARTED` -> Move to Phase 08 ONLY when `11/11` tasks pass.
+- [x] All Tasks `07.01`–`07.11` implemented, tested, and ticked `[x]`.
+- [x] Player walks smoothly with foot IK, never spins parked vehicles, interacts with fuel/cargo/doors on foot, and living crowds obey traffic signals at >= 60 FPS.
+- [x] **Phase 07 Complete Status:** `[x] COMPLETE (11/11)` — Verified & Ready for Phase 08.
 
 ---
 

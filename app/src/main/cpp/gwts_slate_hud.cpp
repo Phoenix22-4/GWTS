@@ -246,6 +246,10 @@ SlateHudLayout SlateHudLayout::compute(float viewportW, float viewportH, float d
         l.tiltCalibBtn  = {mR - dp(4.0f) - dp(148.0f), mB - dp(54.0f) - dp(6.0f), dp(148.0f), dp(54.0f)};
     }
 
+    // Phase 07 On-Foot Primary Thumb Controls (>= 64dp touch target, swapped cleanly with pedals)
+    l.sprintBtn   = {l.accelPedalBtn.x, mB - dp(68.0f), dp(64.0f), dp(68.0f)};
+    l.interactBtn = {l.brakePedalBtn.x, mB - dp(68.0f), dp(64.0f), dp(68.0f)};
+
     const float towW = std::min(dp(236.0f), usableW * 0.65f);
     const float towH = dp(48.0f);
     l.towRecoveryBtn = {mL + (usableW - towW) * 0.5f, l.compassTape.y + l.compassTape.h + dp(14.0f), towW, towH};

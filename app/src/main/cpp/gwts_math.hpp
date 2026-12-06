@@ -18,6 +18,12 @@ struct Vec3d {
     }
 };
 
+struct Vec3f {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
 struct TransformD {
     Vec3d position;
     float yawRad = 0.0f;

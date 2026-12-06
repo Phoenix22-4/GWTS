@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <queue>
 #include <unordered_set>
 #include <zlib.h>
 
@@ -1362,6 +1363,202 @@ void RoadNetwork::build(const ContinentalTerrainWorld& world) {
         }
     }
     addSegmentsToBuckets(0);
+    buildRoutingGraph();
+}
+
+void RoadNetwork::buildRoutingGraph() {
+    graphNodes.clear();
+    if (segments.empty()) return;
+
+    constexpr double kCellM = 28.0;
+    std::unordered_map<int64_t, std::vector<int32_t>> grid;
+    auto cellKey = [&](double x, double z) -> int64_t {
+        const int32_t ix = static_cast<int32_t>(std::floor((x + 32000.0) / kCellM));
+        const int32_t iz = static_cast<int32_t>(std::floor((z + 32000.0) / kCellM));
+        return (static_cast<int64_t>(iz) << 24) | (static_cast<int64_t>(ix) & 0xFFFFFFLL);
+    };
+
+    auto insertPointNode = [&](double x, double y, double z, double mergeDistM) -> int32_t {
+        const int32_t cx = static_cast<int32_t>(std::floor((x + 32000.0) / kCellM));
+        const int32_t cz = static_cast<int32_t>(std::floor((z + 32000.0) / kCellM));
+        const double mergeD2 = mergeDistM * mergeDistM;
+        int32_t bestIdx = -1;
+        double bestD2 = mergeD2;
+        for (int32_t dz = -1; dz <= 1; ++dz) {
+            for (int32_t dx = -1; dx <= 1; ++dx) {
+                const int64_t key = (static_cast<int64_t>(cz + dz) << 24) | (static_cast<int64_t>(cx + dx) & 0xFFFFFFLL);
+                auto it = grid.find(key);
+                if (it == grid.end()) continue;
+                for (int32_t idx : it->second) {
+                    const auto& n = graphNodes[idx];
+                    if (std::abs(n.y - y) > 4.5) continue;
+                    const double d2 = (n.x - x) * (n.x - x) + (n.z - z) * (n.z - z);
+                    if (d2 <= bestD2) {
+                        bestD2 = d2;
+                        bestIdx = idx;
+                    }
+                }
+            }
+        }
+        if (bestIdx >= 0) return bestIdx;
+        const int32_t newIdx = static_cast<int32_t>(graphNodes.size());
+        graphNodes.push_back({x, y, z, {}});
+        grid[cellKey(x, z)].push_back(newIdx);
+        return newIdx;
+    };
+
+    auto addEdge = [&](int32_t a, int32_t b, float cost) {
+        if (a < 0 || b < 0 || a == b) return;
+        for (const auto& e : graphNodes[a].edges) {
+            if (e.first == b) return;
+        }
+        graphNodes[a].edges.emplace_back(b, cost);
+        graphNodes[b].edges.emplace_back(a, cost);
+    };
+
+    graphNodes.reserve(junctions.size() + segments.size());
+    for (const auto& j : junctions) {
+        const int32_t idx = static_cast<int32_t>(graphNodes.size());
+        graphNodes.push_back({j.x, j.y, j.z, {}});
+        grid[cellKey(j.x, j.z)].push_back(idx);
+    }
+
+    for (const auto& s : segments) {
+        const int32_t n0 = insertPointNode(s.x0, s.y0, s.z0, 11.0);
+        const int32_t n1 = insertPointNode(s.x1, s.y1, s.z1, 11.0);
+        float tierW = 1.0f;
+        switch (s.tier) {
+            case RoadTier::MOTORWAY:    tierW = 0.80f; break;
+            case RoadTier::ARTERIAL:    tierW = 1.00f; break;
+            case RoadTier::CITY_STREET: tierW = 1.18f; break;
+            case RoadTier::ALPINE_PASS: tierW = 1.25f; break;
+            case RoadTier::RURAL_DIRT:  tierW = 1.75f; break;
+        }
+        addEdge(n0, n1, static_cast<float>(std::max(1.0, s.lengthM)) * tierW);
+    }
+
+    // Link every trimmed approach segment endpoint cleanly into its junction node at matching elevation
+    for (size_t jIdx = 0; jIdx < junctions.size(); ++jIdx) {
+        const auto& j = junctions[jIdx];
+        const double linkR = j.radiusM + 26.0;
+        const double linkR2 = linkR * linkR;
+        const int32_t cx = static_cast<int32_t>(std::floor((j.x + 32000.0) / kCellM));
+        const int32_t cz = static_cast<int32_t>(std::floor((j.z + 32000.0) / kCellM));
+        const int radCells = static_cast<int>(std::ceil(linkR / kCellM));
+        for (int dz = -radCells; dz <= radCells; ++dz) {
+            for (int dx = -radCells; dx <= radCells; ++dx) {
+                const int64_t key = (static_cast<int64_t>(cz + dz) << 24) | (static_cast<int64_t>(cx + dx) & 0xFFFFFFLL);
+                auto it = grid.find(key);
+                if (it == grid.end()) continue;
+                for (int32_t nIdx : it->second) {
+                    if (nIdx == static_cast<int32_t>(jIdx)) continue;
+                    const auto& n = graphNodes[nIdx];
+                    if (std::abs(n.y - j.y) > 4.5) continue;
+                    const double d2 = (n.x - j.x) * (n.x - j.x) + (n.z - j.z) * (n.z - j.z);
+                    if (d2 <= linkR2) {
+                        addEdge(static_cast<int32_t>(jIdx), nIdx, static_cast<float>(std::max(1.0, std::sqrt(d2))));
+                    }
+                }
+            }
+        }
+    }
+}
+
+bool RoadNetwork::computeRoutePath(double startX, double startY, double startZ,
+                                   double destX, double destY, double destZ,
+                                   std::vector<std::array<double, 2>>& outWaypoints,
+                                   double& outTotalDistanceM) const {
+    outWaypoints.clear();
+    outTotalDistanceM = std::hypot(destX - startX, destZ - startZ);
+    if (graphNodes.empty()) return false;
+
+    const bool hasStartY = std::isfinite(startY) && startY > -1e6;
+    const bool hasDestY  = std::isfinite(destY)  && destY > -1e6;
+
+    int32_t startIdx = -1, goalIdx = -1;
+    double bestStartScore = 1e18, bestGoalScore = 1e18;
+    for (int32_t i = 0; i < static_cast<int32_t>(graphNodes.size()); ++i) {
+        const auto& n = graphNodes[i];
+        if (n.edges.empty()) continue;
+        const double dStart = std::hypot(n.x - startX, n.z - startZ);
+        const double sScore = dStart + (hasStartY ? std::abs(n.y - startY) * 8.0 : 0.0);
+        if (sScore < bestStartScore) { bestStartScore = sScore; startIdx = i; }
+
+        const double dGoal = std::hypot(n.x - destX, n.z - destZ);
+        const double gScore = dGoal + (hasDestY ? std::abs(n.y - destY) * 6.0 : 0.0);
+        if (gScore < bestGoalScore) { bestGoalScore = gScore; goalIdx = i; }
+    }
+
+    if (startIdx < 0 || goalIdx < 0) return false;
+    if (std::hypot(graphNodes[startIdx].x - startX, graphNodes[startIdx].z - startZ) > 2000.0 ||
+        std::hypot(graphNodes[goalIdx].x - destX, graphNodes[goalIdx].z - destZ) > 2000.0) {
+        return false;
+    }
+
+    const int32_t N = static_cast<int32_t>(graphNodes.size());
+    std::vector<float> gCost(N, 1e30f);
+    std::vector<int32_t> parent(N, -1);
+    std::vector<uint8_t> closed(N, 0);
+
+    using QItem = std::pair<float, int32_t>;
+    std::priority_queue<QItem, std::vector<QItem>, std::greater<QItem>> pq;
+    const double gx = graphNodes[goalIdx].x, gz = graphNodes[goalIdx].z;
+    auto hEst = [&](int32_t idx) -> float {
+        return static_cast<float>(std::hypot(graphNodes[idx].x - gx, graphNodes[idx].z - gz) * 0.78);
+    };
+
+    gCost[startIdx] = 0.0f;
+    pq.emplace(hEst(startIdx), startIdx);
+
+    bool found = false;
+    while (!pq.empty()) {
+        const auto [f, u] = pq.top();
+        pq.pop();
+        if (closed[u]) continue;
+        closed[u] = 1;
+        if (u == goalIdx) {
+            found = true;
+            break;
+        }
+        const float gu = gCost[u];
+        for (const auto& [v, w] : graphNodes[u].edges) {
+            if (closed[v]) continue;
+            const float cand = gu + w;
+            if (cand < gCost[v]) {
+                gCost[v] = cand;
+                parent[v] = u;
+                pq.emplace(cand + hEst(v), v);
+            }
+        }
+    }
+    if (!found) return false;
+
+    std::vector<int32_t> rev;
+    for (int32_t cur = goalIdx; cur >= 0; cur = parent[cur]) {
+        rev.push_back(cur);
+        if (cur == startIdx) break;
+    }
+    std::reverse(rev.begin(), rev.end());
+
+    outWaypoints.reserve(rev.size() + 2);
+    outWaypoints.push_back({startX, startZ});
+    for (int32_t idx : rev) {
+        const double px = graphNodes[idx].x, pz = graphNodes[idx].z;
+        if (std::hypot(px - outWaypoints.back()[0], pz - outWaypoints.back()[1]) > 4.0) {
+            outWaypoints.push_back({px, pz});
+        }
+    }
+    if (std::hypot(destX - outWaypoints.back()[0], destZ - outWaypoints.back()[1]) > 4.0) {
+        outWaypoints.push_back({destX, destZ});
+    }
+
+    double sumDist = 0.0;
+    for (size_t i = 1; i < outWaypoints.size(); ++i) {
+        sumDist += std::hypot(outWaypoints[i][0] - outWaypoints[i - 1][0],
+                              outWaypoints[i][1] - outWaypoints[i - 1][1]);
+    }
+    outTotalDistanceM = sumDist;
+    return outWaypoints.size() >= 2;
 }
 
 void RoadNetwork::addSplineRoute(const std::string& name, RoadTier tier,
@@ -1518,7 +1715,7 @@ const RoadJunction* RoadNetwork::findNearestJunction(double x, double z, double 
 }
 
 bool RoadNetwork::sampleJunctionAt(double x, double z, double& outY, double& outRadius) const {
-    const RoadJunction* best = findNearestJunction(x, z, 28.0);
+    const RoadJunction* best = findNearestJunction(x, z, 36.0);
     if (!best) return false;
     const double dx = x - best->x;
     const double dz = z - best->z;
@@ -1535,7 +1732,7 @@ bool RoadNetwork::sampleRoadAt(double x, double z, RoadSample& out, bool surface
     out.inCarveZone = false;
     out.distanceM = 1e18;
 
-    const RoadJunction* junc = findNearestJunction(x, z, 28.0);
+    const RoadJunction* junc = findNearestJunction(x, z, 36.0);
     double juncDist = 1e18;
     if (junc) {
         juncDist = std::sqrt((x - junc->x) * (x - junc->x) + (z - junc->z) * (z - junc->z));
@@ -1688,9 +1885,10 @@ void RoadNetwork::querySegmentsInRadius(double x, double z, double radiusM, std:
 double RoadNetwork::applyRoadbedCarving(double x, double z, double terrainY, RoadSample& scratch) const {
     if (!sampleRoadAt(x, z, scratch, true)) return terrainY;
     if (!scratch.inCarveZone) return terrainY;
-    const double maxAllowedY = scratch.roadDeckY - 0.05;
+    const double maxAllowedY = scratch.roadDeckY - 0.36;
     if (scratch.onRoadSurface) return std::min(terrainY, maxAllowedY);
-    return WorldNoise::lerp(terrainY, std::min(terrainY, maxAllowedY), scratch.embankmentBlend);
+    const double skirtAllowedY = scratch.roadDeckY - 0.24;
+    return WorldNoise::lerp(terrainY, std::min(terrainY, skirtAllowedY), scratch.embankmentBlend);
 }
 
 bool RoadNetwork::buildCellRoadMesh(double cellOriginX, double cellOriginZ, double cellSizeM, RichMeshData& outMesh) const {
@@ -1706,7 +1904,7 @@ bool RoadNetwork::buildCellRoadMesh(double cellOriginX, double cellOriginZ, doub
         if (!isInsideCell(j.x, j.z, cellOriginX, cellOriginZ, cellSizeM)) continue;
         const float cx = static_cast<float>(j.x - cellOriginX);
         const float cz = static_cast<float>(j.z - cellOriginZ);
-        const float cy = static_cast<float>(j.y + 0.025);
+        const float cy = static_cast<float>(j.y + 0.055);
         const auto& jSpec = roadTierSpec(j.primaryTier);
 
         if (!j.isRoundabout && j.approachAnglesRad.size() >= 3) {
@@ -1906,9 +2104,9 @@ bool RoadNetwork::buildCellRoadMesh(double cellOriginX, double cellOriginZ, doub
                 const auto& s = segments[segId];
                 if (!isSegmentOwnedByCell(s.x0, s.z0, s.x1, s.z1, cellOriginX, cellOriginZ, cellSizeM)) continue;
                 const auto& spec = roadTierSpec(s.tier);
-                const float hw = spec.halfWidthM, sh = hw + spec.shoulderM, skirtOut = sh + 2.8f;
-                const float lx0 = static_cast<float>(s.x0 - cellOriginX), ly0 = static_cast<float>(s.y0 + 0.02), lz0 = static_cast<float>(s.z0 - cellOriginZ);
-                const float lx1 = static_cast<float>(s.x1 - cellOriginX), ly1 = static_cast<float>(s.y1 + 0.02), lz1 = static_cast<float>(s.z1 - cellOriginZ);
+                const float hw = spec.halfWidthM, sh = hw + spec.shoulderM, skirtOut = sh + 3.4f;
+                const float lx0 = static_cast<float>(s.x0 - cellOriginX), ly0 = static_cast<float>(s.y0 + 0.05), lz0 = static_cast<float>(s.z0 - cellOriginZ);
+                const float lx1 = static_cast<float>(s.x1 - cellOriginX), ly1 = static_cast<float>(s.y1 + 0.05), lz1 = static_cast<float>(s.z1 - cellOriginZ);
                 const float rx = static_cast<float>(s.rightX), rz = static_cast<float>(s.rightZ);
                 const float dx = static_cast<float>(s.dirX), dz = static_cast<float>(s.dirZ);
                 const float segLen = static_cast<float>(s.lengthM);
@@ -1918,7 +2116,7 @@ bool RoadNetwork::buildCellRoadMesh(double cellOriginX, double cellOriginZ, doub
                 // Suppress curbs, jersey medians & guardrails whenever a segment crosses inside a junction plaza!
                 const double midX = (s.x0 + s.x1) * 0.5;
                 const double midZ = (s.z0 + s.z1) * 0.5;
-                const RoadJunction* jMid = s.isBridge ? nullptr : findNearestJunction(midX, midZ, 32.0);
+                const RoadJunction* jMid = s.isBridge ? nullptr : findNearestJunction(midX, midZ, 36.0);
                 const bool inJunctionZone = (jMid != nullptr) &&
                     (((midX - jMid->x) * (midX - jMid->x) + (midZ - jMid->z) * (midZ - jMid->z)) <= (jMid->radiusM + 10.0) * (jMid->radiusM + 10.0));
 
@@ -1933,8 +2131,15 @@ bool RoadNetwork::buildCellRoadMesh(double cellOriginX, double cellOriginZ, doub
                 };
 
                 if (!s.isBridge && !s.isTunnel) {
-                    appendQuadComputedNormal(verts, inds, lx0 - rx * skirtOut, bank0Y(-sh, -0.50f), lz0 - rz * skirtOut, lx0 - rx * sh, bank0Y(-sh, -0.03f), lz0 - rz * sh, lx1 - rx * sh, bank1Y(-sh, -0.03f), lz1 - rz * sh, lx1 - rx * skirtOut, bank1Y(-sh, -0.50f), lz1 - rz * skirtOut, 0.30f, 0.28f, 0.22f);
-                    appendQuadComputedNormal(verts, inds, lx0 + rx * sh, bank0Y(sh, -0.03f), lz0 + rz * sh, lx0 + rx * skirtOut, bank0Y(sh, -0.50f), lz0 + rz * skirtOut, lx1 + rx * skirtOut, bank1Y(sh, -0.50f), lz1 + rz * skirtOut, lx1 + rx * sh, bank1Y(sh, -0.03f), lz1 + rz * sh, 0.30f, 0.28f, 0.22f);
+                    const bool isOverpassApproach =
+                        (s.routeName == "E50_Metro_WestRamp" || s.routeName == "E50_Metro_EastRamp" ||
+                         s.routeName.rfind("Interchange", 0) == 0);
+                    const float skirtDepth = isOverpassApproach ? -9.5f : -1.6f;
+                    const float skirtR = isOverpassApproach ? 0.44f : 0.30f;
+                    const float skirtG = isOverpassApproach ? 0.44f : 0.28f;
+                    const float skirtB = isOverpassApproach ? 0.42f : 0.22f;
+                    appendQuadComputedNormal(verts, inds, lx0 - rx * skirtOut, bank0Y(-sh, skirtDepth), lz0 - rz * skirtOut, lx0 - rx * sh, bank0Y(-sh, -0.03f), lz0 - rz * sh, lx1 - rx * sh, bank1Y(-sh, -0.03f), lz1 - rz * sh, lx1 - rx * skirtOut, bank1Y(-sh, skirtDepth), lz1 - rz * skirtOut, skirtR, skirtG, skirtB);
+                    appendQuadComputedNormal(verts, inds, lx0 + rx * sh, bank0Y(sh, -0.03f), lz0 + rz * sh, lx0 + rx * skirtOut, bank0Y(sh, skirtDepth), lz0 + rz * skirtOut, lx1 + rx * skirtOut, bank1Y(sh, skirtDepth), lz1 + rz * skirtOut, lx1 + rx * sh, bank1Y(sh, -0.03f), lz1 + rz * sh, skirtR, skirtG, skirtB);
                 }
                 appendQuadComputedNormal(verts, inds, lx0 - rx * sh, bank0Y(-sh, -0.025f), lz0 - rz * sh, lx0 + rx * sh, bank0Y(sh, -0.025f), lz0 + rz * sh, lx1 + rx * sh, bank1Y(sh, -0.025f), lz1 + rz * sh, lx1 - rx * sh, bank1Y(-sh, -0.025f), lz1 - rz * sh, 0.36f, 0.35f, 0.32f);
                 appendQuadComputedNormal(verts, inds, lx0 - rx * hw, bank0Y(-hw), lz0 - rz * hw, lx0 + rx * hw, bank0Y(hw), lz0 + rz * hw, lx1 + rx * hw, bank1Y(hw), lz1 + rz * hw, lx1 - rx * hw, bank1Y(-hw), lz1 - rz * hw, ar, ag, ab);
@@ -2587,7 +2792,11 @@ double ContinentalTerrainWorld::sampleBaseRelief(double x, double z) const {
 
 double ContinentalTerrainWorld::sampleBasePlusHydrology(double x, double z) const {
     HydroSample hs;
-    return hydrology.applyTerrainCarving(x, z, sampleBaseRelief(x, z), hs);
+    double h = hydrology.applyTerrainCarving(x, z, sampleBaseRelief(x, z), hs);
+    if (hydrology.sampleInlandHydrology(x, z, hs) && !hs.hasInlandWater && hs.bankBlendWeight > 0.5) {
+        h = std::max(h, hs.minBankY);
+    }
+    return h;
 }
 
 double ContinentalTerrainWorld::sampleTerrainBeforeRail(double x, double z) const {
@@ -2597,11 +2806,7 @@ double ContinentalTerrainWorld::sampleTerrainBeforeRail(double x, double z) cons
 
 double ContinentalTerrainWorld::sampleTerrainHeight(double x, double z) const {
     RailSample railS;
-    HydroSample hydroS;
-    double h = railNetwork.applyRailbedGrounding(x, z, sampleTerrainBeforeRail(x, z), railS);
-    if (hydrology.sampleInlandHydrology(x, z, hydroS) && !hydroS.hasInlandWater && hydroS.bankBlendWeight > 0.5) {
-        h = std::max(h, hydroS.minBankY);
-    }
+    const double h = railNetwork.applyRailbedGrounding(x, z, sampleTerrainBeforeRail(x, z), railS);
     return std::clamp(h, -250.0, 2800.0);
 }
 
@@ -2758,7 +2963,7 @@ void ContinentalTerrainWorld::buildQuantizedTerrainCellMesh(double cellOriginX, 
             float moistureWeight = 0.0f;
 
             // Blend OSM road-corridor compacted gravel embankments so crops don't slice into road verges
-            if (roadNetwork.sampleRoadAt(wx, wz, vergeSample) && vergeSample.embankmentBlend > 0.02) {
+            if (roadNetwork.sampleRoadAt(wx, wz, vergeSample, true) && vergeSample.embankmentBlend > 0.02) {
                 const float vw = static_cast<float>(std::clamp(vergeSample.embankmentBlend, 0.0, 1.0));
                 colR = colR * (1.0f - vw * 0.72f) + 0.42f * (vw * 0.72f);
                 colG = colG * (1.0f - vw * 0.72f) + 0.40f * (vw * 0.72f);

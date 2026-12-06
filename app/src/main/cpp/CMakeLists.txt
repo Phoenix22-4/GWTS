@@ -64,6 +64,18 @@ add_library(
     gwts_class_ship.cpp
     gwts_class_plane.cpp
     gwts_career.cpp
+    gwts_audio.cpp
+    gwts_character_skin.cpp
+    gwts_player_mover.cpp
+    gwts_foot_ik.cpp
+    gwts_hand_ik.cpp
+    gwts_interaction_ray.cpp
+    gwts_walkaround.cpp
+    gwts_pedestrian_mass.cpp
+    gwts_crowd_scheduler.cpp
+    gwts_ai_driver_visuals.cpp
+    gwts_moving_platform.cpp
+    gwts_footsteps.cpp
     gwts_renderer.cpp
 )
 
@@ -80,6 +92,7 @@ find_library(log-lib log)
 find_library(android-lib android)
 find_library(GLESv3-lib GLESv3)
 find_library(EGL-lib EGL)
+find_library(opensles-lib OpenSLES)
 
 target_link_libraries(
     gwts_engine
@@ -87,6 +100,7 @@ target_link_libraries(
     ${android-lib}
     ${GLESv3-lib}
     ${EGL-lib}
+    ${opensles-lib}
     z
     m
 )

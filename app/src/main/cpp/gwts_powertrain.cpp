@@ -159,17 +159,22 @@ void PowertrainSystem::update(const PowertrainProfile& prof,
         : prof.gearRatios[std::clamp(state.currentGear - 1, 0, prof.forwardGearCount - 1)];
     const double totalRatio = gearRatio * prof.finalDriveRatio;
 
-    // Wheel-coupled engine RPM & smooth clutch launch blend
+    // Wheel-coupled engine RPM & torque-converter/heavy-clutch launch assist (prevents uphill 0 km/h stalls)
+    const double speedAbs = std::abs(vehicleSpeedMps);
     const double wheelSideRpm = std::abs(avgDrivenWheelOmega * totalRatio) * (60.0 / 6.283185307179586);
-    const double launchBlend = std::clamp(std::abs(vehicleSpeedMps) / 4.0, 0.20, 1.0);
+    const double launchBlend = std::clamp(0.76 + 0.24 * (speedAbs / 3.5), 0.76, 1.0);
+    const double converterTorqueMul = (thr > 0.04)
+        ? (1.0 + 0.48 * (1.0 - std::clamp(speedAbs / 5.5, 0.0, 1.0)))
+        : 1.0;
     if (state.mode == TransmissionMode::MANUAL_12_SPLITTER && thr < 0.04 && wheelSideRpm < prof.idleRpm * 0.72) {
         // Auto-clutch slip near idle so manual gearbox stays in user-selected gear without stalling
-        state.clutchEngagement = 0.12;
+        state.clutchEngagement = 0.14;
     } else {
-        state.clutchEngagement = (thr > 0.02 || std::abs(vehicleSpeedMps) > 2.5) ? launchBlend : 0.35;
+        state.clutchEngagement = (thr > 0.02 || speedAbs > 2.0) ? launchBlend : 0.42;
     }
 
-    const double targetRpm = std::max(prof.idleRpm + thr * 420.0, wheelSideRpm);
+    const double launchSpoolBoost = (1.0 - std::clamp(speedAbs / 6.0, 0.0, 1.0)) * 480.0;
+    const double targetRpm = std::max(prof.idleRpm + thr * (1150.0 + launchSpoolBoost), wheelSideRpm);
     state.engineRpm += (std::clamp(targetRpm, prof.idleRpm, prof.redlineRpm) - state.engineRpm) * std::min(1.0, dtSec * 8.5);
 
     if (state.selector == GearSelector::DRIVE && state.shiftCooldownSec <= 0.0) {
@@ -177,24 +182,26 @@ void PowertrainSystem::update(const PowertrainProfile& prof,
             // Load-aware real automatic truck/bus/car transmission (supports 12-speed skip-shifting under light load)
             const double dynUpshift = prof.upshiftRpm * (0.86 + 0.16 * thr);
             const double dynDownshift = prof.downshiftRpm * (0.94 + 0.14 * thr);
-            if (state.engineRpm > dynUpshift && state.currentGear < prof.forwardGearCount) {
+            if (state.engineRpm > dynUpshift && state.currentGear < prof.forwardGearCount && speedAbs > 2.2) {
                 const int32_t step = (prof.forwardGearCount >= 10 && thr < 0.46 && state.currentGear <= prof.forwardGearCount - 3) ? 2 : 1;
                 state.currentGear = std::min(prof.forwardGearCount, state.currentGear + step);
                 state.shiftCooldownSec = 0.44;
-            } else if (state.engineRpm < dynDownshift && state.currentGear > 1 && thr > 0.25) {
+            } else if ((state.engineRpm < dynDownshift && thr > 0.18 && state.currentGear > 1) ||
+                       (speedAbs < 2.2 && thr > 0.10 && state.currentGear > 1)) {
                 state.currentGear--;
-                state.shiftCooldownSec = 0.38;
+                state.shiftCooldownSec = 0.34;
             } else if (wheelSideRpm < prof.idleRpm * 0.95 && state.currentGear > 1 && thr < 0.10) {
                 state.currentGear--;
                 state.shiftCooldownSec = 0.30;
             }
         } else if (state.mode == TransmissionMode::SIMPLE_AUTO) {
-            if (state.engineRpm > prof.upshiftRpm && state.currentGear < prof.forwardGearCount) {
+            if (state.engineRpm > prof.upshiftRpm && state.currentGear < prof.forwardGearCount && speedAbs > 2.2) {
                 state.currentGear++;
                 state.shiftCooldownSec = 0.35;
-            } else if (state.engineRpm < prof.downshiftRpm && state.currentGear > 1 && thr > 0.22) {
+            } else if ((state.engineRpm < prof.downshiftRpm && thr > 0.18 && state.currentGear > 1) ||
+                       (speedAbs < 2.2 && thr > 0.10 && state.currentGear > 1)) {
                 state.currentGear--;
-                state.shiftCooldownSec = 0.32;
+                state.shiftCooldownSec = 0.30;
             } else if (wheelSideRpm < prof.idleRpm * 0.95 && state.currentGear > 1 && thr < 0.10) {
                 state.currentGear--;
                 state.shiftCooldownSec = 0.28;
@@ -213,11 +220,11 @@ void PowertrainSystem::update(const PowertrainProfile& prof,
     // Realistic automatic idle-creep when off-throttle below ~2 m/s (disabled in Manual/Sequential)
     double effThr = thr;
     if ((state.mode == TransmissionMode::REAL_AUTO || state.mode == TransmissionMode::SIMPLE_AUTO) &&
-        effThr < 0.01 && std::abs(vehicleSpeedMps) < 2.2) {
-        effThr = 0.10;
+        effThr < 0.01 && speedAbs < 2.2) {
+        effThr = 0.12;
     }
-    // Apply driveline mechanical efficiency (88%)
-    state.wheelDriveTorqueNm = engTq * effThr * totalRatio * state.clutchEngagement * 0.88;
+    // Apply driveline mechanical efficiency (90%) + torque-converter launch multiplication
+    state.wheelDriveTorqueNm = engTq * effThr * totalRatio * state.clutchEngagement * converterTorqueMul * 0.90;
     // Closed-throttle engine compression braking torque
     state.engineBrakeTorqueNm = (thr < 0.03)
         ? prof.peakTorqueNm * prof.engineBrakeFactor * std::abs(totalRatio) * ((state.engineRpm - prof.idleRpm) / std::max(1.0, prof.redlineRpm - prof.idleRpm))

@@ -1,10 +1,13 @@
 #pragma once
 
+#include "gwts_ai_driver_visuals.hpp"
 #include "gwts_asset_budget.hpp"
 #include "gwts_atmosphere.hpp"
+#include "gwts_audio.hpp"
 #include "gwts_braking.hpp"
 #include "gwts_buoyancy.hpp"
 #include "gwts_career.hpp"
+#include "gwts_character_skin.hpp"
 #include "gwts_class_bus.hpp"
 #include "gwts_class_car.hpp"
 #include "gwts_class_moto.hpp"
@@ -15,13 +18,18 @@
 #include "gwts_class_van.hpp"
 #include "gwts_cloud_layer.hpp"
 #include "gwts_crosswind.hpp"
+#include "gwts_crowd_scheduler.hpp"
 #include "gwts_decals.hpp"
 #include "gwts_door_animator.hpp"
 #include "gwts_entry_exit.hpp"
 #include "gwts_flight_dynamics.hpp"
 #include "gwts_foliage.hpp"
+#include "gwts_foot_ik.hpp"
+#include "gwts_footsteps.hpp"
 #include "gwts_gltf_loader.hpp"
+#include "gwts_hand_ik.hpp"
 #include "gwts_input_context.hpp"
+#include "gwts_interaction_ray.hpp"
 #include "gwts_interactive_props.hpp"
 #include "gwts_ktx2_loader.hpp"
 #include "gwts_light_cluster.hpp"
@@ -29,9 +37,12 @@
 #include "gwts_meshlet_asset.hpp"
 #include "gwts_mirror_renderer.hpp"
 #include "gwts_moto_damage.hpp"
+#include "gwts_moving_platform.hpp"
 #include "gwts_narrowphase.hpp"
 #include "gwts_pbr_post.hpp"
+#include "gwts_pedestrian_mass.hpp"
 #include "gwts_physics_rb.hpp"
+#include "gwts_player_mover.hpp"
 #include "gwts_power_grid.hpp"
 #include "gwts_powertrain.hpp"
 #include "gwts_shadow_csm.hpp"
@@ -48,6 +59,7 @@
 #include "gwts_urban_builder.hpp"
 #include "gwts_vehicle_registry.hpp"
 #include "gwts_virtual_geo.hpp"
+#include "gwts_walkaround.hpp"
 #include "gwts_waterfall_fx.hpp"
 #include "gwts_weather.hpp"
 #include "gwts_wetness_fx.hpp"
@@ -395,6 +407,40 @@ private:
     RigidBody shipCarryBackupTruck_{};
     bool shipCarryingTruck_ = false;
 
+    // Pure C++ OpenSL ES Audio & Phase 07 Character / IK / Living Crowd Systems
+    GwtsAudioEngine audioEngine_;
+    CharacterSkinRig playerSkinRig_;
+    std::array<CharacterSkinRig, 4> crowdSkinRigs_{};
+    GwtsPlayerMover playerMover_;
+    HumanBonePoseOverride playerPoseOverride_{};
+    GwtsHandIK handIk_;
+    GwtsInteractionRaycaster interactionRay_;
+    std::vector<WorldInteractableCandidate> interactCandidates_;
+    InteractionRayResult currentInteractTarget_{};
+    GwtsWalkaroundSystem walkaround_;
+    GwtsPedestrianMassSystem pedMass_;
+    GwtsCrowdScheduler crowdScheduler_;
+    CrowdScheduleSnapshot crowdSnapshot_{};
+    std::vector<VisibleAiDriverInstance> visibleAiDrivers_;
+    MovingPlatformTracker movingPlatform_;
+    GwtsFootstepTracker footstepTracker_;
+    bool pedCrowdInitialized_ = false;
+    bool sprintToggled_ = false;
+    bool interactBtnHeld_ = false;
+    int32_t interactBtnPtrId_ = -1;
+    double playerFuelLevel01_ = 0.78;
+    int32_t prevAudioGear_ = 1;
+    bool prevAudioOnFoot_ = false;
+
+    // Road-following GPS Route Cache
+    std::vector<std::array<double, 2>> cachedRoutePts_;
+    double cachedRouteDistM_ = 0.0;
+    double cachedRouteStartX_ = -99999.0;
+    double cachedRouteStartZ_ = -99999.0;
+    double cachedRouteDestX_ = -99999.0;
+    double cachedRouteDestZ_ = -99999.0;
+    bool cachedRouteValid_ = false;
+
     float dynamicPropsRefreshTimer_ = 0.0f;
     size_t lastSkidCount_ = 0;
     double prevSkidX_ = GwtsCareerSystem::kHqSpawnX;
@@ -414,6 +460,9 @@ private:
     std::array<NativeGpuMesh, 4> propMeshes_{};
     NativeGpuMesh playerRigMesh_;
     NativeGpuMesh driverRigMesh_;
+    NativeGpuMesh pedLod1Mesh_;
+    NativeGpuMesh aiDriverMesh_;
+    NativeGpuMesh fuelHoseMesh_;
     NativeGpuMesh wheelMesh_;
     NativeGpuMesh bayMarkerMesh_;
     NativeGpuMesh showroomHouseMesh_;

@@ -125,6 +125,8 @@ struct SlateHudLayout {
     HudRect retarderBtn;
     HudRect auxContextBtn1;
     HudRect zoomBtn;
+    HudRect interactBtn;
+    HudRect sprintBtn;
     HudRect towRecoveryBtn;
     HudRect gaugeClusterRect;
     HudRect gpsMiniMapRect;

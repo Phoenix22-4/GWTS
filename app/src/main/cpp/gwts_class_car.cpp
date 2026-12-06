@@ -40,10 +40,9 @@ void ExecutiveCarController::evaluateDrivingAssist(double rawThrottle01,
             break;
     }
 
-    // Speed-sensitive urban vs motorway steering attenuation
-    const double speedKmh = std::abs(speedMps) * 3.6;
-    const double speedGain = std::clamp(1.0 - (speedKmh / 190.0), 0.32, 1.0);
-    outSteer01 = std::clamp(rawSteerMinus1To1, -1.0, 1.0) * speedGain;
+    // Responsive full-lock steering below 50 km/h; mild highway stabilization above 14 m/s
+    const double speedFactor = std::clamp(1.0 - std::max(0.0, std::abs(speedMps) - 14.0) * 0.010, 0.62, 1.0);
+    outSteer01 = std::clamp(rawSteerMinus1To1, -1.0, 1.0) * speedFactor;
 
     // Electronic Stability Control (ESC) dampens snap oversteer / excessive lateral slip
     escIntervening = false;

@@ -327,11 +327,19 @@ struct RoadContextInfo {
     const char* routeShort = "METRO";
 };
 
+struct RoadGraphNode {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    std::vector<std::pair<int32_t, float>> edges;
+};
+
 class RoadNetwork {
 public:
     std::vector<RoadPolySegment> segments;
     std::vector<RoadJunction> junctions;
     std::vector<RampGoreWedge> rampGores;
+    std::vector<RoadGraphNode> graphNodes;
     RoadSolverStats solverStats{};
     std::unordered_map<std::string, std::pair<double, double>> hubNodes;
     double totalCenterlineKm = 0.0;
@@ -339,11 +347,16 @@ public:
     double maxGradePercent = 0.0;
 
     void build(const ContinentalTerrainWorld& world);
+    void buildRoutingGraph();
+    bool computeRoutePath(double startX, double startY, double startZ,
+                          double destX, double destY, double destZ,
+                          std::vector<std::array<double, 2>>& outWaypoints,
+                          double& outTotalDistanceM) const;
     bool sampleRoadAt(double x, double z, RoadSample& out, bool surfaceRoadsOnly = false) const;
     bool findNearestRoadInfo(double x, double z, RoadContextInfo& out, double maxRadiusM = 65.0) const;
     void querySegmentsInRadius(double x, double z, double radiusM, std::vector<int32_t>& outIndices) const;
     bool sampleJunctionAt(double x, double z, double& outY, double& outRadius) const;
-    const RoadJunction* findNearestJunction(double x, double z, double maxDistM = 25.0) const;
+    const RoadJunction* findNearestJunction(double x, double z, double maxDistM = 36.0) const;
     double applyRoadbedCarving(double x, double z, double terrainY, RoadSample& scratch) const;
     bool buildCellRoadMesh(double cellOriginX, double cellOriginZ, double cellSizeM, RichMeshData& outMesh) const;
 
@@ -351,7 +364,7 @@ private:
     static constexpr double kBucketCellM = 800.0;
     static constexpr double kGridMin = -32000.0;
     static constexpr int kGridCells = 80;
-    static constexpr double kEmbankmentSkirtM = 7.5;
+    static constexpr double kEmbankmentSkirtM = 9.0;
     std::vector<std::vector<int32_t>> buckets_;
 
     void addSplineRoute(const std::string& name, RoadTier tier,
