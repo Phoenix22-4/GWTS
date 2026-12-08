@@ -57,6 +57,9 @@ public:
     void triggerFootstep(SurfaceType surface, float intensity01, float pitchJitter = 1.0f);
     void triggerDoorLatch(bool open);
     void triggerStarterCatch();
+    void triggerCrossingBell();
+    void triggerRadarShutter();
+    void triggerAiHorn(bool shipFoghorn = false);
 
     // Pure C++ stereo PCM synthesis (called by OpenSL ES buffer callback and unit tests)
     void renderPcmFrames(int16_t* outStereoInterleaved, int32_t frameCount);
@@ -67,7 +70,7 @@ public:
 
 private:
     struct TransientVoice {
-        int32_t kind = 0; // 1=airBrake, 2=shiftClunk, 3=footstep, 4=doorLatch, 5=starterCatch
+        int32_t kind = 0; // 1=airBrake, 2=shiftClunk, 3=footstep, 4=doorLatch, 5=starterCatch, 6=bell, 7=radarShutter, 8=aiHorn
         float ageSec = 0.0f;
         float durationSec = 0.0f;
         float gain = 0.0f;

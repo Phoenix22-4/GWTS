@@ -99,6 +99,7 @@ struct SlateHudLayout {
     HudRect settingsPlusBtn[4];
     HudRect settingsCloudSignInBtn;
     HudRect settingsCloudSyncBtn;
+    HudRect settingsOffensesBtn;
     HudRect settingsResetBtn;
 
     // Active Steering Zone (Joystick OR Left/Right Buttons OR Tilt Calibration Bar)

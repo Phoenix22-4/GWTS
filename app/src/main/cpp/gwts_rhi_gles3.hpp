@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gwts_ai_driver_visuals.hpp"
+#include "gwts_air_traffic.hpp"
 #include "gwts_asset_budget.hpp"
 #include "gwts_atmosphere.hpp"
 #include "gwts_audio.hpp"
@@ -31,8 +32,10 @@
 #include "gwts_input_context.hpp"
 #include "gwts_interaction_ray.hpp"
 #include "gwts_interactive_props.hpp"
+#include "gwts_intersections.hpp"
 #include "gwts_ktx2_loader.hpp"
 #include "gwts_light_cluster.hpp"
+#include "gwts_maritime_scheduler.hpp"
 #include "gwts_math.hpp"
 #include "gwts_meshlet_asset.hpp"
 #include "gwts_mirror_renderer.hpp"
@@ -45,6 +48,7 @@
 #include "gwts_player_mover.hpp"
 #include "gwts_power_grid.hpp"
 #include "gwts_powertrain.hpp"
+#include "gwts_rail_scheduler.hpp"
 #include "gwts_shadow_csm.hpp"
 #include "gwts_sky_atmosphere.hpp"
 #include "gwts_skybounce_gi.hpp"
@@ -52,8 +56,15 @@
 #include "gwts_spatial.hpp"
 #include "gwts_street_furniture.hpp"
 #include "gwts_suspension.hpp"
+#include "gwts_terminal_machinery.hpp"
 #include "gwts_time_of_day.hpp"
 #include "gwts_tire_model.hpp"
+#include "gwts_traffic_idm.hpp"
+#include "gwts_traffic_law.hpp"
+#include "gwts_traffic_mass.hpp"
+#include "gwts_traffic_overtake.hpp"
+#include "gwts_traffic_patterns.hpp"
+#include "gwts_traffic_watchdog.hpp"
 #include "gwts_trailer_coupling.hpp"
 #include "gwts_train_dynamics.hpp"
 #include "gwts_urban_builder.hpp"
@@ -432,6 +443,30 @@ private:
     int32_t prevAudioGear_ = 1;
     bool prevAudioOnFoot_ = false;
 
+    // Phase 08: Mass-Scale Autonomous World Simulation (Traffic, Intersections, Trains, Ferries, Airplanes, Law, Cranes, Watchdog)
+    TrafficMassSoA trafficMass_;
+    TrafficIdmSolver trafficIdm_;
+    TrafficOvertakeSolver trafficOvertake_;
+    IntersectionController intersections_;
+    RailSchedulerSystem railScheduler_;
+    MaritimeSchedulerSystem maritimeScheduler_;
+    AirTrafficSystem airTraffic_;
+    TrafficLawSystem trafficLaw_;
+    TerminalMachinerySystem terminalMachinery_;
+    TrafficWatchdogSystem trafficWatchdog_;
+    TrafficEnvCurveOutput trafficEnvCurve_{};
+    bool phase08Initialized_ = false;
+    float trafficDensitySetting_ = 1.0f; // Adjustable via Settings Tab 2 (0.50 .. 1.50)
+    int32_t prevCrossingBellCount_ = 0;
+    int32_t prevRadarShutterCount_ = 0;
+    int32_t prevAiHornCount_ = 0;
+    int32_t prevShipHornCount_ = 0;
+    int32_t prevTrainHornCount_ = 0;
+    int32_t attachedFerryVesselId_ = -1;
+    double prevAttachedFerryX_ = 0.0;
+    double prevAttachedFerryZ_ = 0.0;
+    double prevAttachedFerryYaw_ = 0.0;
+
     // Road-following GPS Route Cache
     std::vector<std::array<double, 2>> cachedRoutePts_;
     double cachedRouteDistM_ = 0.0;
@@ -468,6 +503,18 @@ private:
     NativeGpuMesh showroomHouseMesh_;
     NativeGpuMesh aiTrainLocoMesh_;
     NativeGpuMesh aiTrainCarMesh_;
+    NativeGpuMesh aiSedanMesh_;
+    NativeGpuMesh aiTruckMesh_;
+    NativeGpuMesh aiBusMesh_;
+    NativeGpuMesh aiMotoMesh_;
+    NativeGpuMesh aiFerryShipMesh_;
+    NativeGpuMesh aiCargoShipMesh_;
+    NativeGpuMesh aiBargeMesh_;
+    NativeGpuMesh aiAirlinerMesh_;
+    NativeGpuMesh aiContainerBoxMesh_;
+    NativeGpuMesh aiCraneFrameMesh_;
+    NativeGpuMesh aiSpeedCamMesh_;
+    NativeGpuMesh aiSignalLampMesh_;
     NativeGpuMesh fullscreenQuadMesh_;
     NativeGpuMesh farContinentMesh_;
     std::array<CellGpuBundle, kMaxResidentGpuCells> cellBundles_{};
@@ -615,6 +662,8 @@ private:
     void renderWingMirrorOverlays();
     void renderFarPass(int32_t* outStats);
     void renderNearPass(int64_t frameStamp, float offX, float offY, float offZ, int32_t* outStats);
+    double computeDesiredVehicleMassKg() const;
+    void syncVehicleMassAndSuspension();
     void initPlayerPhysicsAt(double x, double groundY, double z, double yawRad);
     void recoverSubmergedPlayerVehicle();
     void stepPlayerPhysics(double dtSec);

@@ -81,7 +81,9 @@ public:
                        double throttle01,
                        double avgDrivenWheelOmega,
                        double vehicleSpeedMps,
-                       double dtSec);
+                       double dtSec,
+                       double roadGradeSin = 0.0,
+                       double vehicleMassKg = 0.0);
 };
 
 } // namespace gwts

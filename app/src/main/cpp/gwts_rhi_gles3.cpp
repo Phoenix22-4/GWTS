@@ -301,6 +301,18 @@ GwtsNativeEngine::~GwtsNativeEngine() {
     showroomHouseMesh_.release();
     aiTrainLocoMesh_.release();
     aiTrainCarMesh_.release();
+    aiSedanMesh_.release();
+    aiTruckMesh_.release();
+    aiBusMesh_.release();
+    aiMotoMesh_.release();
+    aiFerryShipMesh_.release();
+    aiCargoShipMesh_.release();
+    aiBargeMesh_.release();
+    aiAirlinerMesh_.release();
+    aiContainerBoxMesh_.release();
+    aiCraneFrameMesh_.release();
+    aiSpeedCamMesh_.release();
+    aiSignalLampMesh_.release();
     fullscreenQuadMesh_.release();
     farContinentMesh_.release();
     tbdrTarget_.release();
@@ -550,6 +562,96 @@ void GwtsNativeEngine::buildPropUnitMeshes() {
         aiDriverMesh_.uploadRichMesh(aiDriverBust);
     }
 
+    // Phase 08 Autonomous World Simulation Procedural Meshes (Road AI, Maritime Fleet, Airliners, Cranes, Radar)
+    {
+        RichMeshBuilder sd;
+        sd.addBox(-2.35f, 0.28f, -0.90f,  2.35f, 0.92f,  0.90f, 0.22f, 0.34f, 0.56f);
+        sd.addBox(-1.25f, 0.92f, -0.78f,  0.95f, 1.44f,  0.78f, 0.26f, 0.40f, 0.64f);
+        sd.addBox( 0.85f, 0.94f, -0.72f,  1.28f, 1.38f,  0.72f, 0.12f, 0.20f, 0.30f);
+        sd.addBox(-1.75f, 0.00f, -0.94f, -1.05f, 0.68f, -0.68f, 0.10f, 0.11f, 0.12f);
+        sd.addBox(-1.75f, 0.00f,  0.68f, -1.05f, 0.68f,  0.94f, 0.10f, 0.11f, 0.12f);
+        sd.addBox( 1.05f, 0.00f, -0.94f,  1.75f, 0.68f, -0.68f, 0.10f, 0.11f, 0.12f);
+        sd.addBox( 1.05f, 0.00f,  0.68f,  1.75f, 0.68f,  0.94f, 0.10f, 0.11f, 0.12f);
+        aiSedanMesh_.uploadRichMesh(sd.data);
+
+        RichMeshBuilder tk;
+        tk.addBox(-5.80f, 0.58f, -1.18f,  5.60f, 1.02f,  1.18f, 0.14f, 0.16f, 0.20f);
+        tk.addBox( 2.80f, 1.02f, -1.22f,  5.70f, 3.25f,  1.22f, 0.82f, 0.28f, 0.14f); // COE Cab
+        tk.addBox( 5.58f, 1.90f, -1.08f,  5.74f, 2.90f,  1.08f, 0.10f, 0.20f, 0.30f); // Windshield
+        tk.addBox(-5.85f, 1.05f, -1.24f,  2.45f, 3.65f,  1.24f, 0.88f, 0.90f, 0.94f); // Cargo box
+        tk.addBox(-5.87f, 1.85f, -1.26f,  2.47f, 2.25f,  1.26f, 0.16f, 0.44f, 0.78f); // Stripe
+        tk.addBox(-4.80f, 0.00f, -1.24f, -2.80f, 1.00f,  1.24f, 0.11f, 0.12f, 0.13f);
+        tk.addBox( 3.60f, 0.00f, -1.24f,  4.80f, 1.00f,  1.24f, 0.11f, 0.12f, 0.13f);
+        aiTruckMesh_.uploadRichMesh(tk.data);
+
+        RichMeshBuilder bs;
+        bs.addBox(-5.80f, 0.44f, -1.22f,  5.80f, 3.10f,  1.22f, 0.90f, 0.68f, 0.16f);
+        bs.addBox(-5.60f, 1.45f, -1.24f,  5.75f, 2.52f,  1.24f, 0.10f, 0.18f, 0.28f);
+        bs.addBox(-4.30f, 0.00f, -1.20f, -2.90f, 0.92f,  1.20f, 0.11f, 0.12f, 0.13f);
+        bs.addBox( 2.90f, 0.00f, -1.20f,  4.30f, 0.92f,  1.20f, 0.11f, 0.12f, 0.13f);
+        aiBusMesh_.uploadRichMesh(bs.data);
+
+        RichMeshBuilder mt;
+        mt.addBox(-0.92f, 0.36f, -0.22f,  0.82f, 1.04f,  0.22f, 0.84f, 0.18f, 0.16f);
+        mt.addBox(-0.20f, 0.96f, -0.18f,  0.20f, 1.62f,  0.18f, 0.18f, 0.24f, 0.34f); // Rider torso
+        mt.addBox(-0.12f, 1.62f, -0.14f,  0.14f, 1.88f,  0.14f, 0.92f, 0.94f, 0.96f); // Helmet
+        mt.addBox(-0.95f, 0.00f, -0.12f, -0.42f, 0.62f,  0.12f, 0.10f, 0.11f, 0.12f);
+        mt.addBox( 0.42f, 0.00f, -0.12f,  0.95f, 0.62f,  0.12f, 0.10f, 0.11f, 0.12f);
+        aiMotoMesh_.uploadRichMesh(mt.data);
+
+        RichMeshBuilder fr;
+        fr.addBox(-31.0f, -1.2f, -8.4f, 31.0f, 2.55f,  8.4f, 0.14f, 0.26f, 0.48f); // Ro-Ro Steel hull + drive deck
+        fr.addBox(-24.0f, 5.8f, -7.8f, 22.0f, 10.6f,  7.8f, 0.94f, 0.95f, 0.97f); // Upper cabin above truck clearance (2.55..5.8m clear!)
+        fr.addBox( -3.0f, 10.6f,-7.2f, 14.0f, 14.4f,  7.2f, 0.92f, 0.94f, 0.98f); // Bridge
+        fr.addBox( 12.0f, 11.4f,-6.8f, 14.2f, 13.6f,  6.8f, 0.12f, 0.24f, 0.36f); // Bridge glass
+        fr.addBox(-31.2f, 2.55f, -8.4f, 31.2f, 3.65f, -7.9f, 0.90f, 0.52f, 0.14f); // Port deck gunwale
+        fr.addBox(-31.2f, 2.55f,  7.9f, 31.2f, 3.65f,  8.4f, 0.90f, 0.52f, 0.14f); // Stbd deck gunwale
+        fr.addBox(-35.5f, 2.35f, -5.6f,-30.8f, 2.75f,  5.6f, 0.86f, 0.50f, 0.14f); // Stern ramp flap
+        aiFerryShipMesh_.uploadRichMesh(fr.data);
+
+        RichMeshBuilder cs;
+        cs.addBox(-56.0f, -2.0f, -14.0f, 56.0f, 5.2f,  14.0f, 0.22f, 0.26f, 0.30f);
+        cs.addBox(-48.0f,  5.2f, -12.0f,-36.0f, 17.5f, 12.0f, 0.94f, 0.95f, 0.97f); // Aft bridge tower
+        cs.addBox(-32.0f,  5.2f, -12.2f, 44.0f, 13.8f, 12.2f, 0.16f, 0.44f, 0.72f); // Container stacks
+        aiCargoShipMesh_.uploadRichMesh(cs.data);
+
+        RichMeshBuilder bg;
+        bg.addBox(-19.0f, -0.8f, -5.4f, 19.0f, 2.1f, 5.4f, 0.28f, 0.22f, 0.18f);
+        bg.addBox(-13.0f,  2.1f, -4.4f, 13.0f, 3.6f, 4.4f, 0.56f, 0.46f, 0.32f);
+        bg.addBox(-18.0f,  2.1f, -3.2f,-14.0f, 5.2f, 3.2f, 0.90f, 0.92f, 0.94f);
+        aiBargeMesh_.uploadRichMesh(bg.data);
+
+        RichMeshBuilder pl;
+        pl.addBox(-16.0f, 1.35f, -1.65f, 16.5f, 4.45f,  1.65f, 0.95f, 0.96f, 0.98f); // Fuselage
+        pl.addBox(-2.20f, 2.00f,-16.80f,  3.60f, 2.45f, 16.80f, 0.86f, 0.88f, 0.92f); // Swept wings
+        pl.addBox(-15.8f, 4.20f, -0.25f,-12.0f, 9.60f,  0.25f, 0.14f, 0.42f, 0.82f); // Tail fin
+        pl.addBox(-15.5f, 3.60f, -5.20f,-13.0f, 3.90f,  5.20f, 0.86f, 0.88f, 0.92f); // Horizontal stab
+        pl.addBox( 0.40f, 1.00f, -6.20f,  4.20f, 2.05f, -4.80f, 0.28f, 0.32f, 0.38f); // Engine L
+        pl.addBox( 0.40f, 1.00f,  4.80f,  4.20f, 2.05f,  6.20f, 0.28f, 0.32f, 0.38f); // Engine R
+        aiAirlinerMesh_.uploadRichMesh(pl.data);
+
+        RichMeshBuilder ib;
+        ib.addBox(-6.10f, 0.0f, -1.25f, 6.10f, 2.60f, 1.25f, 0.90f, 0.42f, 0.14f);
+        aiContainerBoxMesh_.uploadRichMesh(ib.data);
+
+        RichMeshBuilder cr;
+        cr.addBox(-2.2f, 0.0f, -8.5f,  2.2f, 22.5f, -6.5f, 0.92f, 0.62f, 0.12f); // Leg L
+        cr.addBox(-2.2f, 0.0f,  6.5f,  2.2f, 22.5f,  8.5f, 0.92f, 0.62f, 0.12f); // Leg R
+        cr.addBox(-26.0f, 21.0f,-7.8f, 18.0f, 23.2f, 7.8f, 0.94f, 0.66f, 0.14f); // Overhead crane boom
+        cr.addBox(-2.8f, 10.0f,-6.8f,  2.8f, 13.2f, 6.8f, 0.96f, 0.96f, 0.98f); // Operator cabin
+        aiCraneFrameMesh_.uploadRichMesh(cr.data);
+
+        RichMeshBuilder sc;
+        sc.addBox(-0.22f, 0.0f, -0.22f, 0.22f, 3.80f, 0.22f, 0.42f, 0.46f, 0.52f);
+        sc.addBox(-0.45f, 3.55f,-0.45f, 0.45f, 4.35f, 0.45f, 0.18f, 0.22f, 0.28f);
+        sc.addBox( 0.42f, 3.70f,-0.32f, 0.48f, 4.20f, 0.32f, 0.98f, 0.96f, 0.88f); // Radar flash aperture
+        aiSpeedCamMesh_.uploadRichMesh(sc.data);
+
+        RichMeshBuilder lp;
+        lp.addBox(-0.18f, -0.18f, -0.18f, 0.18f, 0.18f, 0.18f, 1.0f, 0.35f, 0.12f);
+        aiSignalLampMesh_.uploadRichMesh(lp.data);
+    }
+
     rebuildPlayerVehicleMesh(activeVehicleClass_);
 
     const float fsVerts[] = {
@@ -742,6 +844,18 @@ void GwtsNativeEngine::onSurfaceCreated(const std::string& gpuRendererName, int6
     showroomHouseMesh_.release();
     aiTrainLocoMesh_.release();
     aiTrainCarMesh_.release();
+    aiSedanMesh_.release();
+    aiTruckMesh_.release();
+    aiBusMesh_.release();
+    aiMotoMesh_.release();
+    aiFerryShipMesh_.release();
+    aiCargoShipMesh_.release();
+    aiBargeMesh_.release();
+    aiAirlinerMesh_.release();
+    aiContainerBoxMesh_.release();
+    aiCraneFrameMesh_.release();
+    aiSpeedCamMesh_.release();
+    aiSignalLampMesh_.release();
     fullscreenQuadMesh_.release();
     farContinentMesh_.release();
     tbdrTarget_.release();
@@ -1474,8 +1588,8 @@ void GwtsNativeEngine::renderNearPass(int64_t frameStamp, float offX, float offY
             }
         }
 
-        // Draw moving AI freight consist along European ballasted railway
-        if (ambientTrainInitialized_ && !ambientTrain_.cars.empty()) {
+        // Draw moving AI freight consist & Phase 08 scheduled trains along European ballasted railway
+        if (!phase08Initialized_ && ambientTrainInitialized_ && !ambientTrain_.cars.empty()) {
             for (size_t ci = 0; ci < ambientTrain_.cars.size(); ++ci) {
                 const auto& car = ambientTrain_.cars[ci];
                 const NativeGpuMesh& mesh = (ci == 0) ? aiTrainLocoMesh_ : aiTrainCarMesh_;
@@ -1485,6 +1599,188 @@ void GwtsNativeEngine::renderNearPass(int64_t frameStamp, float offX, float offY
                 mesh.drawSingle();
                 outStats[0]++;
                 outStats[1] += mesh.triangleCount;
+            }
+        }
+
+        if (phase08Initialized_) {
+            const float blinkPulse = (std::fmod(engineLoop_.totalSimTimeSec, 0.7) < 0.35) ? 1.0f : 0.0f;
+
+            // 1. Mass-Scale Autonomous Road Vehicles (Ring0 + Ring1 + nearby Ring2 up to 850m)
+            for (int32_t vi = 0; vi < trafficMass_.count; ++vi) {
+                const double dxC = trafficMass_.posX[vi] - floatingOrigin_.cameraWorldPos.x;
+                const double dzC = trafficMass_.posZ[vi] - floatingOrigin_.cameraWorldPos.z;
+                if (dxC * dxC + dzC * dzC > 850.0 * 850.0) continue;
+
+                const NativeGpuMesh* vMesh = &aiSedanMesh_;
+                if (trafficMass_.archetype[vi] == TrafficArchetype::TRUCK) vMesh = &aiTruckMesh_;
+                else if (trafficMass_.archetype[vi] == TrafficArchetype::BUS) vMesh = &aiBusMesh_;
+                else if (trafficMass_.archetype[vi] == TrafficArchetype::MOTO) vMesh = &aiMotoMesh_;
+                if (vMesh->indexCount <= 0) continue;
+
+                buildWorldYawPitchModelMatrix(
+                    trafficMass_.posX[vi], trafficMass_.posY[vi], trafficMass_.posZ[vi],
+                    trafficMass_.yawRad[vi], static_cast<double>(trafficMass_.pitchRad[vi]),
+                    offX, offY, offZ, modelM);
+                glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                vMesh->drawSingle();
+                outStats[0]++;
+                outStats[1] += vMesh->triangleCount;
+
+                // Animated Brake Lights / Turn Signals / Hazards for Ring0/Ring1 vehicles
+                if (trafficMass_.lodTier[vi] != TrafficLodTier::RING2_SPLINE && aiSignalLampMesh_.indexCount > 0) {
+                    const bool brk = (trafficMass_.braking[vi] != 0);
+                    const bool lSig = (trafficMass_.leftSignal[vi] != 0 || trafficMass_.hazardBlinkers[vi] != 0) && (blinkPulse > 0.5f);
+                    const bool rSig = (trafficMass_.rightSignal[vi] != 0 || trafficMass_.hazardBlinkers[vi] != 0) && (blinkPulse > 0.5f);
+                    if (brk || lSig || rSig) {
+                        const double fX = std::cos(trafficMass_.yawRad[vi]);
+                        const double fZ = -std::sin(trafficMass_.yawRad[vi]);
+                        const double rtX = -fZ, rtZ = fX;
+                        const double rearOff = -0.5 * static_cast<double>(trafficMass_.lengthM[vi]);
+                        const double latOff = static_cast<double>(trafficMass_.halfWidthM[vi]) * 0.78;
+                        if (brk || lSig) {
+                            buildWorldYawPitchModelMatrix(
+                                trafficMass_.posX[vi] + fX * rearOff - rtX * latOff,
+                                trafficMass_.posY[vi] + 0.72,
+                                trafficMass_.posZ[vi] + fZ * rearOff - rtZ * latOff,
+                                trafficMass_.yawRad[vi], 0.0, offX, offY, offZ, modelM);
+                            glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                            aiSignalLampMesh_.drawSingle();
+                            outStats[0]++; outStats[1] += aiSignalLampMesh_.triangleCount;
+                        }
+                        if (brk || rSig) {
+                            buildWorldYawPitchModelMatrix(
+                                trafficMass_.posX[vi] + fX * rearOff + rtX * latOff,
+                                trafficMass_.posY[vi] + 0.72,
+                                trafficMass_.posZ[vi] + fZ * rearOff + rtZ * latOff,
+                                trafficMass_.yawRad[vi], 0.0, offX, offY, offZ, modelM);
+                            glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                            aiSignalLampMesh_.drawSingle();
+                            outStats[0]++; outStats[1] += aiSignalLampMesh_.triangleCount;
+                        }
+                    }
+                }
+            }
+
+            // 2. Scheduled Continental Trains (8 consists, LOD2 merged ribbon >650m)
+            for (const auto& t : railScheduler_.trains) {
+                if (t.cars.empty()) continue;
+                const double distCam = std::hypot(t.cars[0].centerX - floatingOrigin_.cameraWorldPos.x,
+                                                  t.cars[0].centerZ - floatingOrigin_.cameraWorldPos.z);
+                if (distCam > 1800.0) continue;
+                const bool lod2 = (distCam > RailSchedulerSystem::kDistantLod2RadiusM);
+                for (size_t ci = 0; ci < t.cars.size(); ++ci) {
+                    if (lod2 && (ci % 2 == 1)) continue;
+                    const auto& car = t.cars[ci];
+                    const NativeGpuMesh& mesh = (ci == 0) ? aiTrainLocoMesh_ : aiTrainCarMesh_;
+                    if (mesh.indexCount <= 0) continue;
+                    buildWorldYawPitchModelMatrix(car.centerX, car.centerY, car.centerZ, car.yawRad, car.pitchRad, offX, offY, offZ, modelM);
+                    glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                    mesh.drawSingle();
+                    outStats[0]++; outStats[1] += mesh.triangleCount;
+                }
+            }
+
+            // 3. Scheduled Maritime Ro-Ro Ferries, Container Ships & River Barges (visible across 20km ocean)
+            for (const auto& v : maritimeScheduler_.vessels) {
+                const double dSea = std::hypot(v.posX - floatingOrigin_.cameraWorldPos.x,
+                                               v.posZ - floatingOrigin_.cameraWorldPos.z);
+                if (dSea > 9500.0) continue;
+                const NativeGpuMesh& m = (v.kind == MaritimeVesselKind::RORO_FERRY) ? aiFerryShipMesh_ :
+                    (v.kind == MaritimeVesselKind::CONTAINER_SHIP ? aiCargoShipMesh_ : aiBargeMesh_);
+                if (m.indexCount <= 0) continue;
+                buildWorldYawPitchModelMatrix(v.posX, v.posY, v.posZ, v.yawRad, 0.0, offX, offY, offZ, modelM);
+                glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                m.drawSingle();
+                outStats[0]++; outStats[1] += m.triangleCount;
+            }
+
+            // 4. Air Traffic Corridors, ILS Pattern Airliners & High-Altitude Cruise Contrails
+            for (const auto& fl : airTraffic_.flights) {
+                const double dAir = std::hypot(fl.posX - floatingOrigin_.cameraWorldPos.x,
+                                               fl.posZ - floatingOrigin_.cameraWorldPos.z);
+                if (dAir < 12000.0 && aiAirlinerMesh_.indexCount > 0) {
+                    buildWorldYawPitchModelMatrix(fl.posX, fl.posY, fl.posZ, fl.yawRad, fl.pitchRad, offX, offY, offZ, modelM);
+                    glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                    aiAirlinerMesh_.drawSingle();
+                    outStats[0]++; outStats[1] += aiAirlinerMesh_.triangleCount;
+                    if (aiSignalLampMesh_.indexCount > 0 && fl.beaconStrobePhase < 0.20f) {
+                        buildWorldYawPitchModelMatrix(fl.posX, fl.posY + 4.5, fl.posZ, fl.yawRad, 0.0, offX, offY, offZ, modelM);
+                        glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                        aiSignalLampMesh_.drawSingle();
+                    }
+                    if (!fl.contrailPts.empty() && aiSignalLampMesh_.indexCount > 0) {
+                        for (size_t cpi = 0; cpi < fl.contrailPts.size(); cpi += 2) {
+                            const auto& cp = fl.contrailPts[cpi];
+                            buildWorldYawPitchModelMatrix(cp.x, cp.y, cp.z, fl.yawRad, 0.0, offX, offY, offZ, modelM);
+                            for (int r = 0; r < 3; ++r) {
+                                modelM[r * 4 + 0] *= 3.8f;
+                                modelM[r * 4 + 1] *= 1.4f;
+                                modelM[r * 4 + 2] *= 3.8f;
+                            }
+                            glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                            aiSignalLampMesh_.drawSingle();
+                            outStats[0]++; outStats[1] += aiSignalLampMesh_.triangleCount;
+                        }
+                    }
+                }
+            }
+
+            // 5. Multimodal Port Cranes, Straddle Carriers & Forklifts + Hoisted ISO Containers
+            for (const auto& u : terminalMachinery_.units) {
+                if (u.pausedCulled) continue;
+                if (u.kind == TerminalMachineKind::STS_GANTRY_CRANE && aiCraneFrameMesh_.indexCount > 0) {
+                    buildWorldYawPitchModelMatrix(u.posX, u.posY, u.posZ, u.yawRad, 0.0, offX, offY, offZ, modelM);
+                    glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                    aiCraneFrameMesh_.drawSingle();
+                    outStats[0]++; outStats[1] += aiCraneFrameMesh_.triangleCount;
+                } else if (aiContainerBoxMesh_.indexCount > 0) {
+                    buildWorldYawPitchModelMatrix(u.posX, u.posY, u.posZ, u.yawRad, 0.0, offX, offY, offZ, modelM);
+                    glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                    aiContainerBoxMesh_.drawSingle();
+                    outStats[0]++; outStats[1] += aiContainerBoxMesh_.triangleCount;
+                }
+                if (u.carryingContainer && aiContainerBoxMesh_.indexCount > 0) {
+                    buildWorldYawPitchModelMatrix(u.containerX, u.containerY, u.containerZ, u.yawRad, 0.0, offX, offY, offZ, modelM);
+                    glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                    aiContainerBoxMesh_.drawSingle();
+                    outStats[0]++; outStats[1] += aiContainerBoxMesh_.triangleCount;
+                }
+            }
+
+            // 6. Speed Camera Radar Gantries + Railway Crossing Twin Red Warning Lamps
+            if (aiSpeedCamMesh_.indexCount > 0) {
+                for (const auto& cam : trafficLaw_.cameras) {
+                    const double dCam = std::hypot(cam.x - floatingOrigin_.cameraWorldPos.x,
+                                                   cam.z - floatingOrigin_.cameraWorldPos.z);
+                    if (dCam > 420.0) continue;
+                    buildWorldYawPitchModelMatrix(cam.x, cam.y, cam.z, cam.yawRad, 0.0, offX, offY, offZ, modelM);
+                    glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                    aiSpeedCamMesh_.drawSingle();
+                    outStats[0]++; outStats[1] += aiSpeedCamMesh_.triangleCount;
+                    if (cam.flashTimerSec > 0.0f && aiSignalLampMesh_.indexCount > 0) {
+                        buildWorldYawPitchModelMatrix(cam.x, cam.y + 4.1, cam.z, cam.yawRad, 0.0, offX, offY, offZ, modelM);
+                        for (int r = 0; r < 3; ++r) {
+                            modelM[r * 4 + 0] *= 2.4f; modelM[r * 4 + 1] *= 2.4f; modelM[r * 4 + 2] *= 2.4f;
+                        }
+                        glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                        aiSignalLampMesh_.drawSingle();
+                    }
+                }
+            }
+            if (aiSignalLampMesh_.indexCount > 0) {
+                for (const auto& lc : intersections_.crossings) {
+                    if (!lc.warningLightsActive) continue;
+                    const double dLc = std::hypot(lc.x - floatingOrigin_.cameraWorldPos.x,
+                                                  lc.z - floatingOrigin_.cameraWorldPos.z);
+                    if (dLc > 420.0) continue;
+                    const float lampXOff = lc.flashAltState ? -1.4f : 1.4f;
+                    buildWorldYawPitchModelMatrix(lc.x + lampXOff, lc.y + 2.8, lc.z + 5.2, 0.0, 0.0, offX, offY, offZ, modelM);
+                    for (int r = 0; r < 3; ++r) {
+                        modelM[r * 4 + 0] *= 1.8f; modelM[r * 4 + 1] *= 1.8f; modelM[r * 4 + 2] *= 1.8f;
+                    }
+                    glUniformMatrix4fv(locRoadModel_, 1, GL_FALSE, modelM);
+                    aiSignalLampMesh_.drawSingle();
+                }
             }
         }
 
@@ -2056,6 +2352,16 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
             pedMass_.initCityCrowds(world_, &urbanBuilder_, GwtsPedestrianMassSystem::kMaxPedestrians);
             pedCrowdInitialized_ = true;
         }
+        if (!phase08Initialized_) {
+            intersections_.initFromWorld(world_);
+            trafficMass_.init(world_, TrafficMassSoA::kDefaultVehicles);
+            railScheduler_.initFromWorld(world_);
+            maritimeScheduler_.initFromWorld();
+            airTraffic_.initFromWorld();
+            trafficLaw_.initFromWorld(world_);
+            terminalMachinery_.initFromWorld();
+            phase08Initialized_ = true;
+        }
         worldPostInitApplied_ = true;
     }
 
@@ -2156,6 +2462,7 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
         const bool wasComplete = career_.jobCompletionBannerVisible;
         career_.updateProximityAndDeliveries(targetX_, targetZ_, speedMps_, frameSimDt);
         if (!wasComplete && career_.jobCompletionBannerVisible) {
+            syncVehicleMassAndSuspension();
             enqueueCareerSave();
         }
     }
@@ -2344,7 +2651,7 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
 
     // Phase 04 Dynamic Signals, Toll/Rail Barriers, Live Wind Sway, AI Freight Train & Tire Skid Marks
     if (!engineLoop_.isPaused) {
-        if (ambientTrainInitialized_ && !ambientTrain_.chain.segmentIndices.empty()) {
+        if (!phase08Initialized_ && ambientTrainInitialized_ && !ambientTrain_.chain.segmentIndices.empty()) {
             ambientTrain_.throttleNotch = 5;
             ambientTrain_.pneumaticBrakeCmd01 = 0.0;
             if (ambientTrain_.headArcSM >= ambientTrain_.chain.totalLengthM - 35.0) {
@@ -2395,6 +2702,111 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
             lastSkidCount_ = decalSystem_.activeSkidCount();
         }
 
+        // Phase 08 Mass-Scale Autonomous World Simulation (Traffic, Intersections, Trains, Maritime, Air, Law, Terminal, Watchdog)
+        PlayerHazardBox playerHazard{};
+        if (phase08Initialized_) {
+            const bool playerDrivingGround = (career_.screenMode == CareerScreenMode::IN_WORLD) &&
+                                             !entryExit_.isOnFoot() &&
+                                             activeVehicleClass_ != FleetVehicleClass::AIRPLANE &&
+                                             activeVehicleClass_ != FleetVehicleClass::FERRY_SHIP &&
+                                             activeVehicleClass_ != FleetVehicleClass::RAIL_TRAIN;
+            playerHazard.active = playerDrivingGround;
+            playerHazard.x = playerBody_.pos.x;
+            playerHazard.y = playerBody_.pos.y - playerBody_.halfExtents.y;
+            playerHazard.z = playerBody_.pos.z;
+            playerHazard.yawRad = playerYawRad_;
+            playerHazard.velX = playerBody_.vel.x;
+            playerHazard.velZ = playerBody_.vel.z;
+            playerHazard.halfLengthM = playerBody_.halfExtents.x;
+            playerHazard.halfWidthM = playerBody_.halfExtents.z;
+
+            trafficEnvCurve_ = TrafficPatternsController::evaluate(
+                worldClock_.timeOfDayHours(),
+                weatherPreset_,
+                weatherEngine_.state().rainIntensity,
+                weatherEngine_.state().snowIntensity,
+                weatherEngine_.state().blackIceMask);
+
+            bool playerOnRailHazard = false;
+            if (career_.screenMode == CareerScreenMode::IN_WORLD &&
+                activeVehicleClass_ != FleetVehicleClass::RAIL_TRAIN &&
+                activeVehicleClass_ != FleetVehicleClass::AIRPLANE &&
+                speedMps_ < 3.5) {
+                RailSample rSamp{};
+                if (world_.railNetwork.sampleRailAt(playerBody_.pos.x, playerBody_.pos.z, rSamp) &&
+                    rSamp.onRailCorridor && rSamp.distanceM < 3.6 &&
+                    std::abs((playerBody_.pos.y - playerBody_.halfExtents.y) - rSamp.railheadY) < 3.2) {
+                    playerOnRailHazard = true;
+                }
+            }
+
+            railScheduler_.step(fxDt, world_,
+                                playerBody_.pos.x, playerBody_.pos.y - playerBody_.halfExtents.y, playerBody_.pos.z,
+                                playerOnRailHazard);
+            intersections_.step(fxDt, railScheduler_.crossingEtaSec, &streetFurniture_, &interactiveProps_);
+
+            const double camFwdX = -std::cos(orbitYawRad_);
+            const double camFwdZ = -std::sin(orbitYawRad_);
+            trafficIdm_.step(fxDt, trafficMass_, world_, intersections_, playerHazard, trafficEnvCurve_.headwaySec);
+            trafficOvertake_.step(fxDt, trafficMass_, world_, intersections_, playerHazard);
+            trafficMass_.stepKinematicsAndLod(
+                fxDt, world_, camX, camZ, camFwdX, camFwdZ,
+                trafficEnvCurve_.densityMultiplier * trafficDensitySetting_,
+                trafficEnvCurve_.speedMultiplier,
+                trafficEnvCurve_.headlightsOn);
+            trafficWatchdog_.step(fxDt, trafficMass_, world_, intersections_, playerHazard, camX, camZ);
+
+            maritimeScheduler_.step(fxDt, engineLoop_.totalSimTimeSec, trafficEnvCurve_.headlightsOn);
+            airTraffic_.step(fxDt, engineLoop_.totalSimTimeSec,
+                             activeVehicleClass_ == FleetVehicleClass::AIRPLANE && !entryExit_.isOnFoot(),
+                             targetX_, targetY_, targetZ_);
+            terminalMachinery_.step(fxDt, targetX_, targetZ_,
+                                    career_.hasActiveJob, career_.activeJob.destX, career_.activeJob.destZ);
+
+            if (career_.screenMode == CareerScreenMode::IN_WORLD) {
+                const double fwdX = std::cos(playerYawRad_);
+                const double fwdZ = -std::sin(playerYawRad_);
+                const bool isPlaneOrShip = (activeVehicleClass_ == FleetVehicleClass::AIRPLANE ||
+                                            activeVehicleClass_ == FleetVehicleClass::FERRY_SHIP ||
+                                            activeVehicleClass_ == FleetVehicleClass::RAIL_TRAIN);
+                trafficLaw_.step(fxDt,
+                                 targetX_, targetY_, targetZ_,
+                                 fwdX, fwdZ,
+                                 speedMps_,
+                                 !entryExit_.isOnFoot(),
+                                 isPlaneOrShip,
+                                 headlightsOn_,
+                                 trafficEnvCurve_.headlightsOn,
+                                 intersections_,
+                                 &career_.balanceEur);
+            }
+
+            // Phase 08 Transient Spatial Audio Pulses (Level Crossing Bell, Speed Radar Shutter, AI Horns & Ship Foghorns)
+            if (intersections_.crossingBellPulseCount != prevCrossingBellCount_) {
+                prevCrossingBellCount_ = intersections_.crossingBellPulseCount;
+                if (intersections_.hasAnyActiveCrossingBell(targetX_, targetZ_, 200.0)) {
+                    audioEngine_.triggerCrossingBell();
+                }
+            }
+            if (trafficLaw_.shutterPulseCount != prevRadarShutterCount_) {
+                prevRadarShutterCount_ = trafficLaw_.shutterPulseCount;
+                audioEngine_.triggerRadarShutter();
+            }
+            const int32_t totalAiHorns = trafficIdm_.metrics.aiHornPulses + trafficWatchdog_.playerBlockHornCount;
+            if (totalAiHorns != prevAiHornCount_) {
+                prevAiHornCount_ = totalAiHorns;
+                audioEngine_.triggerAiHorn(false);
+            }
+            if (maritimeScheduler_.departureHornCount != prevShipHornCount_) {
+                prevShipHornCount_ = maritimeScheduler_.departureHornCount;
+                audioEngine_.triggerAiHorn(true);
+            }
+            if (railScheduler_.emergencyHornCount != prevTrainHornCount_) {
+                prevTrainHornCount_ = railScheduler_.emergencyHornCount;
+                audioEngine_.triggerAiHorn(true);
+            }
+        }
+
         // Phase 07 Crowd Density Scheduler, Living Pedestrian AI & AI Driver Visuals
         if (career_.screenMode == CareerScreenMode::IN_WORLD) {
             const bool busBoardable = (activeVehicleClass_ == FleetVehicleClass::CITY_BUS) &&
@@ -2421,7 +2833,39 @@ void GwtsNativeEngine::onDrawFrame(float thermalHeadroom) {
             }
 
             std::vector<AiVehicleDriverInput> aiInputs;
-            if (ambientTrainInitialized_ && !ambientTrain_.cars.empty()) {
+            if (phase08Initialized_) {
+                for (int32_t vi = 0; vi < trafficMass_.count; ++vi) {
+                    if (trafficMass_.lodTier[vi] != TrafficLodTier::RING0_PHYSICS) continue;
+                    AiVehicleDriverInput dv{};
+                    dv.vehicleId = trafficMass_.vehicleId[vi];
+                    dv.vehicleClass = trafficMass_.toFleetClass(vi);
+                    dv.worldX = trafficMass_.posX[vi];
+                    dv.worldY = trafficMass_.posY[vi];
+                    dv.worldZ = trafficMass_.posZ[vi];
+                    dv.yawRad = trafficMass_.yawRad[vi];
+                    dv.steerAngleRad = trafficMass_.steerAngleRad[vi];
+                    dv.speedMps = trafficMass_.speedMps[vi];
+                    dv.isParkedEmpty = false;
+                    dv.isTrainEngine = false;
+                    dv.variantId = trafficMass_.colorVariant[vi] & 3;
+                    aiInputs.push_back(dv);
+                }
+                for (const auto& t : railScheduler_.trains) {
+                    if (t.cars.empty()) continue;
+                    AiVehicleDriverInput td{};
+                    td.vehicleId = 5000 + t.trainId;
+                    td.vehicleClass = FleetVehicleClass::RAIL_TRAIN;
+                    td.worldX = t.cars[0].centerX;
+                    td.worldY = t.cars[0].centerY;
+                    td.worldZ = t.cars[0].centerZ;
+                    td.yawRad = t.cars[0].yawRad;
+                    td.speedMps = static_cast<float>(t.speedMps);
+                    td.isParkedEmpty = false;
+                    td.isTrainEngine = true;
+                    td.variantId = t.trainId & 3;
+                    aiInputs.push_back(td);
+                }
+            } else if (ambientTrainInitialized_ && !ambientTrain_.cars.empty()) {
                 AiVehicleDriverInput td{};
                 td.vehicleId = 9001;
                 td.vehicleClass = FleetVehicleClass::RAIL_TRAIN;
@@ -3094,6 +3538,8 @@ void GwtsNativeEngine::handleTouchDown(int32_t pointerId, float x, float y) {
                     career_.hasActiveJob = true;
                     if (europeMapReturnMode_ == CareerScreenMode::HOME_HUB) {
                         spawnInWorldAtCity(career_.startingCityIndex, activeVehicleClass_);
+                    } else {
+                        syncVehicleMassAndSuspension();
                     }
                     career_.screenMode = CareerScreenMode::IN_WORLD;
                     enqueueCareerSave();
@@ -3807,8 +4253,7 @@ bool GwtsNativeEngine::handleSettingsPanelTouch(float x, float y) {
                     const int nxtW = (static_cast<int>(weatherPreset_) + (step > 0 ? 1 : 5)) % 6;
                     weatherPreset_ = static_cast<WeatherPreset>(nxtW);
                 } else if (k == 2) {
-                    postColorParams_.gamma += step * 0.10f;
-                    postColorParams_.clamp();
+                    trafficDensitySetting_ = std::clamp(trafficDensitySetting_ + step * 0.15f, 0.50f, 1.50f);
                 } else if (k == 3) {
                     lodBias_ = std::clamp(lodBias_ + step * 0.15f, 0.65f, 1.50f);
                 }
@@ -3818,7 +4263,7 @@ bool GwtsNativeEngine::handleSettingsPanelTouch(float x, float y) {
         return true;
     }
 
-    // Tab 3: CLOUD (Google Sign-In/Out, Sync Save Now, 2-Tap Reset Career)
+    // Tab 3: CLOUD (Google Sign-In/Out, Sync Save Now, Traffic Offenses Toggle, 2-Tap Reset Career)
     if (hudLayout_.settingsCloudSignInBtn.contains(x, y)) {
         confirmResetArmed_ = false;
         enqueueCareerAction(career_.googleSignedIn ? "SIGN_OUT" : "GOOGLE_SIGNIN");
@@ -3827,6 +4272,11 @@ bool GwtsNativeEngine::handleSettingsPanelTouch(float x, float y) {
     if (hudLayout_.settingsCloudSyncBtn.contains(x, y)) {
         confirmResetArmed_ = false;
         enqueueCareerSave();
+        return true;
+    }
+    if (hudLayout_.settingsOffensesBtn.contains(x, y)) {
+        confirmResetArmed_ = false;
+        trafficLaw_.trafficOffensesEnabled = !trafficLaw_.trafficOffensesEnabled;
         return true;
     }
     if (hudLayout_.settingsResetBtn.contains(x, y)) {
@@ -5063,6 +5513,39 @@ void GwtsNativeEngine::renderNativeSlateHud() {
         }
     }
 
+    // Phase 08 Radar Camera Strobe Flash + Non-blocking Traffic Law / ATC / Ferry ETA Banners
+    if (phase08Initialized_) {
+        if (trafficLaw_.activeFlashTimerSec > 0.0f) {
+            const float flashA = std::clamp(trafficLaw_.activeFlashTimerSec * 2.8f, 0.0f, 0.72f);
+            slateBatcher_.addRect(0.0f, 0.0f, hudLayout_.vpW, hudLayout_.vpH, 1.0f, 0.99f, 0.96f, flashA);
+        }
+
+        float bannerY = hudLayout_.compassTape.y + hudLayout_.compassTape.h + dp(8.0f);
+        auto pushTopBanner = [&](const char* msg, float ar, float ag, float ab) {
+            const float bW = std::min(dp(276.0f), hudLayout_.vpW * 0.64f);
+            const float bH = dp(26.0f);
+            const float bX = (hudLayout_.vpW - bW) * 0.5f;
+            slateBatcher_.addEtsCard(bX, bannerY, bW, bH, dp(7.0f), true, ar, ag, ab);
+            slateBatcher_.addText(bX, bannerY + (bH - microH) * 0.5f, microH, msg, 0.98f, 0.99f, 1.0f, 1.0f, true, bW);
+            bannerY += bH + dp(5.0f);
+        };
+        if (trafficLaw_.bannerTimerSec > 0.0f && trafficLaw_.activeBannerText[0] != '\0') {
+            pushTopBanner(trafficLaw_.activeBannerText, 0.94f, 0.24f, 0.20f);
+        }
+        if (airTraffic_.atcProximityWarning && airTraffic_.atcWarningText[0] != '\0') {
+            pushTopBanner(airTraffic_.atcWarningText, 0.96f, 0.62f, 0.16f);
+        }
+        if (targetX_ < -5500.0 && targetX_ > -6450.0 && std::abs(targetZ_) < 600.0) {
+            if (maritimeScheduler_.isAnyFerryRampLowered()) {
+                pushTopBanner("RORO FERRY DOCKED - STERN RAMP DOWN", 0.22f, 0.82f, 0.48f);
+            } else {
+                const int etaSec = std::max(1, static_cast<int>(std::ceil(maritimeScheduler_.nextFerryEtaSec())));
+                std::snprintf(buf, sizeof(buf), "NEXT RORO FERRY ETA: %ds", etaSec);
+                pushTopBanner(buf, 0.24f, 0.68f, 0.96f);
+            }
+        }
+    }
+
     // Live GPS Navigation Mini-Map (top-right below action bar)
     renderHudGpsMiniMap();
 
@@ -5114,6 +5597,10 @@ void GwtsNativeEngine::renderNativeSlateHud() {
 
         std::snprintf(buf, sizeof(buf), "POS: %.0f, %.0f, %.0f | %s", targetX_, targetY_, targetZ_, snap.surfaceName);
         slateBatcher_.addText(p.x + dp(12.0f), p.y + dp(107.0f), smallH, buf, 0.65f, 0.75f, 0.88f, 1.0f);
+
+        std::snprintf(buf, sizeof(buf), "AI %d | OT %d | DL %d",
+                      trafficMass_.ring0ActiveCount, trafficOvertake_.overtakesCompleted, trafficWatchdog_.deadlocksResolved);
+        slateBatcher_.addText(p.x + dp(12.0f), p.y + dp(126.0f), smallH, buf, 0.42f, 0.92f, 0.72f, 1.0f);
     }
 
     // 8. Phase 06 ETS2 Tabbed Settings Modal
@@ -5324,7 +5811,7 @@ void GwtsNativeEngine::renderSettingsModalOverlay() {
             const HudRect& pBtn = hudLayout_.settingsPlusBtn[k];
             if (k == 0) std::snprintf(buf, sizeof(buf), "TIME %02d:%02d", hh, mm);
             else if (k == 1) std::snprintf(buf, sizeof(buf), "WTH %s", weatherShortName(weatherPreset_));
-            else if (k == 2) std::snprintf(buf, sizeof(buf), "GAM %.2f", postColorParams_.gamma);
+            else if (k == 2) std::snprintf(buf, sizeof(buf), "TRFC %.2fx", trafficDensitySetting_);
             else std::snprintf(buf, sizeof(buf), "LOD %.2f", lodBias_);
             slateBatcher_.addText(sp.x + dp(10.0f), mBtn.y + (mBtn.h - smallH) * 0.5f, smallH, buf, 0.88f, 0.94f, 1.00f, 1.0f);
             drawPill(mBtn, "-", false, 0.15f, 0.21f, 0.30f);
@@ -5344,6 +5831,12 @@ void GwtsNativeEngine::renderSettingsModalOverlay() {
                  true,
                  career_.googleSignedIn ? 0.36f : 0.18f, career_.googleSignedIn ? 0.24f : 0.52f, career_.googleSignedIn ? 0.44f : 0.88f);
         drawPill(hudLayout_.settingsCloudSyncBtn, "SYNC CAREER SAVE NOW", false, 0.16f, 0.44f, 0.34f);
+        drawPill(hudLayout_.settingsOffensesBtn,
+                 trafficLaw_.trafficOffensesEnabled ? "TRAFFIC OFFENSES: ON" : "TRAFFIC OFFENSES: OFF",
+                 trafficLaw_.trafficOffensesEnabled,
+                 trafficLaw_.trafficOffensesEnabled ? 0.18f : 0.14f,
+                 trafficLaw_.trafficOffensesEnabled ? 0.50f : 0.22f,
+                 trafficLaw_.trafficOffensesEnabled ? 0.36f : 0.32f);
         drawPill(hudLayout_.settingsResetBtn,
                  confirmResetArmed_ ? "TAP AGAIN TO CONFIRM RESET" : "RESET CAREER PROGRESS",
                  confirmResetArmed_,
@@ -5369,14 +5862,79 @@ NativeTelemetrySnapshot GwtsNativeEngine::readTelemetry() const {
     return telemetryBuffers_[activeTelemetryIdx_.load(std::memory_order_acquire)];
 }
 
+double GwtsNativeEngine::computeDesiredVehicleMassKg() const {
+    const double jobTons = career_.hasActiveJob ? std::clamp(static_cast<double>(career_.activeJob.massTons), 0.0, 27.5) : 0.0;
+    switch (activeVehicleClass_) {
+        case FleetVehicleClass::SEMI_TRUCK:
+            return std::clamp(16500.0 + jobTons * 1000.0, 16500.0, 44000.0);
+        case FleetVehicleClass::DELIVERY_VAN:
+            return 2950.0 + (career_.hasActiveJob ? std::min(1900.0, jobTons * 120.0) : 450.0);
+        case FleetVehicleClass::MINIVAN:
+            return 2150.0 + (career_.hasActiveJob ? std::min(900.0, jobTons * 60.0) : 200.0);
+        case FleetVehicleClass::EXECUTIVE_SEDAN:
+            return 1850.0;
+        case FleetVehicleClass::CITY_BUS:
+            return 13800.0 + static_cast<double>(std::clamp(busCtrl_.seatedPassengerCount, 0, 80)) * 75.0;
+        case FleetVehicleClass::MOTORCYCLE:
+            return 285.0;
+        case FleetVehicleClass::RAIL_TRAIN:
+            return 180000.0;
+        case FleetVehicleClass::FERRY_SHIP:
+            return 1200000.0;
+        case FleetVehicleClass::AIRPLANE:
+            return 19500.0;
+    }
+    return 18500.0;
+}
+
+void GwtsNativeEngine::syncVehicleMassAndSuspension() {
+    const double targetMass = computeDesiredVehicleMassKg();
+    if (std::abs(playerBody_.mass - targetMass) < 40.0) return;
+
+    const std::vector<WheelState> prevStates = playerSuspension_.states;
+    playerBody_.configureBoxMass(targetMass, playerBody_.halfExtents);
+    switch (activeVehicleClass_) {
+        case FleetVehicleClass::DELIVERY_VAN:
+            playerSuspension_.configureDeliveryVan(targetMass);
+            break;
+        case FleetVehicleClass::MINIVAN:
+            playerSuspension_.configureMinivan(targetMass);
+            break;
+        case FleetVehicleClass::EXECUTIVE_SEDAN:
+            playerSuspension_.configureSedan4x4(targetMass);
+            break;
+        case FleetVehicleClass::CITY_BUS:
+            playerSuspension_.configureCityBus(targetMass);
+            break;
+        case FleetVehicleClass::MOTORCYCLE:
+            playerSuspension_.configureMotorcycle(targetMass);
+            break;
+        case FleetVehicleClass::AIRPLANE:
+            playerSuspension_.configureAirplane(targetMass);
+            break;
+        case FleetVehicleClass::SEMI_TRUCK:
+            playerSuspension_.configureSemiTruck4x2(targetMass);
+            break;
+        case FleetVehicleClass::RAIL_TRAIN:
+        case FleetVehicleClass::FERRY_SHIP:
+            break;
+    }
+    if (prevStates.size() == playerSuspension_.states.size()) {
+        for (size_t i = 0; i < prevStates.size(); ++i) {
+            playerSuspension_.states[i] = prevStates[i];
+        }
+    }
+}
+
 void GwtsNativeEngine::initPlayerPhysicsAt(double x, double groundY, double z, double yawRad) {
     playerBody_ = RigidBody{};
     double halfY = 1.45;
+    const double initMass = computeDesiredVehicleMassKg();
     switch (activeVehicleClass_) {
         case FleetVehicleClass::DELIVERY_VAN:
-            playerBody_.configureBoxMass(3400.0, {2.9, 1.05, 0.98});
+            playerBody_.configureBoxMass(initMass, {2.9, 1.05, 0.98});
             halfY = 1.05;
-            playerSuspension_.configureDeliveryVan(3400.0);
+            playerSuspension_.configureDeliveryVan(initMass);
             playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::VAN_DIESEL_150HP);
             playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
             inputMapper_.setContext(InputContextKind::CAR_VAN);
@@ -5384,9 +5942,9 @@ void GwtsNativeEngine::initPlayerPhysicsAt(double x, double groundY, double z, d
             vanCtrl_.initParcels(4, false);
             break;
         case FleetVehicleClass::MINIVAN:
-            playerBody_.configureBoxMass(2350.0, {2.4, 0.92, 0.92});
+            playerBody_.configureBoxMass(initMass, {2.4, 0.92, 0.92});
             halfY = 0.92;
-            playerSuspension_.configureMinivan(2350.0);
+            playerSuspension_.configureMinivan(initMass);
             playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::VAN_DIESEL_150HP);
             playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
             inputMapper_.setContext(InputContextKind::CAR_VAN);
@@ -5394,17 +5952,17 @@ void GwtsNativeEngine::initPlayerPhysicsAt(double x, double groundY, double z, d
             vanCtrl_.initParcels(3, false);
             break;
         case FleetVehicleClass::EXECUTIVE_SEDAN:
-            playerBody_.configureBoxMass(1850.0, {2.45, 0.72, 0.90});
+            playerBody_.configureBoxMass(initMass, {2.45, 0.72, 0.90});
             halfY = 0.72;
-            playerSuspension_.configureSedan4x4(1850.0);
+            playerSuspension_.configureSedan4x4(initMass);
             playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::SEDAN_TURBO_260HP);
             playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
             inputMapper_.setContext(InputContextKind::CAR_VAN);
             break;
         case FleetVehicleClass::CITY_BUS:
-            playerBody_.configureBoxMass(15800.0, {5.95, 1.55, 1.24});
+            playerBody_.configureBoxMass(initMass, {5.95, 1.55, 1.24});
             halfY = 1.55;
-            playerSuspension_.configureCityBus(15800.0);
+            playerSuspension_.configureCityBus(initMass);
             playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::BUS_360HP);
             playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
             inputMapper_.setContext(InputContextKind::BUS);
@@ -5412,9 +5970,9 @@ void GwtsNativeEngine::initPlayerPhysicsAt(double x, double groundY, double z, d
             busCtrl_.kneelEngaged = false;
             break;
         case FleetVehicleClass::MOTORCYCLE:
-            playerBody_.configureBoxMass(285.0, {1.0, 0.65, 0.45});
+            playerBody_.configureBoxMass(initMass, {1.0, 0.65, 0.45});
             halfY = 0.65;
-            playerSuspension_.configureMotorcycle(285.0);
+            playerSuspension_.configureMotorcycle(initMass);
             playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::MOTO_140HP);
             playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
             inputMapper_.setContext(InputContextKind::MOTORCYCLE);
@@ -5451,9 +6009,9 @@ void GwtsNativeEngine::initPlayerPhysicsAt(double x, double groundY, double z, d
             break;
         case FleetVehicleClass::SEMI_TRUCK:
         default:
-            playerBody_.configureBoxMass(18500.0, {4.4, 1.45, 1.25});
+            playerBody_.configureBoxMass(initMass, {4.4, 1.45, 1.25});
             halfY = 1.45;
-            playerSuspension_.configureSemiTruck4x2(18500.0);
+            playerSuspension_.configureSemiTruck4x2(initMass);
             playerPowertrainProf_ = PowertrainSystem::getProfile(PowertrainClass::SCANIA_V8_730HP);
             playerHydroProf_ = BuoyancySystem::getProfile(HydroVesselKind::NON_BUOYANT_ROAD_VEHICLE);
             inputMapper_.setContext(InputContextKind::TRUCK);
@@ -5676,6 +6234,11 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
             const MoverObstacleContext obstacles{&urbanBuilder_, &interactiveProps_, &playerBody_};
             playerMover_.step(dtSec, mappedInput_.walkForward, mappedInput_.walkStrafe,
                               orbitYawRad_, gait, false, world_, &obstacles);
+            if (phase08Initialized_) {
+                terminalMachinery_.checkColliderPushout(
+                    playerMover_.state.posX, playerMover_.state.posY, playerMover_.state.posZ,
+                    static_cast<double>(GwtsPlayerMover::kCapsuleRadiusM));
+            }
 
             std::vector<WalkablePlatform> platforms;
             if (activeVehicleClass_ == FleetVehicleClass::FERRY_SHIP ||
@@ -5692,12 +6255,32 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
                 vp.deckTopOffsetY = (activeVehicleClass_ == FleetVehicleClass::FERRY_SHIP) ? 2.4f : 0.45f;
                 platforms.push_back(vp);
             }
+            if (phase08Initialized_) {
+                maritimeScheduler_.buildWalkableFerryDecks(platforms);
+            }
             movingPlatform_.update(playerMover_.state.posX, playerMover_.state.posY, playerMover_.state.posZ,
                                    playerMover_.state.facingYawRad, static_cast<float>(GwtsPlayerMover::kCapsuleRadiusM),
                                    platforms);
 
             std::vector<MovingVehicleBumper> bumpers;
-            if (ambientTrainInitialized_ && !ambientTrain_.cars.empty()) {
+            if (phase08Initialized_) {
+                railScheduler_.appendBumperColliders(bumpers);
+                for (int32_t vi = 0; vi < trafficMass_.count; ++vi) {
+                    if (trafficMass_.lodTier[vi] != TrafficLodTier::RING0_PHYSICS) continue;
+                    MovingVehicleBumper mb{};
+                    mb.vehicleId = trafficMass_.vehicleId[vi];
+                    mb.centerX = trafficMass_.posX[vi];
+                    mb.centerY = trafficMass_.posY[vi] + static_cast<double>(trafficMass_.heightM[vi]) * 0.5;
+                    mb.centerZ = trafficMass_.posZ[vi];
+                    mb.yawRad = trafficMass_.yawRad[vi];
+                    mb.halfWidthX = trafficMass_.halfWidthM[vi];
+                    mb.halfHeightY = trafficMass_.heightM[vi] * 0.5f;
+                    mb.halfLengthZ = trafficMass_.lengthM[vi] * 0.5f;
+                    mb.velX = trafficMass_.velX[vi];
+                    mb.velZ = trafficMass_.velZ[vi];
+                    bumpers.push_back(mb);
+                }
+            } else if (ambientTrainInitialized_ && !ambientTrain_.cars.empty()) {
                 for (size_t ci = 0; ci < ambientTrain_.cars.size(); ++ci) {
                     const auto& car = ambientTrain_.cars[ci];
                     MovingVehicleBumper mb{};
@@ -5924,7 +6507,11 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
         playerBody_.torqueAccum.y += escYawDampingNm;
     } else if (activeVehicleClass_ == FleetVehicleClass::CITY_BUS) {
         double allowedThr = throttle01;
+        const int32_t prevPax = busCtrl_.seatedPassengerCount;
         busCtrl_.stepBusSystems(throttle01, forwardSpeedMps, false, doorAnimator_, playerSuspension_, allowedThr, dtSec);
+        if (busCtrl_.seatedPassengerCount != prevPax) {
+            syncVehicleMassAndSuspension();
+        }
         throttle01 = allowedThr;
     } else if (activeVehicleClass_ == FleetVehicleClass::MOTORCYCLE) {
         motoCtrl_.stepMoto(
@@ -5933,10 +6520,122 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
         );
     }
 
-    const double steerRad = std::clamp(-steerCtrl * (0.56 / (1.0 + absSpeed * 0.022)), -0.56, 0.56);
+    // Class-tuned steering envelope + Ackermann inner/outer geometry + low-speed rear tag-axle assist
+    double maxLowSteerRad = 0.66;
+    double highSteerFloorRad = 0.24;
+    if (activeVehicleClass_ == FleetVehicleClass::SEMI_TRUCK) {
+        maxLowSteerRad = 0.68;
+        highSteerFloorRad = 0.22;
+    } else if (activeVehicleClass_ == FleetVehicleClass::CITY_BUS) {
+        maxLowSteerRad = 0.70;
+        highSteerFloorRad = 0.22;
+    } else if (activeVehicleClass_ == FleetVehicleClass::EXECUTIVE_SEDAN) {
+        maxLowSteerRad = 0.64;
+        highSteerFloorRad = 0.25;
+    } else if (activeVehicleClass_ == FleetVehicleClass::MOTORCYCLE) {
+        maxLowSteerRad = 0.62;
+        highSteerFloorRad = 0.24;
+    }
+    const double speedTaper = 1.0 / (1.0 + absSpeed * 0.042);
+    const double effMaxSteer = highSteerFloorRad + (maxLowSteerRad - highSteerFloorRad) * speedTaper;
+    const double centerSteerRad = std::clamp(-steerCtrl * effMaxSteer, -maxLowSteerRad, maxLowSteerRad);
+
+    double wheelBaseM = 3.2;
+    double trackHalfW = 0.9;
+    {
+        double frontX = 0.0, rearX = 0.0, maxZ = 0.0;
+        int fCnt = 0, rCnt = 0;
+        for (const auto& sp : playerSuspension_.specs) {
+            maxZ = std::max(maxZ, std::abs(sp.localZ));
+            if (sp.isSteerable) { frontX += sp.localX; fCnt++; }
+            else { rearX += sp.localX; rCnt++; }
+        }
+        if (fCnt > 0 && rCnt > 0) {
+            wheelBaseM = std::max(1.2, (frontX / fCnt) - (rearX / rCnt));
+        }
+        trackHalfW = maxZ;
+    }
+    const double absCenterSteer = std::abs(centerSteerRad);
+    const double turnRadiusM = (absCenterSteer > 1e-4) ? (wheelBaseM / std::tan(absCenterSteer)) : 1e6;
+    const double tagAssistFactor = ((activeVehicleClass_ == FleetVehicleClass::SEMI_TRUCK ||
+                                     activeVehicleClass_ == FleetVehicleClass::CITY_BUS) && absSpeed < 14.0)
+        ? (-0.16 * (1.0 - absSpeed / 14.0))
+        : 0.0;
+
+    // Phase 08 Task 08.06: Ro-Ro Ferry Deck Carry & Stern Ramp Support for Driven Road Vehicles
+    bool onFerryDeck = false;
+    double ferryDeckTopY = 0.0;
+    if (phase08Initialized_) {
+        bool foundDeck = false;
+        for (const auto& v : maritimeScheduler_.vessels) {
+            if (v.kind != MaritimeVesselKind::RORO_FERRY) continue;
+            const double vfX = std::cos(v.yawRad);
+            const double vfZ = -std::sin(v.yawRad);
+            const double vrX = -vfZ;
+            const double vrZ = vfX;
+            const double dxV = playerBody_.pos.x - v.posX;
+            const double dzV = playerBody_.pos.z - v.posZ;
+            const double along = dxV * vfX + dzV * vfZ;
+            const double lat = dxV * vrX + dzV * vrZ;
+            const double halfL = static_cast<double>(v.lengthM) * 0.48;
+            const bool insideDeck = (std::abs(along) <= halfL) && (std::abs(lat) <= static_cast<double>(v.halfWidthM) - 0.7);
+            const bool onRamp = (v.sternRampOpen01 > 0.6f) && (along < -halfL) && (along >= -(halfL + 14.0)) &&
+                                (std::abs(lat) <= static_cast<double>(v.halfWidthM) * 0.72);
+            const double baseBottomY = playerBody_.pos.y - playerBody_.halfExtents.y;
+            const double candDeckY = v.posY + static_cast<double>(v.deckHeightY);
+            if ((insideDeck || onRamp) && baseBottomY >= candDeckY - 1.5 && baseBottomY <= candDeckY + 2.8) {
+                foundDeck = true;
+                onFerryDeck = true;
+                ferryDeckTopY = candDeckY;
+                if (insideDeck) {
+                    if (attachedFerryVesselId_ == v.vesselId) {
+                        const double dYaw = wrapAngleDiff(v.yawRad, prevAttachedFerryYaw_);
+                        const double rpx = playerBody_.pos.x - prevAttachedFerryX_;
+                        const double rpz = playerBody_.pos.z - prevAttachedFerryZ_;
+                        const double cY = std::cos(-dYaw);
+                        const double sY = std::sin(-dYaw);
+                        playerBody_.pos.x = v.posX + (rpx * cY - rpz * sY);
+                        playerBody_.pos.z = v.posZ + (rpx * sY + rpz * cY);
+                        if (std::abs(dYaw) > 1e-7) {
+                            playerBody_.orientation = (Quatd::fromYawPitchRoll(dYaw, 0.0, 0.0) * playerBody_.orientation).normalized();
+                        }
+                    }
+                    attachedFerryVesselId_ = v.vesselId;
+                    prevAttachedFerryX_ = v.posX;
+                    prevAttachedFerryZ_ = v.posZ;
+                    prevAttachedFerryYaw_ = v.yawRad;
+                } else {
+                    attachedFerryVesselId_ = -1;
+                }
+                break;
+            }
+        }
+        if (!foundDeck) {
+            attachedFerryVesselId_ = -1;
+        }
+    }
 
     // 1. Multi-wheel sphere-cast suspension & zero-sink ground alignment
     playerSuspension_.update(playerBody_, world_, dtSec, weatherEngine_.state().blackIceMask, true);
+    if (onFerryDeck) {
+        const double totalWheelWeight = playerBody_.mass * RigidBodyWorld::kGravityMps2 /
+                                        std::max<size_t>(1, playerSuspension_.states.size());
+        for (size_t wi = 0; wi < playerSuspension_.states.size(); ++wi) {
+            auto& ws = playerSuspension_.states[wi];
+            if (!ws.inContact || ws.groundHitY < ferryDeckTopY) {
+                ws.inContact = true;
+                ws.groundHitY = ferryDeckTopY;
+                ws.surfaceType = SurfaceType::STEEL_DECK;
+                ws.tireBottomY = ferryDeckTopY;
+                ws.frictionMu = 0.85f;
+                const double hubClear = (ws.worldHubY - playerSuspension_.specs[wi].radiusM) - ferryDeckTopY;
+                if (hubClear < 0.08) {
+                    const double upF = totalWheelWeight * std::clamp(1.0 + (0.04 - hubClear) * 14.0, 0.2, 2.5);
+                    playerBody_.applyForceAtWorldPoint({0.0, upF, 0.0}, {ws.worldHubX, ws.groundHitY, ws.worldHubZ});
+                }
+            }
+        }
+    }
 
     double drivenOmegaSum = 0.0;
     int drivenCount = 0;
@@ -5948,7 +6647,24 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
     for (size_t i = 0; i < playerSuspension_.specs.size(); ++i) {
         const auto& sp = playerSuspension_.specs[i];
         auto& ws = playerSuspension_.states[i];
-        if (sp.isSteerable) ws.steerAngleRad = steerRad;
+        if (sp.isSteerable) {
+            if (absCenterSteer > 1e-4 && trackHalfW > 0.25) {
+                const bool isLeftWheel = (sp.localZ < 0.0);
+                // centerSteerRad > 0 => turning left (toward local -Z), so left wheel is inner
+                const bool isInner = (centerSteerRad > 0.0) ? isLeftWheel : !isLeftWheel;
+                const double rWheel = isInner
+                    ? std::max(0.75, turnRadiusM - trackHalfW)
+                    : (turnRadiusM + trackHalfW);
+                const double ackAngle = std::atan2(wheelBaseM, rWheel);
+                ws.steerAngleRad = (centerSteerRad >= 0.0) ? ackAngle : -ackAngle;
+            } else {
+                ws.steerAngleRad = centerSteerRad;
+            }
+        } else if (sp.axlePairIdx == 2 && tagAssistFactor != 0.0) {
+            ws.steerAngleRad = centerSteerRad * tagAssistFactor;
+        } else {
+            ws.steerAngleRad = 0.0;
+        }
         if (ws.inContact) {
             primarySurf = ws.surfaceType;
             anyOnBridge = anyOnBridge || ws.onBridge;
@@ -5969,12 +6685,13 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
         lastGoodRoadZ_ = playerBody_.pos.z;
     }
 
-    // 2. ETS2 Powertrain + Gearbox
+    // 2. ETS2 Powertrain + Gearbox (grade- & cargo-weight-aware hill climbing)
     const bool engineRunning = engOk && !playerHydro_.engineHydroLocked &&
         (activeVehicleClass_ != FleetVehicleClass::SEMI_TRUCK || truckCtrl_.ignitionStage == TruckIgnitionStage::RUNNING);
     if (engineRunning) {
         PowertrainSystem::update(playerPowertrainProf_, playerPowertrain_,
-                                 throttle01, avgDrivenOmega, forwardSpeedMps, dtSec);
+                                 throttle01, avgDrivenOmega, forwardSpeedMps, dtSec,
+                                 fwdWorld.y, playerBody_.mass);
     } else {
         playerPowertrain_.wheelDriveTorqueNm = 0.0;
         playerPowertrain_.engineBrakeTorqueNm = 0.0;
@@ -5993,6 +6710,7 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
     float maxDust = 0.0f;
     float maxSnowSpray = 0.0f;
     playerBrakes_.absActive = false;
+    const double rollCenterYOffset = playerBody_.halfExtents.y * 0.52;
 
     for (size_t i = 0; i < playerSuspension_.specs.size(); ++i) {
         const auto& sp = playerSuspension_.specs[i];
@@ -6037,12 +6755,10 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
             const double maxTractionN = std::max(1.0, ws.normalForceN * static_cast<double>(ws.frictionMu) * 1.15);
             reqLongForce = std::clamp(reqLongForce, -maxTractionN, maxTractionN);
 
-            const Vec3d tireWorldForce{
-                wFwd.x * reqLongForce + wRgt.x * tf.latForceN,
-                wFwd.y * reqLongForce + wRgt.y * tf.latForceN,
-                wFwd.z * reqLongForce + wRgt.z * tf.latForceN
-            };
-            playerBody_.applyForceAtWorldPoint(tireWorldForce, {ws.worldHubX, ws.groundHitY + 0.15, ws.worldHubZ});
+            const Vec3d longWorldForce{wFwd.x * reqLongForce, wFwd.y * reqLongForce, wFwd.z * reqLongForce};
+            const Vec3d latWorldForce{wRgt.x * tf.latForceN, wRgt.y * tf.latForceN, wRgt.z * tf.latForceN};
+            playerBody_.applyForceAtWorldPoint(longWorldForce, {ws.worldHubX, ws.groundHitY + 0.25, ws.worldHubZ});
+            playerBody_.applyForceAtWorldPoint(latWorldForce, {ws.worldHubX, ws.groundHitY + rollCenterYOffset, ws.worldHubZ});
         } else {
             ws.wheelOmegaRadS *= (1.0 - std::min(1.0, dtSec * 3.0));
         }
@@ -6051,7 +6767,7 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
     simWheelDust_ = maxDust;
     simWheelSnowSpray_ = maxSnowSpray;
 
-    // 4. Bridge & Alpine Crosswind Sway Physics (zeroed inside tunnels)
+    // 4. Bridge & Alpine Crosswind Sway Physics (zeroed inside tunnels) + Aerodynamic Drag
     GroundHit envHit = groundHit_;
     envHit.onBridge = anyOnBridge || groundHit_.onBridge;
     envHit.inTunnel = anyInTunnel || groundHit_.inTunnel;
@@ -6063,10 +6779,31 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
         weatherEngine_.state().rainIntensity, envHit, inUrbanCanyon,
         engineLoop_.totalSimTimeSec, crosswindsEnabled_);
 
+    const double cdA = (activeVehicleClass_ == FleetVehicleClass::SEMI_TRUCK) ? 4.4 :
+                       (activeVehicleClass_ == FleetVehicleClass::CITY_BUS ? 4.2 :
+                       (activeVehicleClass_ == FleetVehicleClass::DELIVERY_VAN ? 2.2 :
+                       (activeVehicleClass_ == FleetVehicleClass::MINIVAN ? 1.5 :
+                       (activeVehicleClass_ == FleetVehicleClass::MOTORCYCLE ? 0.45 : 0.68))));
+    const double vHMag = std::hypot(playerBody_.vel.x, playerBody_.vel.z);
+    if (vHMag > 0.2) {
+        const double dragN = 0.5 * 1.225 * cdA * vHMag;
+        playerBody_.forceAccum.x -= playerBody_.vel.x * dragN;
+        playerBody_.forceAccum.z -= playerBody_.vel.z * dragN;
+    }
+
     // 5. Buoyancy / Deep River & Ocean Abyss (-250m) Sinking Physics + [Call Tow Recovery]
-    BuoyancySystem::update(playerBody_, playerHydroProf_, playerHydro_, world_,
-                           engineLoop_.totalSimTimeSec,
-                           floatingOrigin_.cameraWorldPos.x, floatingOrigin_.cameraWorldPos.z, dtSec);
+    if (onFerryDeck) {
+        playerHydro_.inWater = false;
+        playerHydro_.isSubmergedDeep = false;
+        playerHydro_.needsTowRecovery = false;
+        playerHydro_.submersionRatio = 0.0;
+        playerHydro_.waterDepthM = 0.0;
+        playerHydro_.engineHydroLocked = false;
+    } else {
+        BuoyancySystem::update(playerBody_, playerHydroProf_, playerHydro_, world_,
+                               engineLoop_.totalSimTimeSec,
+                               floatingOrigin_.cameraWorldPos.x, floatingOrigin_.cameraWorldPos.z, dtSec);
+    }
 
     // 6. Symplectic Euler rigid body integration + anti-pitch/roll stabilizer
     if (!playerBody_.sleeping) {
@@ -6074,8 +6811,8 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
         playerBody_.vel.y += (playerBody_.forceAccum.y * playerBody_.invMass - RigidBodyWorld::kGravityMps2) * dtSec;
         playerBody_.vel.z += (playerBody_.forceAccum.z * playerBody_.invMass) * dtSec;
 
-        playerBody_.vel.x *= std::max(0.0, 1.0 - dtSec * 0.012);
-        playerBody_.vel.z *= std::max(0.0, 1.0 - dtSec * 0.012);
+        playerBody_.vel.x *= std::max(0.0, 1.0 - dtSec * 0.008);
+        playerBody_.vel.z *= std::max(0.0, 1.0 - dtSec * 0.008);
 
         const double spdHoriz = std::hypot(playerBody_.vel.x, playerBody_.vel.z);
         if ((playerBrakes_.parkingBrake || brake01 > 0.08) && spdHoriz < 0.45 && throttle01 < 0.05) {
@@ -6111,7 +6848,7 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
             playerBody_.vel.x *= std::max(0.0, 1.0 - dtSec * 2.5);
             playerBody_.vel.z *= std::max(0.0, 1.0 - dtSec * 2.5);
         }
-        playerBody_.angVel.y = std::clamp(playerBody_.angVel.y * std::max(0.0, 1.0 - dtSec * 0.90), -1.85, 1.85);
+        playerBody_.angVel.y = std::clamp(playerBody_.angVel.y * std::max(0.0, 1.0 - dtSec * 0.16), -1.85, 1.85);
 
         playerBody_.pos.x = std::clamp(playerBody_.pos.x + playerBody_.vel.x * dtSec, -31800.0, 31800.0);
         playerBody_.pos.y += playerBody_.vel.y * dtSec;
@@ -6167,6 +6904,7 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
             double supportY = -1e9;
             if (hitCnt > 0) supportY = hitSum / hitCnt;
             if (centerGh.hit) supportY = (supportY > -1e8) ? std::min(supportY, centerGh.hitY) : centerGh.hitY;
+            if (onFerryDeck) supportY = (supportY > -1e8) ? std::max(supportY, ferryDeckTopY) : ferryDeckTopY;
             if (supportY > -1e8) {
                 const double effHalfH = (upBody.y < 0.35)
                     ? std::max(0.75, playerBody_.halfExtents.z)
@@ -6206,6 +6944,82 @@ void GwtsNativeEngine::stepPlayerPhysics(double dtSec) {
         playerBody_.pos.x += pushX; playerBody_.pos.z += pushZ;
         playerBody_.vel.x *= 0.15; playerBody_.vel.z *= 0.15;
         hitSolid = true;
+    }
+    if (phase08Initialized_) {
+        if (terminalMachinery_.checkColliderPushout(playerBody_.pos.x, playerBody_.pos.y - playerBody_.halfExtents.y,
+                                                    playerBody_.pos.z, static_cast<double>(playerBody_.halfExtents.z))) {
+            playerBody_.vel.x *= 0.20;
+            playerBody_.vel.z *= 0.20;
+            hitSolid = true;
+        }
+        // Check Ring0 autonomous AI vehicle OBB collisions & TrafficLaw fault attribution
+        for (int32_t vi = 0; vi < trafficMass_.count; ++vi) {
+            if (trafficMass_.lodTier[vi] != TrafficLodTier::RING0_PHYSICS || trafficMass_.crashed[vi]) continue;
+            const double dxA = playerBody_.pos.x - trafficMass_.posX[vi];
+            const double dzA = playerBody_.pos.z - trafficMass_.posZ[vi];
+            const double playerR = std::max(1.2, std::min(playerBody_.halfExtents.x, playerBody_.halfExtents.z) * 1.15);
+            const double aiR = std::max(0.85, static_cast<double>(trafficMass_.halfWidthM[vi]) * 1.15);
+            const double sumR = playerR + aiR + 0.45;
+            const double d2 = dxA * dxA + dzA * dzA;
+            if (d2 < sumR * sumR && d2 > 1e-6 &&
+                std::abs((playerBody_.pos.y - playerBody_.halfExtents.y) - trafficMass_.posY[vi]) < 3.2) {
+                const double aFwdX = std::cos(trafficMass_.yawRad[vi]);
+                const double aFwdZ = -std::sin(trafficMass_.yawRad[vi]);
+                const double along = dxA * aFwdX + dzA * aFwdZ;
+                const double lat = -dxA * aFwdZ + dzA * aFwdX;
+                const double maxAlong = trafficMass_.lengthM[vi] * 0.5 + playerBody_.halfExtents.x * 0.85;
+                const double maxLat = trafficMass_.halfWidthM[vi] + playerBody_.halfExtents.z * 0.85;
+                if (std::abs(along) < maxAlong && std::abs(lat) < maxLat) {
+                    const double d = std::sqrt(d2);
+                    const double nx = dxA / d;
+                    const double nz = dzA / d;
+                    const double pen = std::min(1.6, sumR - d);
+                    playerBody_.pos.x += nx * pen * 0.75;
+                    playerBody_.pos.z += nz * pen * 0.75;
+                    const double relVx = playerBody_.vel.x - trafficMass_.velX[vi];
+                    const double relVz = playerBody_.vel.z - trafficMass_.velZ[vi];
+                    const double relClosing = -(relVx * nx + relVz * nz);
+                    if (relClosing > 2.2) {
+                        trafficLaw_.evaluateCollisionFault(
+                            playerBody_.vel.x, playerBody_.vel.z,
+                            playerBody_.pos.x, playerBody_.pos.z,
+                            trafficMass_.posX[vi], trafficMass_.posZ[vi],
+                            trafficMass_.velX[vi], trafficMass_.velZ[vi],
+                            &career_.balanceEur);
+                        trafficMass_.markCrashed(vi);
+                    }
+                    playerBody_.vel.x *= 0.35;
+                    playerBody_.vel.z *= 0.35;
+                    hitSolid = true;
+                }
+            }
+        }
+        // Check scheduled continental rail consists bumper collision
+        for (const auto& t : railScheduler_.trains) {
+            if (t.cars.empty() || t.distanceToPlayerM > 220.0) continue;
+            for (const auto& car : t.cars) {
+                const double dxT = playerBody_.pos.x - car.centerX;
+                const double dzT = playerBody_.pos.z - car.centerZ;
+                const double cFwdX = std::cos(car.yawRad);
+                const double cFwdZ = -std::sin(car.yawRad);
+                const double along = dxT * cFwdX + dzT * cFwdZ;
+                const double lat = -dxT * cFwdZ + dzT * cFwdX;
+                const double maxAlong = car.carLengthM * 0.5 + playerBody_.halfExtents.x * 0.75;
+                const double maxLat = 1.65 + playerBody_.halfExtents.z * 0.85;
+                if (std::abs(along) < maxAlong && std::abs(lat) < maxLat &&
+                    std::abs((playerBody_.pos.y - playerBody_.halfExtents.y) - car.centerY) < 3.5) {
+                    const double sLat = (lat >= 0.0) ? 1.0 : -1.0;
+                    const double nX = -cFwdZ * sLat;
+                    const double nZ = cFwdX * sLat;
+                    playerBody_.pos.x += nX * (maxLat - std::abs(lat) + 0.15);
+                    playerBody_.pos.z += nZ * (maxLat - std::abs(lat) + 0.15);
+                    playerBody_.vel.x *= 0.25;
+                    playerBody_.vel.z *= 0.25;
+                    hitSolid = true;
+                    break;
+                }
+            }
+        }
     }
     if (hitSolid && preCollSpeed > 4.0) {
         const double jImpulse = playerBody_.mass * preCollSpeed * 0.75;

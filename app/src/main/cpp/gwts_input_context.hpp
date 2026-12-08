@@ -26,9 +26,9 @@ enum class InputContextKind : int32_t {
 struct ControlSettings {
     SteeringInputMode steeringInputMode = SteeringInputMode::JOYSTICK;
     double steeringSensitivity = 1.0;    // [0.2 .. 2.5]
-    double steeringNonLinearity = 1.6;   // [1.0 .. 3.0]
+    double steeringNonLinearity = 1.22;  // [1.0 .. 3.0]
     double deadzone = 0.08;              // [0.0 .. 0.25]
-    double autoCenterSpeed = 1.6;        // [0.5 .. 3.0]
+    double autoCenterSpeed = 2.2;        // [0.5 .. 3.0]
     double walkCamLookSensitivity = 1.0; // [0.2 .. 2.5]
     bool invertYAxis = false;
     bool pedalSwapLeftRight = false;     // Default: steering on left, Throttle+Brake pedals on right; swapped puts pedals left

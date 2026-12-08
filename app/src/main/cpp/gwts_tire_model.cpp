@@ -99,15 +99,15 @@ TireForceResult PacejkaTireModel::evaluateWheel(const WheelSpec& spec,
     state.slipRatioKappa = kappa;
     state.slipAngleAlpha = alpha;
 
-    // Pacejka coefficients tuned by tire class
+    // Pacejka coefficients tuned by tire class (crisp steerable cornering without high-speed understeer push)
     const double B_long = (spec.compound == TireCompound::HEAVY_COMMERCIAL) ? 9.5 : 11.5;
-    const double B_lat  = (spec.compound == TireCompound::HEAVY_COMMERCIAL) ? 7.8 : 9.8;
+    const double B_lat  = (spec.compound == TireCompound::HEAVY_COMMERCIAL) ? 9.2 : 11.4;
     constexpr double C_long = 1.65;
-    constexpr double C_lat  = 1.35;
+    constexpr double C_lat  = 1.42;
     constexpr double E_val  = 0.92;
 
     double fLong = magicFormula(kappa, maxGripN, C_long, B_long, E_val);
-    double fLat  = -magicFormula(alpha, maxGripN, C_lat, B_lat, E_val);
+    double fLat  = -magicFormula(alpha, maxGripN, C_lat, B_lat, E_val) * (spec.isSteerable ? 1.16 : 1.0);
 
     // Regularized Coulomb static parking blend below < 1.5 m/s so parked vehicles hold still on dry hills,
     // while genuinely sliding on Black-Ice (mu <= 0.20) if parking brake is off!

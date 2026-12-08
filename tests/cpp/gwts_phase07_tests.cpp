@@ -499,9 +499,91 @@ void testRoadRoutingAudioAndUphillPhysics() {
     pt.selector = GearSelector::DRIVE;
     pt.currentGear = 1;
     for (int i = 0; i < 60; ++i) {
-        PowertrainSystem::update(prof, pt, 1.0, 0.0, 0.0, 1.0 / 60.0);
+        PowertrainSystem::update(prof, pt, 1.0, 0.0, 0.0, 1.0 / 60.0, 0.08, 38000.0);
     }
     assert(pt.wheelDriveTorqueNm > 4000.0);
+}
+
+// High/Low-Speed Cornering, Loaded Hill-Climb & >= 80 km/h Powertrain Verification across Fleet Classes
+void testCorneringAndWeightScaledPowertrain() {
+    // 1. All primary fleet classes pull cleanly >= 80 km/h (22.22 m/s) with loaded mass & aerodynamic drag
+    struct FleetBench {
+        PowertrainClass pClass;
+        double massKg;
+        double radiusM;
+        double cdA;
+        double maxSecTo80;
+    };
+    const FleetBench benchmarks[4] = {
+        {PowertrainClass::SCANIA_V8_730HP,   36000.0, 0.54, 4.4, 28.0},
+        {PowertrainClass::BUS_360HP,         19500.0, 0.48, 4.2, 24.0},
+        {PowertrainClass::VAN_DIESEL_150HP,   4400.0, 0.38, 2.2, 16.0},
+        {PowertrainClass::SEDAN_TURBO_260HP,  1850.0, 0.33, 0.68, 9.0}
+    };
+    for (const auto& b : benchmarks) {
+        PowertrainProfile prof = PowertrainSystem::getProfile(b.pClass);
+        PowertrainState st{};
+        st.mode = TransmissionMode::REAL_AUTO;
+        st.selector = GearSelector::DRIVE;
+        st.currentGear = 1;
+        st.engineRpm = prof.idleRpm;
+        double v = 0.0, t = 0.0;
+        const double dt = 1.0 / 60.0;
+        while (v * 3.6 < 82.0 && t < 35.0) {
+            PowertrainSystem::update(prof, st, 1.0, v / b.radiusM, v, dt, 0.0, b.massKg);
+            const double fDrive = st.wheelDriveTorqueNm / b.radiusM;
+            const double fAero = 0.5 * 1.225 * b.cdA * v * v;
+            const double fRoll = b.massKg * 9.81 * 0.0085;
+            v += ((fDrive - fAero - fRoll) / b.massKg) * dt;
+            t += dt;
+        }
+        assert(v * 3.6 >= 80.0);
+        assert(t <= b.maxSecTo80);
+    }
+
+    // 2. Loaded 36-ton Semi-Truck climbs 8% mountain grade (sin=0.08) without stalling and holds > 35 km/h
+    {
+        PowertrainProfile prof = PowertrainSystem::getProfile(PowertrainClass::SCANIA_V8_730HP);
+        PowertrainState st{};
+        st.mode = TransmissionMode::REAL_AUTO;
+        st.selector = GearSelector::DRIVE;
+        st.currentGear = 4;
+        double v = 12.0; // Start entering 8% climb at 43 km/h
+        const double mass = 36000.0;
+        const double dt = 1.0 / 60.0;
+        for (int i = 0; i < 60 * 15; ++i) {
+            PowertrainSystem::update(prof, st, 1.0, v / 0.54, v, dt, 0.08, mass);
+            const double fDrive = st.wheelDriveTorqueNm / 0.54;
+            const double fGrade = mass * 9.81 * 0.08;
+            const double fAero = 0.5 * 1.225 * 4.4 * v * v;
+            const double fRoll = mass * 9.81 * 0.0085;
+            v = std::max(0.0, v + ((fDrive - fGrade - fAero - fRoll) / mass) * dt);
+        }
+        assert(v * 3.6 >= 35.0);
+    }
+
+    // 3. Responsive steering curve + Steerable tire cornering force check at both city & highway speed
+    InputMapper mapper;
+    mapper.setContext(InputContextKind::TRUCK);
+    mapper.setSteeringMode(SteeringInputMode::JOYSTICK);
+    RawInputFrame raw{};
+    raw.joystickX = 1.0;
+    raw.accelPedalHeld = true;
+    MappedControlOutput out{};
+    for (int i = 0; i < 15; ++i) {
+        out = mapper.update(raw, 1.0 / 60.0); // 0.25s turn-in response
+    }
+    assert(out.steerNormalized > 0.85);
+
+    WheelSpec frontSpec{3.15, -0.75, -1.18, 0.54, 0.34, 0.30, 140000.0, 9500.0, 14500.0, 26000.0, true, false, false, 0, TireCompound::HEAVY_COMMERCIAL};
+    WheelState frontState{};
+    frontState.inContact = true;
+    frontState.normalForceN = 45000.0;
+    frontState.surfaceType = SurfaceType::ASPHALT_DRY;
+    frontState.wheelOmegaRadS = 23.6 / 0.54;
+    // High-speed 85 km/h (~23.6 m/s) cornering slip angle (~0.20 rad steer) produces strong lateral cornering force
+    const TireForceResult latHigh = PacejkaTireModel::evaluateWheel(frontSpec, frontState, 23.6, -23.6 * 0.20, 0.0f, false);
+    assert(latHigh.latForceN > 35000.0);
 }
 
 } // namespace
@@ -519,6 +601,7 @@ int main() {
     testFootstepsAndSurfaceCadence();
     testOnFootHudLayoutZeroOverlap();
     testRoadRoutingAudioAndUphillPhysics();
-    std::printf("ALL PHASE 07 CHARACTER, MOVER, IK, CROWD, AUDIO, ROUTING & HUD TESTS PASSED (12/12)!\n");
+    testCorneringAndWeightScaledPowertrain();
+    std::printf("ALL PHASE 07 CHARACTER, MOVER, IK, CROWD, AUDIO, ROUTING, CORNERING & POWERTRAIN TESTS PASSED (13/13)!\n");
     return 0;
 }

@@ -77,6 +77,17 @@ add_library(
     gwts_moving_platform.cpp
     gwts_footsteps.cpp
     gwts_renderer.cpp
+    gwts_traffic_patterns.cpp
+    gwts_intersections.cpp
+    gwts_traffic_mass.cpp
+    gwts_traffic_idm.cpp
+    gwts_traffic_overtake.cpp
+    gwts_rail_scheduler.cpp
+    gwts_maritime_scheduler.cpp
+    gwts_air_traffic.cpp
+    gwts_traffic_law.cpp
+    gwts_terminal_machinery.cpp
+    gwts_traffic_watchdog.cpp
 )
 
 target_compile_options(

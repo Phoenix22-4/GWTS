@@ -71,9 +71,9 @@ MappedControlOutput InputMapper::update(const RawInputFrame& raw, double dtSec) 
             case SteeringInputMode::BUTTONS: {
                 const double btnDir = (raw.rightSteerBtnHeld ? 1.0 : 0.0) - (raw.leftSteerBtnHeld ? 1.0 : 0.0);
                 if (btnDir != 0.0) {
-                    buttonSteerRamp_ = std::clamp(buttonSteerRamp_ + btnDir * dt * 3.8, -1.0, 1.0);
+                    buttonSteerRamp_ = std::clamp(buttonSteerRamp_ + btnDir * dt * 5.5, -1.0, 1.0);
                 } else {
-                    const double decay = settings_.autoCenterSpeed * 1.8 * dt;
+                    const double decay = settings_.autoCenterSpeed * 2.0 * dt;
                     if (std::abs(buttonSteerRamp_) <= decay) buttonSteerRamp_ = 0.0;
                     else buttonSteerRamp_ -= (buttonSteerRamp_ > 0.0 ? decay : -decay);
                 }
@@ -105,7 +105,7 @@ MappedControlOutput InputMapper::update(const RawInputFrame& raw, double dtSec) 
         if (std::abs(filteredSteer_) <= centerStep) filteredSteer_ = 0.0;
         else filteredSteer_ -= (filteredSteer_ > 0.0 ? centerStep : -centerStep);
     } else {
-        const double trackAlpha = std::min(1.0, dt * (8.0 + settings_.steeringSensitivity * 4.0));
+        const double trackAlpha = std::min(1.0, dt * (12.0 + settings_.steeringSensitivity * 6.0));
         filteredSteer_ = filteredSteer_ + (targetSteer - filteredSteer_) * trackAlpha;
     }
     out.steerNormalized = std::clamp(filteredSteer_, -1.0, 1.0);

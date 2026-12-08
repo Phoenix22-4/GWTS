@@ -409,11 +409,12 @@ SlateHudLayout SlateHudLayout::compute(float viewportW, float viewportH, float d
         l.settingsPlusBtn[k]  = {spX + spW - sPad - stepBtnW, ry, stepBtnW, sPillH};
     }
 
-    // CLOUD tab action buttons cleanly nested below status header
-    const float cBtnH = std::min(dp(38.0f), sRowUnit * 1.25f);
-    l.settingsCloudSignInBtn = {spX + sPad, contentTop + sRowUnit * 1.4f, sInnerW, cBtnH};
-    l.settingsCloudSyncBtn   = {spX + sPad, contentTop + sRowUnit * 3.0f, sInnerW, cBtnH};
-    l.settingsResetBtn       = {spX + sPad, contentTop + sRowUnit * 4.6f, sInnerW, cBtnH};
+    // CLOUD / RULES tab action buttons cleanly nested below status header with zero overlap
+    const float cBtnH = std::min(dp(30.0f), sRowUnit * 1.02f);
+    l.settingsCloudSignInBtn = {spX + sPad, contentTop + sRowUnit * 1.15f, sInnerW, cBtnH};
+    l.settingsCloudSyncBtn   = {spX + sPad, contentTop + sRowUnit * 2.35f, sInnerW, cBtnH};
+    l.settingsOffensesBtn    = {spX + sPad, contentTop + sRowUnit * 3.55f, sInnerW, cBtnH};
+    l.settingsResetBtn       = {spX + sPad, contentTop + sRowUnit * 4.75f, sInnerW, cBtnH};
 
     return l;
 }

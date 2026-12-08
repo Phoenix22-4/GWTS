@@ -245,6 +245,22 @@ void GwtsAudioEngine::triggerStarterCatch() {
     enqueueTransientLocked(5, 0.26f, 0.35f, 95.0f, state_.groundSurface);
 }
 
+void GwtsAudioEngine::triggerCrossingBell() {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    enqueueTransientLocked(6, 0.55f, 0.34f, 880.0f, state_.groundSurface);
+}
+
+void GwtsAudioEngine::triggerRadarShutter() {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    enqueueTransientLocked(7, 0.14f, 0.36f, 1650.0f, state_.groundSurface);
+}
+
+void GwtsAudioEngine::triggerAiHorn(bool shipFoghorn) {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    enqueueTransientLocked(8, shipFoghorn ? 1.15f : 0.38f, shipFoghorn ? 0.32f : 0.28f,
+                           shipFoghorn ? 112.0f : 295.0f, state_.groundSurface);
+}
+
 void GwtsAudioEngine::renderPcmFrames(int16_t* outStereoInterleaved, int32_t frameCount) {
     if (!outStereoInterleaved || frameCount <= 0) return;
     if (paused_.load(std::memory_order_acquire)) {
@@ -485,6 +501,21 @@ void GwtsAudioEngine::renderPcmFrames(int16_t* outStereoInterleaved, int32_t fra
             } else if (v.kind == 5) {
                 // Diesel starter catch bark
                 mono += std::tanh(std::sin(localT * v.pitchHz * kTwoPi) * 2.2) * static_cast<double>(env * v.gain);
+            } else if (v.kind == 6) {
+                // Railway crossing warning bell chime (metallic fundamental + overtone)
+                const double chime = std::sin(localT * v.pitchHz * kTwoPi) * 0.65 +
+                                     std::sin(localT * (v.pitchHz * 1.98) * kTwoPi) * 0.35;
+                mono += chime * static_cast<double>(env * v.gain);
+            } else if (v.kind == 7) {
+                // Speed radar strobe camera shutter snap + alert chirp
+                const double click = (u < 0.18f) ? static_cast<double>(wn) : std::sin(localT * v.pitchHz * kTwoPi) * 0.6;
+                mono += click * static_cast<double>(env * v.gain);
+            } else if (v.kind == 8) {
+                // AI vehicle short warning horn / departure ship foghorn
+                const double horn = std::tanh(
+                    (std::sin(localT * v.pitchHz * kTwoPi) + std::sin(localT * (v.pitchHz * 1.25) * kTwoPi)) * 1.5);
+                const float sustainEnv = (u < 0.78f) ? 1.0f : std::max(0.0f, (1.0f - u) / 0.22f);
+                mono += horn * static_cast<double>(sustainEnv * v.gain);
             }
         }
 
